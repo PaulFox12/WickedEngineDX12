@@ -11,7 +11,10 @@ float4 main(VertexToPixel input) : SV_Target
 	
 	float2 ScreenCoord = input.pos2D.xy / input.pos2D.w * float2(0.5, -0.5) + 0.5;
 	float4 depths = texture_depth.GatherRed(sampler_point_clamp, ScreenCoord);
-	float depth = max(depths.x, max(depths.y, max(depths.z, depths.w)));
+	// GG: the same sample the linear depth's mip 1 keeps (its 2x2's top left, lineardepthCS), so the composite's bilateral judges
+	// each half resolution glow by the depth it was marched to; the nearest of the four marched a texel straddling a leaf to the leaf
+	// while the mip called it sky, and the leaf's dark glow spread a rim round every leaf against the sky (2026-11-28)
+	float depth = depths.w;
 	float3 P = reconstruct_position(ScreenCoord, depth);
 	float3 V = GetCamera().frustum_corners.screen_to_nearplane(ScreenCoord) - P; // ortho support
 	float cameraDistance = length(V);
