@@ -2749,6 +2749,16 @@ namespace wi
 			// GG: averaged over frames into this frame's temporal target, which the contribute pass reads; only on a jittered
 			// frame (FSR, TAA), where the shimmer comes from: unjittered they're drawn as before
 			const bool gg_jittered = camera != nullptr && (camera->jitter.x != 0 || camera->jitter.y != 0);
+			// the history's share by the camera's motion since last frame (moved, turned): full when still, the floor when moving
+			if (camera != nullptr)
+			{
+				const float moved = wi::math::Distance(camera->Eye, camera_previous.Eye);
+				const float cosTurn = XMVectorGetX(XMVector3Dot(XMVector3Normalize(XMLoadFloat3(&camera->At)), XMVector3Normalize(XMLoadFloat3(&camera_previous.At))));
+				const float turned = std::acos(wi::math::Clamp(cosTurn, -1.0f, 1.0f)) * 57.2958f;
+				const float stillness = (1.0f - wi::math::saturate(moved / std::max(wi::renderer::gg_volumetric_motion_move, 0.001f)))
+					* (1.0f - wi::math::saturate(turned / std::max(wi::renderer::gg_volumetric_motion_turn, 0.001f)));
+				wi::renderer::gg_volumetric_temporal_share_frame = wi::math::Lerp(wi::renderer::gg_volumetric_motion_floor, 1.0f, stillness);
+			}
 			if (wi::renderer::gg_volumetric_temporal && gg_jittered && rtVolumetricLightsTemporal[0].IsValid() && rtVolumetricLightsTemporal[1].IsValid())
 			{
 				gg_volumetricTemporalIndex = 1 - gg_volumetricTemporalIndex;

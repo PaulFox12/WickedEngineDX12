@@ -21707,6 +21707,10 @@ bool gg_fsr_prealpha_after_shafts = true;
 bool gg_volumetric_after_upscale = true;
 bool gg_volumetric_after_upscale_depth = true;
 bool gg_volumetric_after_upscale_temporal = true;
+float gg_volumetric_temporal_share_frame = 1.0f;
+float gg_volumetric_motion_move = 3.0f;
+float gg_volumetric_motion_turn = 0.6f;
+float gg_volumetric_motion_floor = 0.15f;
 void GG_VolumetricTemporal(const Texture& current, const Texture& history, const Texture& output, bool historyValid, CommandList cmd)
 {
 	device->EventBegin("GG_VolumetricTemporal", cmd);
@@ -21715,7 +21719,9 @@ void GG_VolumetricTemporal(const Texture& current, const Texture& history, const
 	postprocess.resolution.y = output.desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
-	postprocess.params0.x = gg_volumetric_temporal_blend;
+	// the shafts' streaks and the shadows in the haze hang in the air, not on the surfaces whose motion carries the history,
+	// so while the camera moves the history is mostly let go (the glow smudged everything in motion, the user, 2026-11-28)
+	postprocess.params0.x = gg_volumetric_temporal_blend * gg_volumetric_temporal_share_frame;
 	postprocess.params0.y = historyValid ? 1.0f : 0.0f;
 	device->BindComputeShader(&ggVolumetricTemporalCS, cmd);
 	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
