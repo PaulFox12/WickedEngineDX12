@@ -178,6 +178,8 @@ namespace wi::terrain
 		// and height in cells, the byte offsets of the cells (start and count, two words a cell), the index list and the
 		// pieces (12 floats each: a.x, a.z, b.x, b.z, half width, dash, gap, phase, red, green, blue, wear); null for none
 		const wi::graphics::GPUBuffer* markings = nullptr;
+		// GG: terrain stamps (#241): decals baked into the tile texture, GameGuru's GGTerrainWicked_BuildStamps layout
+		const wi::graphics::GPUBuffer* stamps = nullptr;
 	};
 	extern GGPaintBlend gg_paint_blend;
 	// Frees the shared uncompressed bake scratch - ~340 MB at 8192 with mips, so call it once

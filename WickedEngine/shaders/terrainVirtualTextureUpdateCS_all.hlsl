@@ -192,6 +192,17 @@ void main(uint3 DTid : SV_DispatchThreadID)
 			total_surface.g = lerp(total_surface.g, 0.55, (half)gg_mark.x);
 			total_surface.b = lerp(total_surface.b, 0, (half)gg_mark.x);
 		}
+		// GG: terrain stamps (#241), as the four-pass bake
+		float gg_stamp_rough = 0;
+		const float4 gg_stamp = gg_terrain_stamps(blendmap_buffer, gg_block, uv, push.resolution_rcp, gg_stamp_rough);
+		[branch]
+		if (gg_stamp.w > 0)
+		{
+			total_base.rgb = total_base.rgb * (half)(1 - gg_stamp.w) + (half3)gg_stamp.rgb;
+			total_normal = lerp(total_normal, 0.5, (half)(0.6 * gg_stamp.w));
+			total_surface.g = lerp(total_surface.g, (half)(gg_stamp_rough / gg_stamp.w), (half)gg_stamp.w);
+			total_surface.b = lerp(total_surface.b, 0, (half)gg_stamp.w);
+		}
 
 		base_rgb[idx] = ApplySRGBCurve_Fast(total_base.rgb);
 		normal_x[idx] = total_normal.r;

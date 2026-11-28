@@ -549,6 +549,10 @@ namespace wi::terrain
 			block[46] = 1;
 			block[47] = (uint32_t)marking_srv;
 		}
+		// GG: the terrain stamps' buffer, its descriptor plus one (0 none)
+		const int stamp_srv = (pb.stamps != nullptr && pb.stamps->IsValid()) ? GetDevice()->GetDescriptorIndex(pb.stamps, SubresourceType::SRV) : -1;
+		if (stamp_srv >= 0 && size > 0)
+			block[51] = (uint32_t)stamp_srv + 1;
 		const int srv = (pb.enabled && gg_splat_blend && pb.paintmap != nullptr && pb.paintmap->IsValid()) ? GetDevice()->GetDescriptorIndex(pb.paintmap, SubresourceType::SRV) : -1;
 		if (srv >= 0 && size > 0 && pb.map_resolution > 0 && scene != nullptr)
 		{

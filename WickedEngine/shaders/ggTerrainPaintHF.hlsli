@@ -356,4 +356,63 @@ half4 gg_terrain_sample(Texture2D tex, GGTiling t, float2 uv, float3 ts, bool fu
 	return acc;
 }
 
+// GG: terrain stamps (#241): decals baked into the tile texture, as the road lines are. Block word 51 is the stamps
+// buffer's descriptor plus one (0 none); its layout (GameGuru's GGTerrainWicked_BuildStamps): words 0 the cell size, 1-2
+// the grid's origin, 3-4 its size, 5 where the cells' runs are, 6 the indices, 7 the stamps; a cell's run is its first index
+// and count; a stamp is 16 words: the centre x z and its x axis (cos, sin of its yaw), its half width and depth, opacity,
+// alpha cut (0 blended), the texture's descriptor, flags, roughness, unused, a tint. Returns the colour premultiplied by the
+// cover (xyz) and the cover (w), the stamps laid in their order; rough the cover's roughness
+float4 gg_terrain_stamps(ByteAddressBuffer buf, uint block, float2 uv, float texel_uv, out float rough)
+{
+	float4 o = 0;
+	rough = 0;
+	const uint word = buf.Load(block + 51 * 4);
+	if (word == 0)
+		return o;
+	const float2 origin = asfloat(buf.Load2(block + 16));
+	const float size = asfloat(buf.Load(block + 24));
+	const float texel = max(size * texel_uv, 0.01);
+	ByteAddressBuffer stamps = bindless_buffers[descriptor_index(word - 1)];
+	const float cell = asfloat(stamps.Load(0));
+	const float2 grid_origin = asfloat(stamps.Load2(4));
+	const uint2 grid_size = stamps.Load2(12);
+	const uint cells_at = stamps.Load(20);
+	const uint indices_at = stamps.Load(24);
+	const uint stamps_at = stamps.Load(28);
+	const float2 world = origin + (uv - 0.5) * size;
+	const int2 c = int2(floor((world - grid_origin) / cell));
+	if (any(c < 0) || any(c >= int2(grid_size)))
+		return o;
+	const uint2 run = stamps.Load2(cells_at + (c.y * grid_size.x + c.x) * 8);
+	const uint count = min(run.y, 64u);
+	for (uint k = 0; k < count; k++)
+	{
+		const uint at = stamps_at + stamps.Load(indices_at + (run.x + k) * 4) * 64;
+		const float4 place = asfloat(stamps.Load4(at));		// centre x z, axis cos sin
+		const float4 shape = asfloat(stamps.Load4(at + 16));	// half width, half depth, opacity, alpha cut
+		const uint4 look = stamps.Load4(at + 32);				// texture, flags, roughness, unused
+		const float3 tint = asfloat(stamps.Load3(at + 48));
+		const float2 d = world - place.xy;
+		const float lx = dot(d, place.zw);
+		const float lz = dot(d, float2(-place.w, place.z));
+		if (abs(lx) > shape.x || abs(lz) > shape.y)
+			continue;
+		Texture2D tex = bindless_textures[descriptor_index(look.x)];
+		float tw, th;
+		tex.GetDimensions(tw, th);
+		// v runs against the stamp's second axis, or with it where flag bit 0 says the decal's v side points the other way
+		const float2 tuv = float2(lx / (2 * shape.x) + 0.5, (look.y & 1) ? (0.5 + lz / (2 * shape.y)) : (0.5 - lz / (2 * shape.y)));
+		const float lod = max(0, log2(max(texel * tw / (2 * shape.x), texel * th / (2 * shape.y))));
+		const float4 s = tex.SampleLevel(sampler_linear_clamp, tuv, lod);
+		float a = shape.w > 0 ? saturate((s.a - shape.w) / 0.1 + 0.5) : s.a;
+		a *= shape.z;
+		if (a <= 0)
+			continue;
+		o.rgb = o.rgb * (1 - a) + s.rgb * tint * a;
+		o.w = o.w * (1 - a) + a;
+		rough = rough * (1 - a) + asfloat(look.z) * a;
+	}
+	return o;
+}
+
 #endif // GG_TERRAIN_PAINT_HF

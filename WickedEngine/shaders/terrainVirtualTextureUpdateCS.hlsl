@@ -272,6 +272,23 @@ void main(uint3 DTid : SV_DispatchThreadID)
 			total_color.b = lerp(total_color.b, 0, (half)gg_mark.x);
 #endif // UPDATE_SURFACEMAP
 		}
+		// GG: terrain stamps (#241) over the ground and its lines: their colour, their roughness, the ground's bumps kept a little
+		float gg_stamp_rough = 0;
+		const float4 gg_stamp = gg_terrain_stamps(blendmap_buffer, push.blendmap_buffer_offset + push.blendmap_layers * sizeof(uint), uv, push.resolution_rcp, gg_stamp_rough);
+		[branch]
+		if (gg_stamp.w > 0)
+		{
+#ifdef UPDATE_BASECOLORMAP
+			total_color.rgb = total_color.rgb * (half)(1 - gg_stamp.w) + (half3)gg_stamp.rgb;
+#endif // UPDATE_BASECOLORMAP
+#ifdef UPDATE_NORMALMAP
+			total_color.rg = lerp(total_color.rg, 0.5, (half)(0.6 * gg_stamp.w));
+#endif // UPDATE_NORMALMAP
+#ifdef UPDATE_SURFACEMAP
+			total_color.g = lerp(total_color.g, (half)(gg_stamp_rough / gg_stamp.w), (half)gg_stamp.w);
+			total_color.b = lerp(total_color.b, 0, (half)gg_stamp.w);
+#endif // UPDATE_SURFACEMAP
+		}
 
 #ifdef UPDATE_BASECOLORMAP
 		block_rgb[idx] = ApplySRGBCurve_Fast(total_color.rgb);
