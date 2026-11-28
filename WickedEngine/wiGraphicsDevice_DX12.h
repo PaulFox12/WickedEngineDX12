@@ -351,6 +351,7 @@ namespace wi::graphics
 		void WriteShaderIdentifier(const RaytracingPipelineState* rtpso, uint32_t group_index, void* dest) const override;
 
 		void SetName(GPUResource* pResource, const char* name) const override;
+		void CopyTextureAsync(const TextureCopyCommand* commands, uint32_t command_count, const char* name = nullptr) const override;
 
 		CommandList BeginCommandList(QUEUE_TYPE queue = QUEUE_GRAPHICS) override;
 		void SubmitCommandLists() override;

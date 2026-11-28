@@ -223,6 +223,9 @@ namespace wi::graphics
 		virtual void SparseUpdate(QUEUE_TYPE queue, const SparseUpdateCommand* commands, uint32_t command_count) {};
 
 		// Returns an identifier string for the graphics device subclass
+		// GG: Janos 64677ac7, texture copies submitted at once to the copy queue (returns when done on DX12)
+		virtual void CopyTextureAsync(const TextureCopyCommand* commands, uint32_t command_count, const char* name = nullptr) const {}
+
 		virtual const char* GetTag() const { return ""; }
 
 		/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

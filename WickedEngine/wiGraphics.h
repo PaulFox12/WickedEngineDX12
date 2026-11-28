@@ -777,6 +777,17 @@ namespace wi::graphics
 		bool allow_hdr = true;
 	};
 
+	// GG: Janos 64677ac7, a texture mip copied on the GPU (texture streaming keeps the mips the old texture holds)
+	struct TextureCopyCommand
+	{
+		const Texture* dst = nullptr;		// destination texture object for copy operation
+		uint32_t dst_mip = 0;				// destination mip level
+		uint32_t dst_slice = 0;				// destination array slice
+		const Texture* src = nullptr;		// source texture object for copy operation
+		uint32_t src_mip = 0;				// source mip level
+		uint32_t src_slice = 0;				// source array slice
+	};
+
 	struct SubresourceData
 	{
 		const void* data_ptr = nullptr;	// pointer to the beginning of the subresource data (pointer to beginning of resource + subresource offset)

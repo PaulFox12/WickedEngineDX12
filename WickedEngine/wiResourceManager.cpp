@@ -1246,6 +1246,12 @@ namespace wi
 		// enrolled = resources gathered into the last streaming job pass; replaced = texture
 		// replacements applied on the main thread since launch; resident/full = VRAM bytes of
 		// enrolled textures now vs their complete mip chains; mem_permille = GPU usage/budget.
+		// GG: Janos 64677ac7, a streamed texture's mips that the texture it replaces holds are copied from it on the GPU and only
+		// the new ones read from the file (true); false reads every mip from the file, as before (harness SET_STREAMGPUCOPY)
+		bool gg_stream_gpu_copy = true;
+		std::atomic<unsigned long long> gg_dbg_stream_mips_copied{ 0 };
+		std::atomic<unsigned long long> gg_dbg_stream_mips_read{ 0 };
+		std::atomic<unsigned long long> gg_dbg_stream_bytes_read{ 0 };
 		std::atomic<uint32_t> gg_dbg_stream_enrolled{ 0 };
 		std::atomic<uint32_t> gg_dbg_stream_replaced{ 0 };
 		std::atomic<unsigned long long> gg_dbg_stream_resident_bytes{ 0 };
@@ -1502,6 +1508,7 @@ namespace wi
 					const uint32_t target_unload_delay = memory_shortage ? 4 : 255;
 
 					int mip_offset = int(resource->streaming_texture.mip_count - desc.mip_levels);
+					const int prev_mip_offset = mip_offset; // GG: Janos 64677ac7, the replaced texture's first mip
 					if (stream_in)
 					{
 						resource->streaming_unload_delay = 0; // unloading will be immediately halted
@@ -1579,9 +1586,15 @@ namespace wi
 							continue;
 						}
 
+						// GG: Janos 64677ac7: mips from file_mip_end on are in the replaced texture and copied from it after the new one is
+						// made, so streaming in reads one mip from the file and streaming out none
+						const bool gg_copy = gg_stream_gpu_copy;
+						const Texture prev_texture = resource->texture;
+						const int file_mip_end = gg_copy ? std::max(mip_offset, prev_mip_offset) : mip_offset + int(desc.mip_levels);
+						const bool gg_read_file = file_mip_end > mip_offset;
 						// memory offset of the first mip level in current streaming range:
 						const size_t mip_data_offset = resource->streaming_texture.streaming_data[mip_offset].data_offset;
-						const uint8_t* firstmipdata = resource->filedata.data();
+						const uint8_t* firstmipdata = gg_read_file ? resource->filedata.data() : nullptr;
 
 						// GGMAX 1.73: how many bytes are actually readable from firstmipdata. The
 						// stock code never tracked this, so a container file that no longer matches
@@ -1590,7 +1603,11 @@ namespace wi
 						size_t available_bytes = 0;
 
 						static wi::vector<uint8_t> streaming_file; // make this static to not reallocate for each file loading
-						if (firstmipdata == nullptr)
+						if (!gg_read_file)
+						{
+							// GG: every mip copied from the replaced texture
+						}
+						else if (firstmipdata == nullptr)
 						{
 							// If file data is not available, then open the file partially with the streaming file parameters:
 							if (resource->container_filesize < mip_data_offset)
@@ -1601,6 +1618,9 @@ namespace wi
 								continue;
 							}
 							size_t filesize = resource->container_filesize - mip_data_offset;
+							// GG: Janos 64677ac7, only the mips not copied (the file holds them in order, smallest last)
+							if (gg_copy && file_mip_end < int(resource->streaming_texture.mip_count) && resource->streaming_texture.streaming_data[file_mip_end].data_offset > mip_data_offset)
+								filesize = std::min(filesize, size_t(resource->streaming_texture.streaming_data[file_mip_end].data_offset - mip_data_offset));
 							size_t fileoffset = resource->container_fileoffset + mip_data_offset;
 							if (!wi::helper::FileRead(
 								resource->container_filename,
@@ -1616,6 +1636,7 @@ namespace wi
 							}
 							firstmipdata = streaming_file.data();
 							available_bytes = streaming_file.size();
+							gg_dbg_stream_bytes_read.fetch_add(filesize, std::memory_order_relaxed);
 						}
 						else
 						{
@@ -1633,11 +1654,24 @@ namespace wi
 
 						// Convert relative to absolute GPU initialization data
 						SubresourceData initdata[16] = {};
+						TextureCopyCommand gg_copies[16] = {};
+						uint32_t gg_copy_count = 0;
 						size_t required_bytes = 0;
 						bool offsets_sane = true;
 						for (uint32_t mip = 0; mip < desc.mip_levels; ++mip)
 						{
 							auto& streaming_data = resource->streaming_texture.streaming_data[mip_offset + mip];
+							if (mip_offset + int(mip) >= file_mip_end)
+							{
+								// GG: Janos 64677ac7, copied from the replaced texture once the new one is made
+								initdata[mip].row_pitch = streaming_data.row_pitch;
+								initdata[mip].slice_pitch = streaming_data.slice_pitch;
+								TextureCopyCommand& copy = gg_copies[gg_copy_count++];
+								copy.src = &prev_texture;
+								copy.src_mip = uint32_t(mip_offset + int(mip) - prev_mip_offset);
+								copy.dst_mip = mip;
+								continue;
+							}
 							// Offsets are absolute within the container; anything before the first mip
 							// of this range would index behind the buffer we just read.
 							if (streaming_data.data_offset < mip_data_offset)
@@ -1672,7 +1706,17 @@ namespace wi
 						replace.srgb_subresource = -1;
 						bool success = device->CreateTexture(&desc, initdata, &replace.texture);
 						assert(success);
+						if (!success)
+							continue;
 						device->SetName(&replace.texture, resource->filename.c_str());
+						if (gg_copy_count > 0)
+						{
+							for (uint32_t i = 0; i < gg_copy_count; ++i)
+								gg_copies[i].dst = &replace.texture;
+							device->CopyTextureAsync(gg_copies, gg_copy_count, "Texture Streaming Copy");
+							gg_dbg_stream_mips_copied.fetch_add(gg_copy_count, std::memory_order_relaxed);
+						}
+						gg_dbg_stream_mips_read.fetch_add(desc.mip_levels - gg_copy_count, std::memory_order_relaxed);
 
 						Format srgb_format = GetFormatSRGB(desc.format);
 						if (srgb_format != Format::UNKNOWN && srgb_format != desc.format)
