@@ -223,6 +223,9 @@ namespace wi::renderer
 	extern unsigned int gg_shadow_texel_skipped;
 	// GGMAX BR-0044: the same for point-light cube shadows below 256 (true = default; false = stock, A/B only).
 	extern bool gg_point_lowres_bias_enable;
+	// GGMAX (BR-0052 review): instrument - debug env-probe range boxes drawn / global-probe boxes skipped, last debug draw.
+	extern uint32_t gg_dbg_probe_boxes_drawn;
+	extern uint32_t gg_dbg_probe_boxes_global_skipped;
 	// GGMAX 3.108: sun shadows of SHADOW_DISTANCE_FADE objects dissolve with their distance fade
 	// (false = stock hard cut, for A/B); per-frame count of casters inside their fade band.
 	extern bool gg_shadow_distance_fade;

@@ -4919,6 +4919,8 @@ static uint32_t gg_SunShadowBiasLevel(int resolution)
 	if (resolution >= 256) return 2;
 	return 3;
 }
+uint32_t gg_dbg_probe_boxes_drawn = 0;          // GGMAX (BR-0052 review): instrument, see wiRenderer.h
+uint32_t gg_dbg_probe_boxes_global_skipped = 0;
 // GGMAX BR-0044: the same twins for point-light cube shadows, relative to the cube default 256 (no leak there in either
 // engine): 256 and up stock, 128 -> slope / 2, 64 -> / 4, lower -> / 8. Set around the point light's RenderMeshes calls.
 bool gg_point_lowres_bias_enable = true;	// A/B switch (harness SET_SHADOW_RES pointbias 0|1): false = stock -4 slope at every resolution
@@ -12565,6 +12567,7 @@ void DrawDebugWorld(
 		device->BindVertexBuffers(vbs, 0, arraysize(vbs), strides, nullptr, cmd);
 		device->BindIndexBuffer(&wirecubeIB, IndexBufferFormat::UINT16, 0, cmd);
 
+		uint32_t ggBoxesDrawn = 0, ggBoxesGlobal = 0; // GGMAX (BR-0052 review): instrument
 		for (size_t i = 0; i < scene.probes.GetCount(); ++i)
 		{
 			const EnvironmentProbeComponent& probe = scene.probes[i];
@@ -12572,6 +12575,14 @@ void DrawDebugWorld(
 
 			if (!scene.transforms.Contains(entity))
 			{
+				continue;
+			}
+			// GGMAX (BR-0052 review, Lee 2026-11-25): hide the GLOBAL probe's box, as the DX11 fork does under GGREDUCED
+			// ("hide extremely large ones - the global env probe"). GG's global probe is scaled 50000, so its range
+			// (RunProbeUpdateSystem: max scale x 2) is 100000; local probe boxes still draw.
+			if (probe.range >= 100000.0f)
+			{
+				ggBoxesGlobal++;
 				continue;
 			}
 
@@ -12583,7 +12594,10 @@ void DrawDebugWorld(
 			device->BindDynamicConstantBuffer(sb, CB_GETBINDSLOT(MiscCB), cmd);
 
 			device->DrawIndexed(24, 0, 0, cmd);
+			ggBoxesDrawn++;
 		}
+		gg_dbg_probe_boxes_drawn = ggBoxesDrawn;
+		gg_dbg_probe_boxes_global_skipped = ggBoxesGlobal;
 
 		device->EventEnd(cmd);
 	}

@@ -1461,7 +1461,9 @@ namespace wi::scene
 					{
 						sum += weight;
 					}
-					if (sum > 0)
+					// Only normalize if not already normalized (and non-zero). Otherwise we could slightly
+					// change already normalized weights each time due to floating point rounding errors (Janos 4396192b).
+					if (sum > 0 && std::abs(sum - 1) > 1e-5f)
 					{
 						const float norm = 1.0f / sum;
 						for (auto& weight : weights)
