@@ -864,7 +864,10 @@ inline uint AlphaToCoverage(half alpha, half alphaTest, half dithering, float4 s
 		// grass). Without an alpha test (alphaTest 0) pure alpha still drives the sample mask, as before.
 		if (alphaTest > 0)
 		{
-			alpha = (alpha >= alphaTest) ? 1 : 0;
+			// GG: the cut at the threshold, as BR-0050, but feathered over one pixel (alpha to coverage sharpened by the
+			// alpha's own screen gradient), so MSAA smooths a cutout's edge instead of stepping it (a rotor's or a fence's
+			// edges stayed jagged at MSAA 8, the user 2026-11-27); the threshold still decides which side is solid
+			alpha = saturate((alpha - alphaTest) / max(fwidth(alpha), 0.0001) + 0.5);
 		}
 		alpha -= dithering < 0 ? 1 + dithering : dithering; // GG: a negative dither shows by its size
 	}
