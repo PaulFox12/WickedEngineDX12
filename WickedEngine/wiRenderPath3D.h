@@ -172,6 +172,11 @@ namespace wi
 		wi::graphics::Texture rtVolumetricLightsTemporal[2];
 		mutable int gg_volumetricTemporalIndex = 0;
 		mutable bool gg_volumetricHistoryValid = false;
+		// GG: with the volumetric lights drawn after FSR, their glow on the upscaled picture weighted by depth this frame [2]
+		// and averaged over frames [0], [1] in turn; the index of this frame's and whether the other holds a frame yet
+		mutable wi::graphics::Texture gg_rtShaftsDisplay[3];
+		mutable int gg_shaftsDisplayIndex = 0;
+		mutable bool gg_shaftsDisplayValid = false;
 		wi::graphics::Texture rtBloom; // contains the bright parts of the image + mipchain
 		wi::graphics::Texture rtBloom_tmp; // temporary for bloom downsampling
 		wi::graphics::Texture rtAO; // full res AO

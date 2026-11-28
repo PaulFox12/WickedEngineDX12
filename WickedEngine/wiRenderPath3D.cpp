@@ -2968,7 +2968,10 @@ namespace wi
 		// Note: volumetrics and light shafts are blended before transparent scene, because they used depth of the opaques
 		//	But the ocean is special, because it does have depth for them implicitly computed from ocean plane
 
-		if (getVolumeLightsEnabled() && visibility_main.IsRequestedVolumetricLights())
+		// GG: with FSR they are added to its output instead (gg_volumetric_after_upscale), outside its history: averaged by it,
+		// their glow trailed every edge as the camera moved (the user, 2026-11-27)
+		const bool gg_shafts_after_upscale = wi::renderer::gg_volumetric_after_upscale && getFSR2Enabled() && fsr2Resources.IsValid();
+		if (getVolumeLightsEnabled() && visibility_main.IsRequestedVolumetricLights() && !gg_shafts_after_upscale)
 		{
 			device->EventBegin("Contribute Volumetric Lights", cmd);
 			wi::renderer::Postprocess_Upsample_Bilateral(
@@ -2984,7 +2987,7 @@ namespace wi
 		}
 
 		XMVECTOR sunDirection = XMLoadFloat3(&scene->weather.sunDirection);
-		if (getLightShaftsEnabled() && XMVectorGetX(XMVector3Dot(sunDirection, camera->GetAt())) > 0)
+		if (getLightShaftsEnabled() && XMVectorGetX(XMVector3Dot(sunDirection, camera->GetAt())) > 0 && !gg_shafts_after_upscale)
 		{
 			device->EventBegin("Contribute LightShafts", cmd);
 			wi::image::Params fx;
@@ -3277,6 +3280,109 @@ namespace wi
 					cmd
 				);
 				wi::renderer::BindCommonResources(cmd);
+
+				// GG: the volumetric lights and light shafts added to the upscaled picture, outside FSR's history
+				// (gg_volumetric_after_upscale; the render pass skipped them for this)
+				if (wi::renderer::gg_volumetric_after_upscale)
+				{
+					const bool gg_vol = getVolumeLightsEnabled() && visibility_main.IsRequestedVolumetricLights();
+					const bool gg_shafts = getLightShaftsEnabled() && XMVectorGetX(XMVector3Dot(XMLoadFloat3(&scene->weather.sunDirection), camera->GetAt())) > 0;
+					if (gg_vol || gg_shafts)
+					{
+						RenderPassImage gg_rp[] = {
+							RenderPassImage::RenderTarget(&rtFSR[0], RenderPassImage::LoadOp::LOAD, RenderPassImage::StoreOp::STORE, rtFSR[0].desc.layout, rtFSR[0].desc.layout),
+						};
+						device->RenderPassBegin(gg_rp, arraysize(gg_rp), cmd);
+						Viewport gg_vp;
+						gg_vp.width = (float)rtFSR[0].desc.width;
+						gg_vp.height = (float)rtFSR[0].desc.height;
+						device->BindViewports(1, &gg_vp, cmd);
+						// the scissor too: the scene's, at the render resolution, cut the glow off the upscaled picture's right and bottom
+						Rect gg_scissor;
+						gg_scissor.from_viewport(gg_vp);
+						device->BindScissorRects(1, &gg_scissor, cmd);
+						// weighted by depth and averaged over frames on the upscaled picture: drawn here, then added below
+						const bool gg_vol_avg = gg_vol && wi::renderer::gg_volumetric_after_upscale_temporal && wi::renderer::gg_volumetric_after_upscale_depth;
+						if (gg_vol_avg)
+						{
+							device->RenderPassEnd(cmd);
+							const TextureDesc& fdesc = rtFSR[0].GetDesc();
+							if (!gg_rtShaftsDisplay[0].IsValid() || gg_rtShaftsDisplay[0].desc.width != fdesc.width || gg_rtShaftsDisplay[0].desc.height != fdesc.height)
+							{
+								TextureDesc sdesc;
+								sdesc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS | BindFlag::RENDER_TARGET;
+								sdesc.format = wi::renderer::format_rendertarget_main;
+								sdesc.width = fdesc.width;
+								sdesc.height = fdesc.height;
+								for (int i = 0; i < 3; ++i)
+								{
+									device->CreateTexture(&sdesc, nullptr, &gg_rtShaftsDisplay[i]);
+									device->SetName(&gg_rtShaftsDisplay[i], "gg_rtShaftsDisplay");
+								}
+								gg_shaftsDisplayValid = false;
+							}
+							RenderPassImage gg_rp_raw[] = {
+								RenderPassImage::RenderTarget(&gg_rtShaftsDisplay[2], RenderPassImage::LoadOp::CLEAR, RenderPassImage::StoreOp::STORE, gg_rtShaftsDisplay[2].desc.layout, gg_rtShaftsDisplay[2].desc.layout),
+							};
+							device->RenderPassBegin(gg_rp_raw, arraysize(gg_rp_raw), cmd);
+							device->BindViewports(1, &gg_vp, cmd);
+							device->BindScissorRects(1, &gg_scissor, cmd);
+							device->EventBegin("Volumetric Lights onto the upscaled picture", cmd);
+							wi::renderer::Postprocess_Upsample_Bilateral(
+								gg_volumetricHistoryValid ? rtVolumetricLightsTemporal[gg_volumetricTemporalIndex] : rtVolumetricLights,
+								rtLinearDepth,
+								gg_rtShaftsDisplay[2],
+								cmd,
+								true,
+								wi::renderer::gg_volumetric_upsample_share > 0 ? -1.0f / wi::renderer::gg_volumetric_upsample_share : 1.5f,
+								true
+							);
+							device->EventEnd(cmd);
+							device->RenderPassEnd(cmd);
+							const int cur = gg_shaftsDisplayIndex;
+							wi::renderer::GG_VolumetricTemporal(gg_rtShaftsDisplay[2], gg_rtShaftsDisplay[cur ^ 1], gg_rtShaftsDisplay[cur], gg_shaftsDisplayValid, cmd);
+							device->RenderPassBegin(gg_rp, arraysize(gg_rp), cmd);
+							device->BindViewports(1, &gg_vp, cmd);
+							device->BindScissorRects(1, &gg_scissor, cmd);
+							device->EventBegin("Contribute Volumetric Lights (after FSR, averaged)", cmd);
+							wi::image::Params fxv;
+							fxv.enableFullScreen();
+							fxv.blendFlag = BLENDMODE_ADDITIVE;
+							wi::image::Draw(&gg_rtShaftsDisplay[cur], fxv, cmd);
+							device->EventEnd(cmd);
+							gg_shaftsDisplayValid = true;
+							gg_shaftsDisplayIndex = cur ^ 1;
+						}
+						if (gg_vol && !gg_vol_avg)
+						{
+							device->EventBegin("Contribute Volumetric Lights (after FSR)", cmd);
+							wi::renderer::Postprocess_Upsample_Bilateral(
+								gg_volumetricHistoryValid ? rtVolumetricLightsTemporal[gg_volumetricTemporalIndex] : rtVolumetricLights,
+								rtLinearDepth,
+								rtFSR[0],
+								cmd,
+								true,
+								// weighted by depth only if asked: the depth jitters with FSR every frame while the upscaled picture
+								// doesn't, so the weights flipped each edge between the sky's glow and the leaf's (22,973 pixels
+								// flickering in the still sunward view, 2026-11-28); 0 is a plain blend of the averaged glow
+								wi::renderer::gg_volumetric_after_upscale_depth && wi::renderer::gg_volumetric_upsample_share > 0 ? -1.0f / wi::renderer::gg_volumetric_upsample_share : 0.0f,
+								true
+							);
+							device->EventEnd(cmd);
+						}
+						if (gg_shafts)
+						{
+							device->EventBegin("Contribute LightShafts (after FSR)", cmd);
+							wi::image::Params fx;
+							fx.enableFullScreen();
+							fx.blendFlag = BLENDMODE_ADDITIVE;
+							fx.opacity = lightShaftsFadeFactor;
+							wi::image::Draw(&rtSun[1], fx, cmd);
+							device->EventEnd(cmd);
+						}
+						device->RenderPassEnd(cmd);
+					}
+				}
 
 				rt_read = &rtFSR[0];
 				rt_write = &rtFSR[1];
@@ -3993,7 +4099,8 @@ namespace wi
 				return;
 
 			TextureDesc desc;
-			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+			// GG: a render target too, so the volumetric lights and light shafts can be drawn onto FSR's output
+			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS | BindFlag::RENDER_TARGET;
 			desc.format = wi::renderer::format_rendertarget_main;
 			desc.width = GetPhysicalWidth();
 			desc.height = GetPhysicalHeight();
@@ -4034,7 +4141,8 @@ namespace wi
 			wi::renderer::CreateFSR2Resources(fsr2Resources, GetInternalResolution(), displayResolution);
 
 			TextureDesc desc;
-			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+			// GG: a render target too, so the volumetric lights and light shafts can be drawn onto FSR's output
+			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS | BindFlag::RENDER_TARGET;
 			desc.format = wi::renderer::format_rendertarget_main;
 			desc.width = displayResolution.x;
 			desc.height = displayResolution.y;

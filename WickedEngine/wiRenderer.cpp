@@ -21704,6 +21704,9 @@ bool gg_volumetric_temporal = true;
 float gg_volumetric_temporal_blend = 0.9f;
 float gg_volumetric_upsample_share = 0.05f;
 bool gg_fsr_prealpha_after_shafts = true;
+bool gg_volumetric_after_upscale = true;
+bool gg_volumetric_after_upscale_depth = true;
+bool gg_volumetric_after_upscale_temporal = true;
 void GG_VolumetricTemporal(const Texture& current, const Texture& history, const Texture& output, bool historyValid, CommandList cmd)
 {
 	device->EventBegin("GG_VolumetricTemporal", cmd);
@@ -23224,7 +23227,8 @@ void Postprocess_Upsample_Bilateral(
 	const Texture& output,
 	CommandList cmd,
 	bool pixelshader,
-	float threshold
+	float threshold,
+	bool gg_mip_from_depth
 )
 {
 	device->EventBegin("Postprocess_Upsample_Bilateral", cmd);
@@ -23243,7 +23247,12 @@ void Postprocess_Upsample_Bilateral(
 	postprocess.params1.z = 1.0f / postprocess.params1.x;
 	postprocess.params1.w = 1.0f / postprocess.params1.y;
 
-	const int mip = (int)std::floor(std::max(1.0f, log2f(std::max((float)desc.width / (float)input.GetDesc().width, (float)desc.height / (float)input.GetDesc().height))));
+	int mip = (int)std::floor(std::max(1.0f, log2f(std::max((float)desc.width / (float)input.GetDesc().width, (float)desc.height / (float)input.GetDesc().height))));
+	if (gg_mip_from_depth)
+	{
+		// GG: drawn onto the upscaled picture: the depth's mip that matches the input's size
+		mip = (int)std::round(std::max(0.0f, log2f((float)lineardepth.GetDesc().width / (float)input.GetDesc().width)));
+	}
 
 	device->BindResource(&input, 0, cmd);
 	device->BindResource(&lineardepth, 1, cmd);

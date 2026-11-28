@@ -40,12 +40,14 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	const float2 lowres_size = postprocess.params1.xy;
 	const float2 lowres_texel_size = postprocess.params1.zw;
 	
-	const float lineardepth_highres = input_lineardepth_high[pixel] * GetCamera().z_far;
+	const bool gg_relative = threshold_param < 0;
+	// GG: the relative path reads the full depth by its place on screen: it can draw onto the upscaled picture, larger than
+	// the depth (the shafts after FSR, 2026-11-28)
+	const float lineardepth_highres = (gg_relative ? input_lineardepth_high.SampleLevel(sampler_point_clamp, uv, 0) : input_lineardepth_high[pixel]) * GetCamera().z_far;
 
 	// GG: a negative threshold is relative to the pixel's depth (its inverse a share of it). The absolute one, under a unit,
 	// rejected every sample on a far ridge, so one sample won by chance and the jitter changed which: the sun shafts' staircase
 	// and flicker along the mountains under FSR 3.1 (2026-11-27)
-	const bool gg_relative = threshold_param < 0;
 	const float threshold = gg_relative ? -threshold_param / max(lineardepth_highres, 1.0) : threshold_param;
 	UPSAMPLE_FORMAT gg_min = 65504, gg_max = 0;
 	float gg_zmin = 1e30, gg_zmax = 0;

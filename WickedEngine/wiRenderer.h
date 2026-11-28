@@ -1214,7 +1214,10 @@ namespace wi::renderer
 	extern bool gg_volumetric_temporal;
 	extern float gg_volumetric_temporal_blend;
 	extern float gg_volumetric_upsample_share;
-	extern bool gg_fsr_prealpha_after_shafts; // GG: FSR's opaque-only copy taken after the volumetric lights and light shafts // GG: the shafts' composite: a sample kept within this share of the pixel's depth (0: Wicked's one unit)
+	extern bool gg_fsr_prealpha_after_shafts;
+	extern bool gg_volumetric_after_upscale;
+	extern bool gg_volumetric_after_upscale_depth;
+	extern bool gg_volumetric_after_upscale_temporal; // GG: and that composite averaged over frames on the upscaled picture // GG: the after-FSR composite weighted by depth (false: a plain blend, steady under the jitter) // GG: with FSR, the volumetric lights and light shafts added to its output, outside its history // GG: FSR's opaque-only copy taken after the volumetric lights and light shafts // GG: the shafts' composite: a sample kept within this share of the pixel's depth (0: Wicked's one unit)
 	void GG_VolumetricTemporal(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, wi::graphics::CommandList cmd);
 	void GG_HdrProbe_Begin(wi::graphics::CommandList cmd);
 	void GG_HdrProbe_Texture(const wi::graphics::Texture& input, int slot, wi::graphics::CommandList cmd, uint32_t stride = 1);
@@ -1352,7 +1355,8 @@ namespace wi::renderer
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
 		bool is_pixelshader = false,
-		float threshold = 1.0f
+		float threshold = 1.0f,
+		bool gg_mip_from_depth = false // GG: the low resolution depth's mip by lineardepth against input (output can be another size)
 	);
 	void Postprocess_Downsample4x(
 		const wi::graphics::Texture& input,
