@@ -358,10 +358,30 @@ half4 gg_terrain_sample(Texture2D tex, GGTiling t, float2 uv, float3 ts, bool fu
 
 // GG: terrain stamps (#241): decals baked into the tile texture, as the road lines are. Block word 51 is the stamps
 // buffer's descriptor plus one (0 none); its layout (GameGuru's GGTerrainWicked_BuildStamps): words 0 the cell size, 1-2
-// the grid's origin, 3-4 its size, 5 where the cells' runs are, 6 the indices, 7 the stamps; a cell's run is its first index
-// and count; a stamp is 16 words: the centre x z and its x axis (cos, sin of its yaw), its half width and depth, opacity,
-// alpha cut (0 blended), the texture's descriptor, flags, roughness, unused, a tint. Returns the colour premultiplied by the
+// the grid's origin, 3-4 its size, 5 where the cells' runs are, 6 the indices, 7 the stamps, 8 the craters, 9 the craters'
+// indices; a cell's run is its first index and count; a stamp is 16 words: the centre x z and its x axis (a unit vector on
+// the ground), its half width and depth, opacity, alpha cut (0 blended), the texture's descriptor, flags, roughness, its
+// craters' first index, a tint, its craters' count; a crater is x, z, radius, depth. Returns the colour premultiplied by the
 // cover (xyz) and the cover (w), the stamps laid in their order; rough the cover's roughness
+
+// a value noise in world units, 0 to 1, for the paint worn away in a crater's bowl
+float gg_stamp_hash(int2 c)
+{
+	uint h = (uint)c.x * 73856093u ^ (uint)c.y * 19349663u;
+	h ^= h >> 13;
+	h *= 1274126177u;
+	h ^= h >> 16;
+	return (h & 0xFFFFFF) / 16777216.0;
+}
+float gg_stamp_noise(float2 p)
+{
+	const float2 i = floor(p);
+	const float2 f = p - i;
+	const float2 u = f * f * (3 - 2 * f);
+	const int2 c = int2(i);
+	return lerp(lerp(gg_stamp_hash(c), gg_stamp_hash(c + int2(1, 0)), u.x), lerp(gg_stamp_hash(c + int2(0, 1)), gg_stamp_hash(c + int2(1, 1)), u.x), u.y);
+}
+
 float4 gg_terrain_stamps(ByteAddressBuffer buf, uint block, float2 uv, float texel_uv, out float rough)
 {
 	float4 o = 0;
@@ -406,6 +426,27 @@ float4 gg_terrain_stamps(ByteAddressBuffer buf, uint block, float2 uv, float tex
 		const float4 s = tex.SampleLevel(sampler_linear_clamp, tuv, lod);
 		float a = shape.w > 0 ? saturate((s.a - shape.w) / 0.1 + 0.5) : s.a;
 		a *= shape.z;
+		// the craters over it: the paint worn away in patches across each bowl, more the deeper into it (none at the rim, nearly
+		// all at the middle of a crater 40 units deep or more), so the markings dip with the ground but don't lie fresh at the
+		// bottom of a hole
+		const uint craters = stamps.Load(at + 60);
+		if (a > 0 && craters > 0)
+		{
+			const uint craters_at = stamps.Load(32);
+			const uint crater_indices_at = stamps.Load(36);
+			float wear = 0;
+			for (uint q = 0; q < min(craters, 16u); q++)
+			{
+				const float4 cr = asfloat(stamps.Load4(craters_at + stamps.Load(crater_indices_at + (look.w + q) * 4) * 16));
+				const float r = length(world - cr.xy) / max(cr.z, 1);
+				wear = max(wear, saturate(1 - r * r) * saturate(cr.w / 40));
+			}
+			if (wear > 0)
+			{
+				const float n = gg_stamp_noise(world / 36) * 0.65 + gg_stamp_noise(world / 11 + 17.3) * 0.35;
+				a *= saturate((n - wear * 1.15 + 0.1) / 0.12);
+			}
+		}
 		if (a <= 0)
 			continue;
 		o.rgb = o.rgb * (1 - a) + s.rgb * tint * a;
