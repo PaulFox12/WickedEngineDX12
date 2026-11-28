@@ -175,6 +175,11 @@ namespace wi
 		// GG: with the volumetric lights drawn after FSR, their glow on the upscaled picture weighted by depth this frame [2]
 		// and averaged over frames [0], [1] in turn; the index of this frame's and whether the other holds a frame yet
 		mutable wi::graphics::Texture gg_rtShaftsDisplay[3];
+		// GG: the AO averaged over frames on a jittered frame (wi::renderer::gg_ao_temporal), this frame's and the last's in turn
+		mutable wi::graphics::Texture gg_rtAOTemporal[2];
+		mutable int gg_aoTemporalIndex = 0;
+		mutable bool gg_aoHistoryValid = false;
+		mutable bool gg_aoTemporalThisFrame = false;
 		mutable int gg_shaftsDisplayIndex = 0;
 		mutable bool gg_shaftsDisplayValid = false;
 		wi::graphics::Texture rtBloom; // contains the bright parts of the image + mipchain

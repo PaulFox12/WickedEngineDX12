@@ -1220,7 +1220,12 @@ namespace wi::renderer
 	extern bool gg_volumetric_after_upscale_temporal;
 	// GG: the volumetric lights' history share scaled by the camera's motion this frame (set by RenderPath3D): full when still,
 	// down to gg_volumetric_motion_floor at gg_volumetric_motion_move units or gg_volumetric_motion_turn degrees a frame
-	extern float gg_volumetric_temporal_share_frame, gg_volumetric_motion_move, gg_volumetric_motion_turn, gg_volumetric_motion_floor; // GG: and that composite averaged over frames on the upscaled picture // GG: the after-FSR composite weighted by depth (false: a plain blend, steady under the jitter) // GG: with FSR, the volumetric lights and light shafts added to its output, outside its history // GG: FSR's opaque-only copy taken after the volumetric lights and light shafts // GG: the shafts' composite: a sample kept within this share of the pixel's depth (0: Wicked's one unit)
+	extern float gg_volumetric_temporal_share_frame, gg_volumetric_motion_move, gg_volumetric_motion_turn, gg_volumetric_motion_floor;
+	// GG: the AO averaged over frames by the motion vectors on a jittered frame, at this share of the history (harness SET_AOTEMPORAL)
+	extern bool gg_ao_temporal;
+	extern float gg_ao_temporal_blend;
+	// GG: the frame averaging pass itself, at a given share of the history (GG_VolumetricTemporal is it with the shafts' share)
+	void GG_TemporalFilter(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, float share, wi::graphics::CommandList cmd); // GG: and that composite averaged over frames on the upscaled picture // GG: the after-FSR composite weighted by depth (false: a plain blend, steady under the jitter) // GG: with FSR, the volumetric lights and light shafts added to its output, outside its history // GG: FSR's opaque-only copy taken after the volumetric lights and light shafts // GG: the shafts' composite: a sample kept within this share of the pixel's depth (0: Wicked's one unit)
 	void GG_VolumetricTemporal(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, wi::graphics::CommandList cmd);
 	void GG_HdrProbe_Begin(wi::graphics::CommandList cmd);
 	void GG_HdrProbe_Texture(const wi::graphics::Texture& input, int slot, wi::graphics::CommandList cmd, uint32_t stride = 1);

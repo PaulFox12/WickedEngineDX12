@@ -21711,17 +21711,23 @@ float gg_volumetric_temporal_share_frame = 1.0f;
 float gg_volumetric_motion_move = 3.0f;
 float gg_volumetric_motion_turn = 0.6f;
 float gg_volumetric_motion_floor = 0.15f;
+bool gg_ao_temporal = true;
+float gg_ao_temporal_blend = 0.85f;
 void GG_VolumetricTemporal(const Texture& current, const Texture& history, const Texture& output, bool historyValid, CommandList cmd)
 {
-	device->EventBegin("GG_VolumetricTemporal", cmd);
+	GG_TemporalFilter(current, history, output, historyValid, gg_volumetric_temporal_blend * gg_volumetric_temporal_share_frame, cmd);
+}
+void GG_TemporalFilter(const Texture& current, const Texture& history, const Texture& output, bool historyValid, float share, CommandList cmd)
+{
+	device->EventBegin("GG_TemporalFilter", cmd);
 	PostProcess postprocess;
 	postprocess.resolution.x = output.desc.width;
 	postprocess.resolution.y = output.desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
-	// the shafts' streaks and the shadows in the haze hang in the air, not on the surfaces whose motion carries the history,
-	// so while the camera moves the history is mostly let go (the glow smudged everything in motion, the user, 2026-11-28)
-	postprocess.params0.x = gg_volumetric_temporal_blend * gg_volumetric_temporal_share_frame;
+	// the share of the history: the shafts' scaled by the camera's motion (their streaks hang in the air, not on the surfaces
+	// whose motion carries the history; the user, 2026-11-28), the AO's whole (it lies on the surfaces)
+	postprocess.params0.x = share;
 	postprocess.params0.y = historyValid ? 1.0f : 0.0f;
 	device->BindComputeShader(&ggVolumetricTemporalCS, cmd);
 	device->PushConstants(&postprocess, sizeof(postprocess), cmd);

@@ -1017,7 +1017,36 @@ namespace wi
 		}
 		camera->texture_refraction_index = device->GetDescriptorIndex(&rtSceneCopy, SubresourceType::SRV);
 		camera->texture_waterriples_index = device->GetDescriptorIndex(&rtWaterRipple, SubresourceType::SRV);
-		camera->texture_ao_index = device->GetDescriptorIndex(&rtAO, SubresourceType::SRV);
+		// GG: the AO averaged over frames by the motion vectors on a jittered frame (FSR, TAA): recomputed each frame from the
+		// jittered depth, it flickered on thin pillars in motion once FSR let go of its own history (the user, 2026-11-28); the
+		// lighting reads this frame's average, written by RenderAO
+		gg_aoTemporalThisFrame = wi::renderer::gg_ao_temporal && getAOEnabled() && rtAO.IsValid()
+			&& (getAO() == AO_MSAO || getAO() == AO_SSAO || getAO() == AO_HBAO) && (camera->jitter.x != 0 || camera->jitter.y != 0);
+		if (gg_aoTemporalThisFrame)
+		{
+			if (!gg_rtAOTemporal[0].IsValid() || gg_rtAOTemporal[0].desc.width != rtAO.desc.width || gg_rtAOTemporal[0].desc.height != rtAO.desc.height
+				|| gg_rtAOTemporal[0].desc.format != rtAO.desc.format)
+			{
+				TextureDesc aodesc;
+				aodesc.width = rtAO.desc.width;
+				aodesc.height = rtAO.desc.height;
+				aodesc.format = rtAO.desc.format;
+				aodesc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+				for (int i = 0; i < 2; ++i)
+				{
+					device->CreateTexture(&aodesc, nullptr, &gg_rtAOTemporal[i]);
+					device->SetName(&gg_rtAOTemporal[i], "gg_rtAOTemporal");
+				}
+				gg_aoHistoryValid = false;
+			}
+			gg_aoTemporalIndex = 1 - gg_aoTemporalIndex;
+			camera->texture_ao_index = device->GetDescriptorIndex(&gg_rtAOTemporal[gg_aoTemporalIndex], SubresourceType::SRV);
+		}
+		else
+		{
+			camera->texture_ao_index = device->GetDescriptorIndex(&rtAO, SubresourceType::SRV);
+			gg_aoHistoryValid = false;
+		}
 		camera->texture_ssr_index = device->GetDescriptorIndex(&rtSSR, SubresourceType::SRV);
 		camera->texture_ssgi_index = device->GetDescriptorIndex(&rtSSGI, SubresourceType::SRV);
 		if (rtShadow.IsValid())
@@ -2557,6 +2586,13 @@ namespace wi
 				break;
 			case AO_DISABLED:
 				break;
+			}
+			// GG: this frame's AO averaged with the last's into the texture the lighting reads (PreRender chose it)
+			if (gg_aoTemporalThisFrame)
+			{
+				wi::renderer::GG_TemporalFilter(rtAO, gg_rtAOTemporal[1 - gg_aoTemporalIndex], gg_rtAOTemporal[gg_aoTemporalIndex],
+					gg_aoHistoryValid, wi::renderer::gg_ao_temporal_blend, cmd);
+				gg_aoHistoryValid = true;
 			}
 		}
 	}
