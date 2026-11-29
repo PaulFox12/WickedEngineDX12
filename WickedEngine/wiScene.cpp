@@ -4129,7 +4129,9 @@ namespace wi::scene
 					//GGMAX
 					}
 
-					if (animation.timer > animation.end && animation.speed > 0)
+					// GG: a one-shot animation pauses on the frame its end was drawn (the advance below stops at the end)
+					const bool bOneShot = !animation.IsLooped() && !animation.IsPingPong();
+					if ((animation.timer > animation.end || (bOneShot && animation.timer >= animation.end)) && animation.speed > 0)
 					{
 						if (animation.IsLooped())
 						{
@@ -4150,7 +4152,7 @@ namespace wi::scene
 							animation.Pause();
 						}
 					}
-					else if (animation.timer < animation.start && animation.speed < 0)
+					else if ((animation.timer < animation.start || (bOneShot && animation.timer <= animation.start)) && animation.speed < 0)
 					{
 						if (animation.IsLooped())
 						{
@@ -4175,6 +4177,14 @@ namespace wi::scene
 					if (animation.IsPlaying())
 					{
 						animation.timer += dt * animation.speed;
+						// GG: a one-shot animation's timer stops at its end, so the next frame draws its last pose: it ran a
+						// frame's step past it and that frame was drawn there, inside the next clip on the timeline (a gun's
+						// dry fire showed one frame of the reload's first pose), before the check above paused it
+						if (bOneShot)
+						{
+							if (animation.speed > 0 && animation.timer > animation.end) animation.timer = animation.end;
+							else if (animation.speed < 0 && animation.timer < animation.start) animation.timer = animation.start;
+						}
 					}
 				}
 
