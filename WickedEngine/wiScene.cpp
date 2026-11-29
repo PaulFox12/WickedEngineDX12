@@ -24,6 +24,7 @@ int gg_preframe2_fromprev = 1;
 
 #include <mutex> // GGMAX DIAG: corrupt-geometry tripwire
 #include <cmath> // GGMAX DIAG: std::isfinite
+#include <atomic> // GG: the animation key snap's count
 #include <algorithm> // GGMAX 1.68: std::sort for front-to-back ray candidates
 
 #include "shaders/ShaderInterop_SurfelGI.h"
@@ -2646,6 +2647,71 @@ namespace wi::scene
 	// loop's own first gate). A lever for the harness A/B only (SET_ANIMSCANT0); true = the fix.
 	bool gg_anim_scan_skip_t0 = true;
 
+	// GG: a bone moved between two neighbouring keys in one step (a magazine put back in the gun between two frames of a
+	// reload, 2026-11-29) was blended halfway when a frame fell between them, drawn for that frame in mid air: a linear
+	// key pair whose step is over the floor (units for place and scale, degrees for turn) and gg_anim_keysnap_ratio times
+	// the smaller neighbouring step takes the nearer key instead (the smaller: a bone hidden for one key jumps out and
+	// back in two big steps side by side). A visible toss moving a few units every key keeps blending. 0 blends as before
+	// (harness SET_ANIMKEYSNAP)
+	int gg_anim_keysnap = 1;
+	float gg_anim_keysnap_ratio = 4.0f;
+	float gg_anim_keysnap_place = 10.0f;
+	float gg_anim_keysnap_turn = 45.0f;
+	float gg_anim_keysnap_scale = 0.5f;
+	std::atomic<uint32_t> gg_anim_keysnap_count{ 0 };
+	float gg_anim_keysnap_turncos = 0.9238795f; // cos(gg_anim_keysnap_turn / 2), set again by the harness with the turn
+	// the last 64 pairs snapped, for the harness to name: the channel's target, its path and left key
+	struct GGKeySnapRecord { wi::ecs::Entity target; int path; int key; float step; float around; };
+	GGKeySnapRecord gg_anim_keysnap_last[64] = {};
+	static float gg_anim_keystep(const float* data, int stride, int a, int b)
+	{
+		const float* pa = data + a * stride;
+		const float* pb = data + b * stride;
+		if (stride == 4)
+		{
+			float d = std::abs(pa[0] * pb[0] + pa[1] * pb[1] + pa[2] * pb[2] + pa[3] * pb[3]);
+			if (d > 1.0f) d = 1.0f;
+			return 2.0f * std::acos(d) * 57.29578f;
+		}
+		const float x = pb[0] - pa[0], y = pb[1] - pa[1], z = pb[2] - pa[2];
+		return std::sqrt(x * x + y * y + z * z);
+	}
+	static bool gg_anim_keysnap_pair(const AnimationDataComponent& data, AnimationComponent::AnimationChannel::Path path, int keyLeft, int keyRight, wi::ecs::Entity target)
+	{
+		if (gg_anim_keysnap == 0 || keyRight != keyLeft + 1) return false;
+		int stride = 3;
+		float floor = gg_anim_keysnap_place;
+		if (path == AnimationComponent::AnimationChannel::Path::ROTATION) { stride = 4; floor = gg_anim_keysnap_turn; }
+		else if (path == AnimationComponent::AnimationChannel::Path::SCALE) floor = gg_anim_keysnap_scale;
+		else if (path != AnimationComponent::AnimationChannel::Path::TRANSLATION) return false;
+		const int keys = (int)data.keyframe_times.size();
+		// only inside the timeline, keys on both sides: its first key is often a model's bind pose (a soldier's eyes and
+		// finger ends turned 45-180 degrees from key 1, still after it), which a character at its first frames blends from
+		if (keyLeft < 1 || keyRight + 1 >= keys || data.keyframe_data.size() < (size_t)keys * stride) return false;
+		const float* p = data.keyframe_data.data();
+		// the floor first without a square root or an arc cosine: nearly every pair is under it
+		const float* pa = p + keyLeft * stride;
+		const float* pb = p + keyRight * stride;
+		if (stride == 4)
+		{
+			const float d = std::abs(pa[0] * pb[0] + pa[1] * pb[1] + pa[2] * pb[2] + pa[3] * pb[3]);
+			if (d > gg_anim_keysnap_turncos) return false;
+		}
+		else
+		{
+			const float x = pb[0] - pa[0], y = pb[1] - pa[1], z = pb[2] - pa[2];
+			if (x * x + y * y + z * z < floor * floor) return false;
+		}
+		const float step = gg_anim_keystep(p, stride, keyLeft, keyRight);
+		const float before = gg_anim_keystep(p, stride, keyLeft - 1, keyLeft);
+		const float after = gg_anim_keystep(p, stride, keyRight, keyRight + 1);
+		const float around = before < after ? before : after;
+		if (step < gg_anim_keysnap_ratio * around) return false;
+		const uint32_t slot = gg_anim_keysnap_count.fetch_add(1, std::memory_order_relaxed) & 63;
+		gg_anim_keysnap_last[slot] = { target, (int)path, keyLeft, step, around };
+		return true;
+	}
+
 	void Scene::RunAnimationUpdateSystem(wi::jobsystem::context& ctx)
 	{
 		auto range = wi::profiler::BeginRangeCPU("Animations");
@@ -3419,7 +3485,11 @@ namespace wi::scene
 							else
 							{
 								// Path data interpolation:
-								switch (sampler.mode)
+								AnimationComponent::AnimationSampler::Mode gg_mode = sampler.mode;
+								if (gg_mode == AnimationComponent::AnimationSampler::Mode::LINEAR && gg_anim_keysnap != 0 && timeRight > timeLeft &&
+									animation.timer > timeLeft && animation.timer < timeRight && gg_anim_keysnap_pair(*animationdata, channel.path, keyLeft, keyRight, channel.target))
+									gg_mode = AnimationComponent::AnimationSampler::Mode::STEP;
+								switch (gg_mode)
 								{
 								default:
 								case AnimationComponent::AnimationSampler::Mode::STEP:
