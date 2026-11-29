@@ -2651,15 +2651,16 @@ namespace wi::scene
 	// reload, 2026-11-29) was blended halfway when a frame fell between them, drawn for that frame in mid air: a linear
 	// key pair whose step is over the floor (units for place and scale, degrees for turn) and gg_anim_keysnap_ratio times
 	// the smaller neighbouring step takes the nearer key instead (the smaller: a bone hidden for one key jumps out and
-	// back in two big steps side by side). A visible toss moving a few units every key keeps blending. 0 blends as before
+	// back in two big steps side by side). A visible toss moving a few units every key, and a hand's fast swing under 90
+	// degrees a key (the asset session's check of every gun, 2026-11-29), keep blending. 0 blends as before
 	// (harness SET_ANIMKEYSNAP)
 	int gg_anim_keysnap = 1;
 	float gg_anim_keysnap_ratio = 4.0f;
 	float gg_anim_keysnap_place = 10.0f;
-	float gg_anim_keysnap_turn = 45.0f;
+	float gg_anim_keysnap_turn = 90.0f;
 	float gg_anim_keysnap_scale = 0.5f;
 	std::atomic<uint32_t> gg_anim_keysnap_count{ 0 };
-	float gg_anim_keysnap_turncos = 0.9238795f; // cos(gg_anim_keysnap_turn / 2), set again by the harness with the turn
+	float gg_anim_keysnap_turncos = 0.7071068f; // cos(gg_anim_keysnap_turn / 2), set again by the harness with the turn
 	// the last 64 pairs snapped, for the harness to name: the channel's target, its path and left key
 	struct GGKeySnapRecord { wi::ecs::Entity target; int path; int key; float step; float around; };
 	GGKeySnapRecord gg_anim_keysnap_last[64] = {};
