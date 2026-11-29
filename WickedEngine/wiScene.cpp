@@ -4185,6 +4185,27 @@ namespace wi::scene
 							if (animation.speed > 0 && animation.timer > animation.end) animation.timer = animation.end;
 							else if (animation.speed < 0 && animation.timer < animation.start) animation.timer = animation.start;
 						}
+						// GG: a looped animation wraps as it advances, and a ping-pong one turns, so the next frame draws inside
+						// its range: past its end it drew a frame inside the next clip, before the check above wrapped or turned it
+						else if (animation.IsLooped() && animation.end > animation.start)
+						{
+							const float fLength = animation.end - animation.start;
+							bool bWrapped = false;
+							if (animation.speed > 0 && animation.timer > animation.end) { animation.timer = animation.start + fmodf(animation.timer - animation.end, fLength); bWrapped = true; }
+							else if (animation.speed < 0 && animation.timer < animation.start) { animation.timer = animation.end - fmodf(animation.start - animation.timer, fLength); bWrapped = true; }
+							if (bWrapped)
+							{
+								for (auto& channel : animation.channels)
+								{
+									channel.next_event = 0;
+								}
+							}
+						}
+						else if (animation.IsPingPong())
+						{
+							if (animation.speed > 0 && animation.timer > animation.end) { animation.timer = animation.end; animation.speed = -animation.speed; }
+							else if (animation.speed < 0 && animation.timer < animation.start) { animation.timer = animation.start; animation.speed = -animation.speed; }
+						}
 					}
 				}
 
