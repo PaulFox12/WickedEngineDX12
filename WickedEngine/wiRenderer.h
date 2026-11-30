@@ -521,7 +521,13 @@ namespace wi::renderer
 		DRAWSCENE_FOREGROUND_ONLY = 1 << 8, // only include objects that are tagged as foreground
 		DRAWSCENE_MAINCAMERA = 1 << 9, // If this is active, then ObjectComponent with SetNotVisibleInMainCamera(true) won't be drawn
 		DRAWSCENE_WIREFRAME_OVERLAY = 1 << 10, // draw wireframe overlay
+		DRAWSCENE_GG_SECOND_CHANCE = 1 << 12, // GGMAX BR-0056: draw ONLY the occlusion-culled objects that have a query this frame, each predicated on it
 	};
+
+	// GGMAX BR-0056: may a second-chance pass run for this visibility this frame? (setting on, occlusion culling on and
+	// allowed for vis, predication supported, culling camera not frozen, query heap valid). The caller also needs the
+	// queries of THIS frame resolved into queryPredicationBuffer earlier on the same queue (RenderPath3D: merged list).
+	bool GG_OcclusionSecondChanceActive(const Visibility& vis);
 
 	// Draw the world from a camera. You must call BindCameraCB() at least once in this command list prior to this
 	void DrawScene(

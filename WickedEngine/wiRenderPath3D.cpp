@@ -1315,8 +1315,9 @@ namespace wi
 		// and the merged prepass-tail path. Safe on the prepass list: it renders against
 		// depthBuffer_Main which the prepass just finished writing (same-list sequencing).
 		// GG: gg_split (the main depth multisampled, wi::renderer::gg_occlusion_single_sample): only the lights' and ocean's
-		// queries here, the lights' resolved; the objects' later against a single-sample depth, every query resolved there
-		auto gg_record_occlusion = [this](CommandList cmd, bool gg_split) {
+		// queries here, the lights' resolved; the objects' later against a single-sample depth, every query resolved there.
+		// gg_second_chance_prepass (BR-0056): never with gg_split, whose objects' queries are not drawn yet here
+		auto gg_record_occlusion = [this](CommandList cmd, bool gg_split, bool gg_second_chance_prepass) {
 			GraphicsDevice* device = wi::graphics::GetDevice();
 			auto gg_range = wi::profiler::BeginRangeCPU("RP3D-rec Occlusion"); // GGMAX 1.32
 
@@ -1353,6 +1354,72 @@ namespace wi
 				wi::renderer::GG_OcclusionCulling_ResolveLights(visibility_main, cmd); // must be outside renderpass!
 			else
 				wi::renderer::OcclusionCulling_Resolve(visibility_main, cmd); // must be outside renderpass!
+
+			// GGMAX BR-0056: Occlusion Second Chance - the queries above were drawn against THIS frame's pre-pass depth
+			// and are now resolved into the predication buffer. Draw every object occlusion culled THIS frame into the
+			// pre-pass again, each predicated on its own query: one just uncovered by a camera move gets its depth and
+			// primitive ID now (so the DEPTHREADEQUAL main pass, which draws it predicated too, and SSAO / velocity
+			// computed from this list see it) instead of a frame or more later when its late result arrives. Only on
+			// the merged list: the compute effects wait for THIS list, so they read the completed buffers.
+			if (gg_second_chance_prepass && wi::renderer::GG_OcclusionSecondChanceActive(visibility_main))
+			{
+				auto gg_range_sc = wi::profiler::BeginRangeGPU("Occlusion Second Chance Prepass", cmd);
+				device->EventBegin("Occlusion Second Chance Prepass", cmd);
+				RenderPassImage rp_sc[] = {
+					RenderPassImage::DepthStencil(
+						&depthBuffer_Main,
+						RenderPassImage::LoadOp::LOAD,
+						RenderPassImage::StoreOp::STORE,
+						ResourceState::DEPTHSTENCIL,
+						ResourceState::DEPTHSTENCIL,
+						ResourceState::DEPTHSTENCIL
+					),
+					RenderPassImage::RenderTarget(
+						&rtPrimitiveID_render,
+						RenderPassImage::LoadOp::LOAD,
+						RenderPassImage::StoreOp::STORE,
+						ResourceState::SHADER_RESOURCE_COMPUTE,
+						ResourceState::SHADER_RESOURCE_COMPUTE
+					),
+					RenderPassImage::RenderTarget(
+						&rtCustomDepth,
+						RenderPassImage::LoadOp::LOAD,
+						RenderPassImage::StoreOp::STORE,
+						ResourceState::SHADER_RESOURCE_COMPUTE,
+						ResourceState::SHADER_RESOURCE_COMPUTE
+					),
+					// GG: RT2 as the prepass binds it (the GG draws' own motion), so the same pipelines serve both
+					RenderPassImage::RenderTarget(
+						&rtCustomMotion,
+						RenderPassImage::LoadOp::LOAD,
+						RenderPassImage::StoreOp::STORE,
+						ResourceState::SHADER_RESOURCE_COMPUTE,
+						ResourceState::SHADER_RESOURCE_COMPUTE
+					),
+				};
+				device->RenderPassBegin(rp_sc, rtCustomMotion.IsValid() ? arraysize(rp_sc) : arraysize(rp_sc) - 1, cmd);
+				Rect scissor_sc = GetScissorInternalResolution();
+				device->BindScissorRects(1, &scissor_sc, cmd);
+				Viewport vp_sc;
+				vp_sc.width = (float)depthBuffer_Main.GetDesc().width;
+				vp_sc.height = (float)depthBuffer_Main.GetDesc().height;
+				vp_sc.min_depth = 0;
+				vp_sc.max_depth = 1;
+				device->BindViewports(1, &vp_sc, cmd);
+				wi::renderer::DrawScene(
+					visibility_main,
+					RENDERPASS_PREPASS,
+					cmd,
+					wi::renderer::DRAWSCENE_OPAQUE |
+					wi::renderer::DRAWSCENE_TESSELLATION |
+					wi::renderer::DRAWSCENE_OCCLUSIONCULLING |
+					wi::renderer::DRAWSCENE_MAINCAMERA |
+					wi::renderer::DRAWSCENE_GG_SECOND_CHANCE
+				);
+				device->RenderPassEnd(cmd);
+				device->EventEnd(cmd);
+				wi::profiler::EndRange(gg_range_sc);
+			}
 
 			device->EventEnd(cmd);
 			wi::profiler::EndRange(gg_range); // GGMAX 1.32
@@ -1587,7 +1654,7 @@ namespace wi
 			// GGMAX 1.40 (a): record the occlusion pass at the tail of this list instead of its own
 			if (gg_merge_occlusion)
 			{
-				gg_record_occlusion(cmd, gg_occlusion_1x);
+				gg_record_occlusion(cmd, gg_occlusion_1x, !gg_occlusion_1x); // GGMAX BR-0056: + the second-chance pre-pass (this list feeds the compute effects), not in the split path
 			}
 
 			wi::profiler::EndRange(gg_range_cpu); // GGMAX 1.32
@@ -1762,7 +1829,7 @@ namespace wi
 			cmd = device->BeginCommandList();
 			cmd_occlusionculling = cmd;
 			wi::jobsystem::Execute(ctx, [this, cmd, &gg_record_occlusion](wi::jobsystem::JobArgs args) {
-				gg_record_occlusion(cmd, false);
+				gg_record_occlusion(cmd, false, false); // GGMAX BR-0056: no second chance off the merged list (compute effects do not wait for this one)
 			});
 		}
 
@@ -2284,6 +2351,21 @@ namespace wi
 					cmd,
 					drawscene_flags
 				);
+				// GGMAX BR-0056: the objects the second-chance pre-pass drew (same predicates, so the same set); none in the
+				// split path (gg_occlusion_1x), which has no second-chance pre-pass for this depth-equal pass to match
+				if (gg_render_merge_lists && getOcclusionCullingEnabled() && !(wi::renderer::gg_occlusion_single_sample != 0 && gg_depthBuffer_Occlusion.IsValid()))
+				{
+					wi::renderer::DrawScene(
+						visibility_main,
+						RENDERPASS_MAIN,
+						cmd,
+						wi::renderer::DRAWSCENE_OPAQUE |
+						wi::renderer::DRAWSCENE_TESSELLATION |
+						wi::renderer::DRAWSCENE_OCCLUSIONCULLING |
+						wi::renderer::DRAWSCENE_MAINCAMERA |
+						wi::renderer::DRAWSCENE_GG_SECOND_CHANCE
+					);
+				}
 				wi::profiler::EndRange(range_objects); // GGMAX 3.34
 
 				// Custom scene draw (terrain/trees/grass main opaque):
@@ -3070,6 +3152,21 @@ namespace wi
 				wi::renderer::DRAWSCENE_OCCLUSIONCULLING |
 				wi::renderer::DRAWSCENE_MAINCAMERA
 			);
+			// GGMAX BR-0056: occlusion-culled transparents, each predicated on this frame's query (drawn after the sorted
+			// list - only for the frame or so until the late result marks them visible again)
+			if (gg_render_merge_lists && getOcclusionCullingEnabled())
+			{
+				wi::renderer::DrawScene(
+					visibility_main,
+					RENDERPASS_MAIN,
+					cmd,
+					wi::renderer::DRAWSCENE_TRANSPARENT |
+					wi::renderer::DRAWSCENE_TESSELLATION |
+					wi::renderer::DRAWSCENE_OCCLUSIONCULLING |
+					wi::renderer::DRAWSCENE_MAINCAMERA |
+					wi::renderer::DRAWSCENE_GG_SECOND_CHANCE
+				);
+			}
 
 			// Foreground:
 			vp.min_depth = 1 - foreground_depth_range;
