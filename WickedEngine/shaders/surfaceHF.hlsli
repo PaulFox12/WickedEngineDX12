@@ -246,7 +246,7 @@ struct Surface
 			roughness = surfaceMap.g;
 			const half metalness = surfaceMap.b;
 			const half reflectance = surfaceMap.a;
-			albedo = baseColor.rgb * (1 - max(reflectance, metalness));
+			albedo = baseColor.rgb * (1 - metalness); // Janos db12db00: the dielectric's Fresnel loss is the diffuse terms' (1 - F), not taken here too
 			f0 *= lerp(reflectance.xxx, baseColor.rgb, metalness);
 		}
 

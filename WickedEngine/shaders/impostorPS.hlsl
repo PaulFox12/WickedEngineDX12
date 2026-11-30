@@ -30,7 +30,7 @@ float4 main(VSOut input) : SV_Target
 	surface.init();
 	surface.SetReceiveShadow(true);
 	surface.roughness = roughness;
-	surface.albedo = baseColor.rgb * (1 - max(reflectance, metalness));
+	surface.albedo = baseColor.rgb * (1 - metalness); // Janos db12db00: the dielectric's Fresnel loss is the diffuse terms' (1 - F), not taken here too
 	surface.f0 = lerp(reflectance.xxx, baseColor.rgb, metalness);
 	surface.occlusion = occlusion;
 	surface.P = input.GetPos3D();
