@@ -333,6 +333,21 @@ struct VertexInput
 };
 
 
+// GG: a thin wire (#221, SHADERMATERIAL_OPTION_BIT_GG_THINWIRE): the radius it is drawn at, at a point. At least userdata.z
+// pixels at its distance (userdata.y its own radius), so a far wire covers whole pixels whichever way the camera's jitter
+// falls instead of breaking into dashes; drawn in its own colour, opaque, with its depth and motion, so the fog and haze shade
+// it as they shade the ground behind and FSR 3.1 and the TAA move it as it moves; thinned to nothing over the last quarter
+// of userdata.w, past which none of it is drawn (mixed toward the sky's colour it turned blue against the hills, 2026-11-30)
+float gg_thinwire_radius(in ShaderMaterial material, float3 P)
+{
+	const ShaderCamera cam = GetCamera();
+	const float d = distance(P, cam.position);
+	const float pixel = d * 2.0 / (abs(cam.projection[1][1]) * (float)max(1u, cam.internal_resolution.y));
+	const float far = asfloat(material.userdata.w);
+	const float keep = far > 0 ? saturate((far - d) / (far * 0.25)) : 1;
+	return max(asfloat(material.userdata.y), asfloat(material.userdata.z) * pixel) * keep;
+}
+
 struct VertexSurface
 {
 	float4 position;
@@ -443,6 +458,14 @@ struct VertexSurface
 			position.xyz += sample_wind_object(gg_instance_origin(input.GetInstance().transformRaw), ggWeight, gg_tree_wind_amplitude(ggMatWind));
 		}
 #endif // DISABLE_WIND
+
+		// GG: a thin wire's tube pushed out along its normals (they point out from its middle line) to the radius it is drawn
+		// at (#221; to nothing far off); the same in the depth prepass and the main pass (the camera is the same in both)
+		[branch]
+		if (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE)
+		{
+			position.xyz += normal * (gg_thinwire_radius(material, position.xyz) - asfloat(material.userdata.y));
+		}
 	}
 };
 

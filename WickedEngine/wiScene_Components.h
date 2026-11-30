@@ -156,7 +156,10 @@ namespace wi::scene
 			GG_TERRAIN = 1 << 25,
 			// GG: a plant whose pixels are clipped inside the vehicles' boxes (an .fpe's killboxclip = 1;
 			// wi::renderer::SetKillBoxClip), so its fronds don't poke through a car parked in it
-			GG_KILLBOXCLIP = 1 << 26
+			GG_KILLBOXCLIP = 1 << 26,
+			// GG: a thin wire, drawn at least a pixel or so wide and faded rather than broken into dashes far off (#221; the
+			// cables between the poles); its radius, least radius in pixels and fade distance in userdata.y, z and w
+			GG_THINWIRE = 1 << 27
 		};
 		uint32_t _flags = CAST_SHADOW;
 

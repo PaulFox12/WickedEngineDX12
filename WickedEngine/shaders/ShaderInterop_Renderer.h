@@ -114,6 +114,10 @@ enum SHADERMATERIAL_OPTIONS
 	// GG: a plant clipped inside the vehicles' boxes (MaterialComponent::GG_KILLBOXCLIP, an .fpe's killboxclip = 1;
 	// FrameCB gg_killbox_clip), so its fronds don't poke through a car parked in it; the next bit down
 	SHADERMATERIAL_OPTION_BIT_GG_KILLBOXCLIP = 1 << 21,
+	// GG: a thin wire (MaterialComponent::GG_THINWIRE, #221: the cables between the poles): drawn opaque at least a set number
+	// of pixels wide, thinned to nothing far off; userdata.y its radius, .z the least radius in pixels, .w the distance it is
+	// gone by (floats); the next bit down
+	SHADERMATERIAL_OPTION_BIT_GG_THINWIRE = 1 << 20,
 };
 
 #ifndef __cplusplus

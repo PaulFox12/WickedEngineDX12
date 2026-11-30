@@ -511,6 +511,10 @@ namespace wi::scene
 		{
 			material.options_stencilref |= SHADERMATERIAL_OPTION_BIT_GG_KILLBOXCLIP;
 		}
+		if (_flags & GG_THINWIRE) // GG: a thin wire, widened to a pixel or so and faded (#221)
+		{
+			material.options_stencilref |= SHADERMATERIAL_OPTION_BIT_GG_THINWIRE;
+		}
 
 		material.options_stencilref |= wi::renderer::CombineStencilrefs(engineStencilRef, userStencilRef) << 24u;
 
