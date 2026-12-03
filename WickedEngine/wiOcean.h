@@ -7,6 +7,11 @@
 
 namespace wi
 {
+	// GG: the surface's screen grid reads the wave heights at the mip whose texel is a grid point's spacing on the water, plus
+	// this many mips: turning the camera slides the grid over the waves, and waves finer than it flickered through the
+	// surface; below 0 as before (the finest level everywhere, no mips made)
+	extern float gg_ocean_geomlod;
+
 	class Ocean
 	{
 	public:

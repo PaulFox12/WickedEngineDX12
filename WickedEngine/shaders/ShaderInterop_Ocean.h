@@ -36,6 +36,11 @@ CBUFFER(OceanCB, CBSLOT_OTHER_OCEAN)
 	float xOceanFogMinAmount;	// GG BR-0039: DX11 minimum water fog (0..1)
 
 	float4 xOceanShoreMap;	// GG: terrain height map under the water (Ocean::SetShoreHeightMap): xy world x/z where it starts, z its world size (0 = none), w the water depth at which waves are full
+
+	float xOceanGeomLodBias;	// GG: wi::gg_ocean_geomlod: the surface grid's wave heights read at the mip of its spacing plus this; below 0 the finest everywhere (stock)
+	float xOceanGGPad0;
+	float xOceanGGPad1;
+	float xOceanGGPad2;
 };
 
 #endif // WI_SHADERINTEROP_OCEAN_H

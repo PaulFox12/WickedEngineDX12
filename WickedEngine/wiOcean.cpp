@@ -17,6 +17,8 @@ using namespace wi::scene;
 
 namespace wi
 {
+	float gg_ocean_geomlod = 0.5f;
+
 	namespace ocean_internal
 	{
 		// GG: terrain under the water, set by the application (Ocean::SetShoreHeightMap)
@@ -198,15 +200,28 @@ namespace wi
 		}
 
 		tex_desc.format = Format::R32G32B32A32_FLOAT;
-		tex_desc.mip_levels = 1;
+		// GG: a full mip chain, made after each simulation step, for the surface grid to read at its own spacing (gg_ocean_geomlod)
+		tex_desc.mip_levels = GetMipCount(tex_desc.width, tex_desc.height);
 		wi::vector<XMFLOAT4> displacementdata(tex_desc.width * tex_desc.height); // zero init the heightmap to be valid before first simulation
 		std::fill(displacementdata.begin(), displacementdata.end(), XMFLOAT4(0, 0, 0, 0));
-		SubresourceData initdata;
-		initdata.data_ptr = displacementdata.data();
-		initdata.row_pitch = tex_desc.width * sizeof(XMFLOAT4);
+		wi::vector<SubresourceData> initdata(tex_desc.mip_levels);
+		for (uint32_t i = 0; i < tex_desc.mip_levels; ++i)
+		{
+			initdata[i].data_ptr = displacementdata.data();
+			initdata[i].row_pitch = std::max(1u, tex_desc.width >> i) * sizeof(XMFLOAT4);
+		}
 		tex_desc.layout = ResourceState::COPY_SRC | ResourceState::SHADER_RESOURCE_COMPUTE;
-		device->CreateTexture(&tex_desc, &initdata, &displacementMap);
+		device->CreateTexture(&tex_desc, initdata.data(), &displacementMap);
 		device->SetName(&displacementMap, "displacementMap");
+		for (uint32_t i = 0; i < displacementMap.GetDesc().mip_levels; ++i)
+		{
+			int subresource_index;
+			subresource_index = device->CreateSubresource(&displacementMap, SubresourceType::SRV, 0, 1, i, 1);
+			assert(subresource_index == i);
+			subresource_index = device->CreateSubresource(&displacementMap, SubresourceType::UAV, 0, 1, i, 1);
+			assert(subresource_index == i);
+		}
+		tex_desc.mip_levels = 1;
 
 		for (uint32_t i = 0; i < arraysize(displacementMap_readback); ++i)
 		{
@@ -350,6 +365,7 @@ namespace wi
 		cb.xOceanFoamUnitScale = std::max(0.000001f, params.foam_unit_scale);
 		cb.xOceanFoamAmount = std::max(0.0f, params.foam_amount);
 		cb.xOceanShoreMap = (shoreHeightMap != nullptr && shoreHeightMap->IsValid()) ? shoreMapParams : XMFLOAT4(0, 0, 0, 0);
+		cb.xOceanGeomLodBias = gg_ocean_geomlod;
 
 		return cb;
 	}
@@ -429,6 +445,10 @@ namespace wi
 
 		wi::renderer::GenerateMipChain(gradientMap, wi::renderer::MIPGENFILTER_LINEAR, cmd);
 
+		// GG: the displacement's mips, for the surface grid (gg_ocean_geomlod); the gradients above read its finest level
+		if (gg_ocean_geomlod >= 0)
+			wi::renderer::GenerateMipChain(displacementMap, wi::renderer::MIPGENFILTER_LINEAR, cmd);
+
 		device->EventEnd(cmd);
 	}
 
@@ -439,7 +459,7 @@ namespace wi
 		gg_readback_keepalive--;
 		GraphicsDevice* device = wi::graphics::GetDevice();
 		device->EventBegin("Ocean Readback Copy", cmd);
-		device->CopyResource(&displacementMap_readback[displacement_readback_index], &displacementMap, cmd);
+		device->CopyTexture(&displacementMap_readback[displacement_readback_index], 0, 0, 0, 0, 0, &displacementMap, 0, 0, cmd); // GG: its finest level (the map has mips)
 		displacement_readback_valid[displacement_readback_index] = true;
 		displacement_readback_index = (displacement_readback_index + 1) % device->GetBufferCount();
 		device->EventEnd(cmd);

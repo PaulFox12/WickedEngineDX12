@@ -4,6 +4,17 @@
 Texture2D<float4> texture_displacementmap : register(t0);
 Texture2D<float> texture_shoreheightmap : register(t2); // GG: Ocean::SetShoreHeightMap
 
+// GG: a point of the screen grid unprojected onto the water's plane, as main does it
+float3 gg_gridplane(float2 grid, float2 dim)
+{
+	float2 clip = uv_to_clipspace(grid / float2(dim - 1)) * max(1, xOceanSurfaceDisplacementTolerance);
+	float4 unprojNEAR = mul(GetCamera().inverse_view_projection, float4(clip, 1, 1));
+	unprojNEAR.xyz /= unprojNEAR.w;
+	float4 unprojFAR = mul(GetCamera().inverse_view_projection, float4(clip, 0, 1));
+	unprojFAR.xyz /= unprojFAR.w;
+	return intersectPlaneClampInfinite(unprojNEAR.xyz, normalize(unprojNEAR.xyz - unprojFAR.xyz), float3(0, 1, 0), xOceanWaterHeight);
+}
+
 PSIn main(uint vertexID : SV_VertexID)
 {
 	PSIn Out;
@@ -31,8 +42,22 @@ PSIn main(uint vertexID : SV_VertexID)
 	float2 uv = worldPos.xz * xOceanPatchSizeRecip;
 	if (grid_coord.x > 0 && grid_coord.x < dim.x - 1 && grid_coord.y > 0 && grid_coord.y < dim.y - 1) // don't displace the side edges, to avoid holes
 	{
+		// GG: the wave heights read at the mip whose texel is this grid point's spacing on the water, plus xOceanGeomLodBias: a
+		// turning camera slides the screen grid over the waves, and waves finer than the grid flickered through the surface
+		// ("flies through its simulation", the user, 2026-12-03); their detail stays in the pixel shader's gradients
+		float gg_lod = 0;
+		[branch]
+		if (xOceanGeomLodBias >= 0)
+		{
+			const float3 gg_px = gg_gridplane(float2(grid_coord) + float2(1, 0), dim);
+			const float3 gg_py = gg_gridplane(float2(grid_coord) + float2(0, 1), dim);
+			const float gg_spacing = max(length(gg_px - worldPos), length(gg_py - worldPos));
+			const float gg_texels = gg_spacing * xOceanPatchSizeRecip * (0.5 / xOceanMapHalfTexel);
+			gg_lod = max(0, log2(max(gg_texels, 0.0001)) + xOceanGeomLodBias);
+		}
+
 		// Displace surface:
-		float3 displacement = texture_displacementmap.SampleLevel(sampler_linear_wrap, uv, 0).xzy * OCEAN_M_TO_UNITS;
+		float3 displacement = texture_displacementmap.SampleLevel(sampler_linear_wrap, uv, gg_lod).xzy * OCEAN_M_TO_UNITS;
 		float dist = length(worldPos - GetCamera().position);
 		displacement *= saturate(1 - saturate(dist / GetCamera().z_far - 0.8) * 5.0); // fade will be on edge and inwards 20%
 		// GG: and with distance in metres, as DX11's Wicked fades them (gone by 400 m): further out the projected grid is too
