@@ -85,6 +85,8 @@ namespace wi
 		float screenSpaceShadowRange = 1;
 		float eyeadaptionKey = 0.115f;
 		float eyeadaptionRate = 1;
+		float gg_eyeadaptionExposureMin = 0; // GG: the adapted exposure's floor and ceiling, 0 none
+		float gg_eyeadaptionExposureMax = 0;
 		float fsrSharpness = 1.0f;
 		float fsr2Sharpness = 0.5f;
 		float lightShaftsStrength = 0.5f;
@@ -346,6 +348,8 @@ namespace wi
 		constexpr float getScreenSpaceShadowRange() const { return screenSpaceShadowRange; }
 		constexpr float getEyeAdaptionKey() const { return eyeadaptionKey; }
 		constexpr float getEyeAdaptionRate() const { return eyeadaptionRate; }
+		constexpr float GG_getEyeAdaptionExposureMin() const { return gg_eyeadaptionExposureMin; }
+		constexpr float GG_getEyeAdaptionExposureMax() const { return gg_eyeadaptionExposureMax; }
 		constexpr float getFSRSharpness() const { return fsrSharpness; }
 		constexpr float getFSR2Sharpness() const { return fsr2Sharpness; }
 		constexpr float getLightShaftsStrength() const { return lightShaftsStrength; }
@@ -428,6 +432,7 @@ namespace wi
 		constexpr void setScreenSpaceShadowRange(float value) { screenSpaceShadowRange = value; }
 		constexpr void setEyeAdaptionKey(float value) { eyeadaptionKey = value; }
 		constexpr void setEyeAdaptionRate(float value) { eyeadaptionRate = value; }
+		constexpr void GG_setEyeAdaptionExposureLimits(float minimum, float maximum) { gg_eyeadaptionExposureMin = minimum; gg_eyeadaptionExposureMax = maximum; }
 		constexpr void setFSRSharpness(float value) { fsrSharpness = value; }
 		constexpr void setFSR2Sharpness(float value) { fsr2Sharpness = value; }
 		constexpr void setLightShaftsStrength(float value) { lightShaftsStrength = value; }

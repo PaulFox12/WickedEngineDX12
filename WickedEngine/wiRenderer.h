@@ -673,7 +673,9 @@ namespace wi::renderer
 		const wi::graphics::Texture& sourceImage,
 		wi::graphics::CommandList cmd,
 		float adaption_rate = 1,
-		float eyeadaptionkey = 0.115f
+		float eyeadaptionkey = 0.115f,
+		float exposure_min = 0, // GG: the adapted exposure's floor and ceiling, 0 none
+		float exposure_max = 0
 	);
 
 	struct BloomResources

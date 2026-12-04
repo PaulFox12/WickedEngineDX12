@@ -3701,7 +3701,9 @@ namespace wi
 					rt_first == nullptr ? *rt_read : *rt_first,
 					cmd,
 					getEyeAdaptionRate(),
-					getEyeAdaptionKey()
+					getEyeAdaptionKey(),
+					GG_getEyeAdaptionExposureMin(),
+					GG_getEyeAdaptionExposureMax()
 				);
 			}
 			if (getBloomEnabled())

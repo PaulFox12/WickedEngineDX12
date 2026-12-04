@@ -33,12 +33,18 @@ void main(uint groupIndex : SV_GroupIndex)
 		float weightedAverageLuminance = exp2(((weightedLogAverage / (LUMINANCE_NUM_HISTOGRAM_BINS - 2)) * luminance_log_range) + luminance_log_min);
 		float luminanceLastFrame = luminance_histogram.Load<float>(LUMINANCE_BUFFER_OFFSET_LUMINANCE);
 		float adaptedLuminance = luminanceLastFrame + (weightedAverageLuminance - luminanceLastFrame) * (1 - exp(-max(GetFrame().delta_time, 0.01) * luminance_adaptionrate));
+		// GG: the exposure held between a floor and a ceiling when set (0 none): with no ceiling a dark street's exposure climbs till night reads as dusk
+		float exposure = luminance_eyeadaptionkey / max(adaptedLuminance, 0.0001);
+		if (luminance_exposure_min > 0)
+			exposure = max(exposure, luminance_exposure_min);
+		if (luminance_exposure_max > 0)
+			exposure = min(exposure, luminance_exposure_max);
 #ifdef __PSSL__
 		luminance_histogram.TypedStore<float>(LUMINANCE_BUFFER_OFFSET_LUMINANCE, adaptedLuminance);
-		luminance_histogram.TypedStore<float>(LUMINANCE_BUFFER_OFFSET_EXPOSURE, luminance_eyeadaptionkey / max(adaptedLuminance, 0.0001));
+		luminance_histogram.TypedStore<float>(LUMINANCE_BUFFER_OFFSET_EXPOSURE, exposure);
 #else
 		luminance_histogram.Store<float>(LUMINANCE_BUFFER_OFFSET_LUMINANCE, adaptedLuminance);
-		luminance_histogram.Store<float>(LUMINANCE_BUFFER_OFFSET_EXPOSURE, luminance_eyeadaptionkey / max(adaptedLuminance, 0.0001));
+		luminance_histogram.Store<float>(LUMINANCE_BUFFER_OFFSET_EXPOSURE, exposure);
 #endif // __PSSL__
 	}
 

@@ -21,11 +21,12 @@ static const uint LUMINANCE_BUFFER_OFFSET_LUMINANCE = LUMINANCE_BUFFER_OFFSET_EX
 static const uint LUMINANCE_BUFFER_OFFSET_HISTOGRAM = LUMINANCE_BUFFER_OFFSET_LUMINANCE + 4;
 #define luminance_adaptionrate postprocess.params0.x
 #define luminance_log_min postprocess.params0.y
-#define luminance_log_max postprocess.params0.z
+#define luminance_exposure_min postprocess.params0.z // GG: the adapted exposure's floor, 0 none (the log max was set here and read by no shader)
 #define luminance_log_range postprocess.params0.w
 #define luminance_log_range_rcp postprocess.params1.x
 #define luminance_pixelcount postprocess.params1.y
 #define luminance_eyeadaptionkey postprocess.params1.z
+#define luminance_exposure_max postprocess.params1.w // GG: the adapted exposure's ceiling, 0 none
 
 struct Bloom
 {

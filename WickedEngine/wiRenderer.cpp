@@ -15772,7 +15772,9 @@ void ComputeLuminance(
 	const Texture& sourceImage,
 	CommandList cmd,
 	float adaption_rate,
-	float eyeadaptionkey
+	float eyeadaptionkey,
+	float exposure_min,
+	float exposure_max
 )
 {
 	device->EventBegin("Compute Luminance", cmd);
@@ -15785,11 +15787,13 @@ void ComputeLuminance(
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	luminance_adaptionrate = adaption_rate;
 	luminance_log_min = -10.0f;
-	luminance_log_max = 2.0f;
+	const float luminance_log_max = 2.0f;
 	luminance_log_range = luminance_log_max - luminance_log_min;
 	luminance_log_range_rcp = 1.0f / luminance_log_range;
 	luminance_pixelcount = float(postprocess.resolution.x * postprocess.resolution.y);
 	luminance_eyeadaptionkey = eyeadaptionkey;
+	luminance_exposure_min = std::max(0.0f, exposure_min);
+	luminance_exposure_max = std::max(0.0f, exposure_max);
 
 	device->BindUAV(&res.luminance, 0, cmd);
 
