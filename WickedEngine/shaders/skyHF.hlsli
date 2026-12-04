@@ -92,7 +92,7 @@ float3 AccurateAtmosphericScattering(float2 pixelPosition, float3 rayOrigin, flo
         totalColor *= 1.0f - saturate(GetWeather().gg_overcast); // GG: no sun shafts through the overcast
     }
 
-	if (GetFrame().options & OPTION_BIT_HEIGHT_FOG)
+	if ((GetFrame().options & OPTION_BIT_HEIGHT_FOG) && (GetFrame().options & OPTION_BIT_GG_HEIGHT_FOG_SKY)) // GG: the sky only on request
 	{
 		const float3 planet_center = atmosphere.planetCenter * SKY_UNIT_TO_M;
 		const float bottom_radius = atmosphere.bottomRadius * SKY_UNIT_TO_M;

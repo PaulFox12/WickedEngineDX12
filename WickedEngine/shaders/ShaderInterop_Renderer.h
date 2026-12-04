@@ -1356,6 +1356,9 @@ enum FRAME_OPTIONS
 	// POINT lights only (shadow_cube). It used to set OPTION_BIT_GG_FAST_SHADOWS, which GG's own sun/spot paths (its
 	// lightingHF.hlsli shadow_2D) also honour, so ticking it hardened sun and spot shadows on baked terrain, trees and grass.
 	OPTION_BIT_GG_FAST_POINT_SHADOWS = 1 << 25, // GG: bit 26 is the temporal dither here
+	// GG: the height fog also hazes the sky and the volumetric clouds (Wicked's own blocks in skyHF and the cloud render). Off,
+	// a script's height fog (Lua SetHeightFog) shapes only the fog on surfaces, and the sky stays as the day's scripts set it
+	OPTION_BIT_GG_HEIGHT_FOG_SKY = 1 << 24,
 };
 
 // ---------- Common Constant buffers: -----------------

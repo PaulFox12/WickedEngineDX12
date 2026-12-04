@@ -698,7 +698,7 @@ void RenderClouds(uint3 DTid, float2 uv, float depth, float3 depthWorldPosition,
 	}
 	
 	// Apply height fog if any clouds is detected (depthWeightsSum)
-	if (depthWeightsSum > 0.0 && GetFrame().options & OPTION_BIT_HEIGHT_FOG)
+	if (depthWeightsSum > 0.0 && (GetFrame().options & OPTION_BIT_HEIGHT_FOG) && (GetFrame().options & OPTION_BIT_GG_HEIGHT_FOG_SKY)) // GG: the clouds only on request
 	{
 		// Layer fog on top of luminance
 		float4 fog = GetFog(tDepth, rayOrigin, rayDirection);

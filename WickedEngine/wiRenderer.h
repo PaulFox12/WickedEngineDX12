@@ -166,6 +166,8 @@ namespace wi::renderer
 	// GGMAX 3.114: DX11 fog curve (optical depth past fog start only). setup.ini `fogdx11curve=0`,
 	// harness `SET_FOGCURVE 0|1` (fully live).
 	extern bool gg_dx11_fog_curve;
+	// GG: the height fog also hazes the sky and the volumetric clouds (harness SET_HEIGHTFOG sky 0|1); off by default
+	extern bool gg_height_fog_sky;
 	// GGMAX 3.126: MSAO blur/upsample depth tolerances behave as if the far plane were this many world
 	// units whenever the camera's far plane is larger (0 = stock). setup.ini `msaoreffar`, harness
 	// SET_MSAOREFFAR <units>. See Postprocess_MSAO.

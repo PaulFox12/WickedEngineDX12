@@ -347,6 +347,8 @@ bool gg_dx11_light_falloff = true;
 // GGMAX 3.114: OPTION_BIT_GG_DX11_FOG_CURVE (fogHF.hlsli GetFogAmount). The default fog start of a
 // GameGuru level is 40000 (visuals_resetvalues), so this changes the distant haze on most levels.
 bool gg_dx11_fog_curve = true;
+// GG: the height fog also hazes the sky and the volumetric clouds (OPTION_BIT_GG_HEIGHT_FOG_SKY); off by default
+bool gg_height_fog_sky = false;
 // GGMAX 3.126: MiniEngine's MSAO tolerances are absolute in depth NORMALISED BY zFar (upsample: |dz|/zFar
 // against 1e-7 and a 1e-3 noise filter; blur: zFar/z deltas against a pixel-sized StepSize), tuned for a
 // ~100 m far plane. GameGuru levels run zFar = 500000 inches (12.7 km), so a railing 1-2 m in front of a
@@ -7244,6 +7246,10 @@ void UpdatePerFrameData(
 	if (vis.scene->weather.IsHeightFog())
 	{
 		frameCB.options |= OPTION_BIT_HEIGHT_FOG;
+		if (gg_height_fog_sky)
+		{
+			frameCB.options |= OPTION_BIT_GG_HEIGHT_FOG_SKY;
+		}
 	}
 	if (device->CheckCapability(GraphicsDeviceCapability::RAYTRACING) && GetRaytracedShadowsEnabled() && !IsWireRender())
 	{

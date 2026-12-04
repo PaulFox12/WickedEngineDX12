@@ -24,7 +24,18 @@ inline half GetFogAmount(float distance, float3 O, float3 V)
 		// solve for x, e^(-h * x) = 0.001
 		// x = 6.907755 * h^-1
 		float fogFalloff = 6.907755 * fogFalloffScale;
-		
+
+		// GG: DX11's curve (OPTION_BIT_GG_DX11_FOG_CURVE, the branch below) integrates only past fog.start. The same here:
+		// the ray starts fog.start along V with no soft entry, so a layer far above everything gives exactly that curve
+		// and switching the height fog on changes nothing but the fog above the layer (V is normalised by every caller)
+		[branch] if (GetFrame().options & OPTION_BIT_GG_DX11_FOG_CURVE)
+		{
+			const float skipped = min(max(fog.start, 0), distance);
+			O += V * skipped;
+			distance -= skipped;
+			startDistanceFalloff = 1;
+		}
+
 		float originHeight = O.y;
 		float Z = V.y;
 		float effectiveZ = max(abs(Z), 0.001);
@@ -46,6 +57,8 @@ inline half GetFogAmount(float distance, float3 O, float3 V)
 	else
 	{
 		// Height fog algorithm (above) reduced with infinity start and end heights:
+		// GG: ★ keep the height branch above in step with GGCommonFunctions.hlsli GGEngineFogAmount and the distant
+		// lights' DistantLightVS.hlsl, which mirror it for GameGuru's own draws
 
 		// GGMAX 3.114: DX11 GG's fog curve - optical depth over the distance PAST fog.start, which is
 		// what DX11's objectHF ApplyFog and GG's ApplyFogCustom both did (exp((d - near) * 4 / (near
