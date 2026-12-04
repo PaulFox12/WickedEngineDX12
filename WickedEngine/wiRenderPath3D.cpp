@@ -2938,6 +2938,22 @@ namespace wi
 			&& getMSAASampleCount() == 1);
 		gg_particlesFullDrawn = false;
 		gg_particlesHalfDeferred = false;
+		gg_particlesHalfDrawn = false;
+		// GG: customDraw_Unjittered (the distant lights) drawn without the jitter where the frame has a picture with none: on FSR's
+		// upscaled one, or with the particles drawn apart for the TAA; else in the transparent pass as before
+		gg_dotsRoute = 0;
+		if (customDraw_Unjittered != nullptr && wi::renderer::gg_dots_after_upscale && wi::renderer::GetWireframeMode() == wi::renderer::WIREFRAME_DISABLED)
+		{
+			if (getFSR2Enabled() && fsr2Resources.IsValid() && rtFSR[0].IsValid())
+			{
+				gg_dotsRoute = 2;
+			}
+			else if (wi::renderer::GetParticlesAfterTAAThisFrame())
+			{
+				gg_dotsRoute = 1;
+			}
+		}
+		wi::renderer::gg_dots_route_this_frame = gg_dotsRoute;
 
 		// Water ripple rendering:
 		if (!scene->waterRipples.empty())
@@ -3250,7 +3266,8 @@ namespace wi
 			gg_camera_nojitter.UpdateCamera();
 			wi::renderer::BindCameraCB(gg_camera_nojitter, camera_previous, camera_reflection, cmd);
 		}
-		if (gg_after_taa && wi::renderer::HasLateParticles(visibility_main))
+		const bool gg_late_dots = gg_after_taa && gg_dotsRoute == 1;
+		if (gg_after_taa && (gg_late_dots || wi::renderer::HasLateParticles(visibility_main)))
 		{
 			{
 				RenderPassImage rp[] = {
@@ -3270,6 +3287,15 @@ namespace wi
 			vpf.width = (float)rtParticleFull.GetDesc().width;
 			vpf.height = (float)rtParticleFull.GetDesc().height;
 			device->BindViewports(1, &vpf, cmd);
+			// GG: the unjittered draw first, so the particles in front of it dim it as in the transparent pass
+			if (gg_late_dots)
+			{
+				customDraw_Unjittered(*camera, nullptr, nullptr, rtParticleFull.GetDesc().width, rtParticleFull.GetDesc().height, cmd);
+				device->GG_InvalidateCommandListState(cmd);
+				wi::renderer::BindCameraCB(gg_camera_nojitter, camera_previous, camera_reflection, cmd);
+				wi::renderer::BindCommonResources(cmd);
+				device->BindViewports(1, &vpf, cmd);
+			}
 			wi::renderer::DrawSoftParticles_Late(visibility_main, cmd);
 			device->RenderPassEnd(cmd);
 			gg_particlesFullDrawn = true;
@@ -3289,6 +3315,7 @@ namespace wi
 			device->BindViewports(1, &vph, cmd);
 			wi::renderer::DrawSoftParticles_Half(visibility_main, cmd);
 			device->RenderPassEnd(cmd);
+			gg_particlesHalfDrawn = true;
 
 			if (gg_after_taa)
 			{
@@ -3525,6 +3552,32 @@ namespace wi
 						}
 						device->RenderPassEnd(cmd);
 					}
+				}
+
+				// GG: customDraw_Unjittered (the distant lights) on the upscaled picture, outside FSR's history, which thinned a dot a
+				// pixel across and whose sharpening rimmed it; the picture has no depth, so the draw tests the scene's own (the render
+				// resolution's) in its shader, and is dimmed by the half resolution particles drawn this frame (the big smoke and dust,
+				// laid over the scene before the upscale; the full resolution ones are in the picture and can't dim it)
+				if (gg_dotsRoute == 2 && customDraw_Unjittered != nullptr)
+				{
+					device->Barrier(GPUBarrier::Image(&depthBuffer_Copy, depthBuffer_Copy.desc.layout, ResourceState::SHADER_RESOURCE), cmd);
+					RenderPassImage gg_rp[] = {
+						RenderPassImage::RenderTarget(&rtFSR[0], RenderPassImage::LoadOp::LOAD, RenderPassImage::StoreOp::STORE, rtFSR[0].desc.layout, rtFSR[0].desc.layout),
+					};
+					device->RenderPassBegin(gg_rp, arraysize(gg_rp), cmd);
+					Viewport gg_vp;
+					gg_vp.width = (float)rtFSR[0].desc.width;
+					gg_vp.height = (float)rtFSR[0].desc.height;
+					device->BindViewports(1, &gg_vp, cmd);
+					Rect gg_scissor;
+					gg_scissor.from_viewport(gg_vp);
+					device->BindScissorRects(1, &gg_scissor, cmd);
+					customDraw_Unjittered(*camera, &depthBuffer_Copy, gg_particlesHalfDrawn ? &rtParticleHalf : nullptr, rtFSR[0].desc.width, rtFSR[0].desc.height, cmd);
+					device->RenderPassEnd(cmd);
+					device->Barrier(GPUBarrier::Image(&depthBuffer_Copy, ResourceState::SHADER_RESOURCE, depthBuffer_Copy.desc.layout), cmd);
+					device->GG_InvalidateCommandListState(cmd);
+					wi::renderer::BindCameraCB(*camera, camera_previous, camera_reflection, cmd);
+					wi::renderer::BindCommonResources(cmd);
 				}
 
 				rt_read = &rtFSR[0];

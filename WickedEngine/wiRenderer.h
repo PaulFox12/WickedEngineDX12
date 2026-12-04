@@ -1224,6 +1224,11 @@ namespace wi::renderer
 	extern bool gg_volumetric_after_upscale;
 	extern bool gg_volumetric_after_upscale_depth;
 	extern bool gg_volumetric_after_upscale_temporal;
+	// GG: RenderPath3D's customDraw_Unjittered (the distant lights) drawn without the camera's jitter after the TAA or FSR, out of
+	// their history (on by default); and where this frame's draw goes, for the transparent hook to leave it out: 0 in the
+	// transparent pass as before, 1 with the particles drawn apart for the TAA, 2 on FSR's upscaled picture
+	extern bool gg_dots_after_upscale;
+	extern int gg_dots_route_this_frame;
 	// GG: the volumetric lights' history share scaled by the camera's motion this frame (set by RenderPath3D): full when still,
 	// down to gg_volumetric_motion_floor at gg_volumetric_motion_move units or gg_volumetric_motion_turn degrees a frame
 	extern float gg_volumetric_temporal_share_frame, gg_volumetric_motion_move, gg_volumetric_motion_turn, gg_volumetric_motion_floor;

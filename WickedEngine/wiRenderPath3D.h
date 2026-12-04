@@ -166,6 +166,8 @@ namespace wi
 		wi::graphics::Texture rtParticleFull; // GG: the full resolution soft particles drawn apart while the TAA is on, as rtParticleHalf
 		mutable bool gg_particlesFullDrawn = false; // GG: this frame's, for the composite after the TAA
 		mutable bool gg_particlesHalfDeferred = false;
+		mutable int gg_dotsRoute = 0; // GG: this frame's customDraw_Unjittered (wi::renderer::gg_dots_route_this_frame)
+		mutable bool gg_particlesHalfDrawn = false; // GG: rtParticleHalf drawn this frame (else it holds an older frame's)
 		wi::graphics::Texture rtVolumetricLights; // contains the volumetric light results
 		// GG: the volumetric light results averaged over frames (wi::renderer::GG_VolumetricTemporal), this frame's and the
 		// last's in turn; the index of this frame's and whether the other holds a frame yet
@@ -493,6 +495,12 @@ namespace wi
 		void (*customDraw_Prepass_Reflections)(const wi::primitive::Frustum*, wi::graphics::CommandList) = nullptr;
 		void (*customDraw_Opaque)(const wi::primitive::Frustum*, int mode, wi::graphics::CommandList) = nullptr;
 		void (*customDraw_Transparent)(const wi::primitive::Frustum*, wi::graphics::CommandList) = nullptr;
+		// GG: drawn without the camera's jitter after the TAA or FSR (wi::renderer::gg_dots_after_upscale), inside a render pass
+		// on a target width x height: with the particles drawn apart for the TAA (depth null: the scene's depth is bound and
+		// tested; the particles drawn after dim it), or on FSR's upscaled picture (depth the scene's at the render resolution,
+		// for the shader to test: the picture has none; cover, when not null, the half resolution particles drawn this frame,
+		// whose alpha is the share of the scene showing through them). The camera is the jittered one, so the jitter is known
+		void (*customDraw_Unjittered)(const wi::scene::CameraComponent&, const wi::graphics::Texture* depth, const wi::graphics::Texture* cover, uint32_t width, uint32_t height, wi::graphics::CommandList) = nullptr;
 		// GGMAX 3.120: a stand-in water surface seen from BELOW, drawn in the ocean's slot (RenderTransparents) - before
 		// the transparent scene, so transparents composite over it as they do over the live ocean. Called only while
 		// the camera is below oceanParameters.waterHeight, inside its own render pass.
