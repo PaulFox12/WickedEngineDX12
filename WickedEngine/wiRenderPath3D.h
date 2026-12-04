@@ -506,6 +506,10 @@ namespace wi
 		// for the shader to test: the picture has none; cover, when not null, the half resolution particles drawn this frame,
 		// whose alpha is the share of the scene showing through them). The camera is the jittered one, so the jitter is known
 		void (*customDraw_Unjittered)(const wi::scene::CameraComponent&, const wi::graphics::Texture* depth, const wi::graphics::Texture* cover, uint32_t width, uint32_t height, wi::graphics::CommandList) = nullptr;
+		// GG: drawn into the planar reflection after its transparents, inside its render pass (the reflection's depth bound and
+		// tested), with the mirrored camera and the target's size and sample count; true if it drew, and the engine then rebinds
+		// its camera and state
+		bool (*customDraw_Reflection)(const wi::scene::CameraComponent&, uint32_t width, uint32_t height, uint32_t sample_count, wi::graphics::CommandList) = nullptr;
 		// GGMAX 3.120: a stand-in water surface seen from BELOW, drawn in the ocean's slot (RenderTransparents) - before
 		// the transparent scene, so transparents composite over it as they do over the live ocean. Called only while
 		// the camera is below oceanParameters.waterHeight, inside its own render pass.

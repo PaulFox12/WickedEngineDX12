@@ -2085,6 +2085,19 @@ namespace wi
 					); // separate renderscene, to be drawn after opaque and transparent sort order
 				}
 				wi::profiler::EndRange(gg_range);
+				// GG: the game's own draws in the reflection (the distant lights on the water)
+				if (customDraw_Reflection)
+				{
+					gg_range = wi::profiler::BeginRangeGPU("Planar Reflections Custom Late", cmd);
+					const bool drew = customDraw_Reflection(camera_reflection, depthBuffer_Reflection.desc.width, depthBuffer_Reflection.desc.height, depthBuffer_Reflection.desc.sample_count, cmd);
+					wi::profiler::EndRange(gg_range);
+					if (drew)
+					{
+						wi::graphics::GetDevice()->GG_InvalidateCommandListState(cmd);
+						wi::renderer::BindCameraCB(camera_reflection, camera_reflection_previous, camera_reflection, cmd);
+						wi::renderer::BindCommonResources(cmd);
+					}
+				}
 				gg_range = wi::profiler::BeginRangeGPU("Planar Reflections Tail", cmd);
 
 				if (scene->weather.IsRealisticSky() && scene->weather.IsRealisticSkyAerialPerspective())
