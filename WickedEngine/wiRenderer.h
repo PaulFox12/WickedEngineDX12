@@ -1228,6 +1228,9 @@ namespace wi::renderer
 	extern bool gg_volumetric_after_upscale;
 	extern bool gg_volumetric_after_upscale_depth;
 	extern bool gg_volumetric_after_upscale_temporal;
+	// GG: a spot light's beam drawn into a cone mesh wide enough for its angle (on by default): Wicked's scale covers half
+	// angles to 45 degrees, and a wider beam was cut along the mesh's sides in straight lines from its tip
+	extern bool gg_volumetric_cone_fit;
 	// GG: RenderPath3D's customDraw_Unjittered (the distant lights) drawn without the camera's jitter after the TAA or FSR, out of
 	// their history (on by default); and where this frame's draw goes, for the transparent hook to leave it out: 0 in the
 	// transparent pass as before, 1 with the particles drawn apart for the TAA, 2 on FSR's upscaled picture
@@ -1588,6 +1591,7 @@ namespace wi::renderer
 	void GetShadowMovers(wi::vector<std::pair<wi::ecs::Entity, uint32_t>>& out);
 	void SetShadowFadeSeconds(float seconds); // GG: a point or spot shadow fades in over this (0 none)
 	void GetShadowFadeStats(float& seconds, uint32_t& started);
+	int GetLocalShadowGranted(wi::ecs::Entity entity); // GG: 1 granted a local shadow in the last budget pass, 0 not, -1 no budget
 	void SetLocalShadowStableSlots(int value); // GG: stable atlas slots for the local shadows (1) or the per-frame pack (0)
 	void GetLocalShadowSlotStats(int& stable, uint32_t& newRenders, uint32_t& slotFails);
 	// GG Phase 2: cache static local shadows (render once, reuse atlas texels until something changes).

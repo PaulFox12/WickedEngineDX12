@@ -1513,6 +1513,9 @@ namespace wi::scene
 		float gg_maxDistance = 0.0f; // GG: this light's own reach from the camera (its range added); 0 takes gg_light_max_distance
 		float gg_volumetric_fade = 1.0f; // GG: a point or spot light's beam faded in or out (0 to 1) as it gains or loses its slot
 		float gg_volumetric_cone = 1.0f; // GG: a spot light's beam's cone as a share of the light's (0.02 to 1), fading softly from its axis to its edge
+		float gg_volumetric_back = 0.0f; // GG: a spot light's beam's tip set back this far behind the light along its aim (a lamp's bulb above its light)
+		float gg_shadow_strength = 1.0f; // GG: the share of a point or spot light's shadow drawn (1 full, 0 unshadowed), eased by GameGuru so a shadow switched off fades out
+		bool gg_shadow_leaving = false; // GG: the shadow is fading out: ranked last for the local shadow budget's slots, so a cap cuts it before a light still wanted
 
 		wi::vector<wi::Resource> lensFlareRimTextures;
 

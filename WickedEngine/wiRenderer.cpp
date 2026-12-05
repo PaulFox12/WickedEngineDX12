@@ -583,7 +583,8 @@ static wi::vector<wi::ecs::Entity> localShadowDirty;
 int gg_shadow_stable_slots = 1;
 // GG (2026-11-17, the user): a point or spot light's shadow FADES IN over this many seconds from the frame it gains one
 // (a lamp joining the shadowed set as the player moves popped its shadow in at once); the fade rides in the light's colour
-// alpha, which the shaders read only for this. 0 = no fade (harness SET_SHADOWFADE). Losing a shadow stays immediate.
+// alpha, which the shaders read only for this. 0 = no fade (harness SET_SHADOWFADE). Losing a shadow fades too (2026-12-05):
+// GameGuru eases a light's gg_shadow_strength out over the same seconds before it stops casting, and that rides in the alpha.
 float gg_shadow_fade_seconds = 0.3f;
 struct GGShadowFade { double start = 0; uint64_t lastFrame = 0; };
 static wi::unordered_map<wi::ecs::Entity, GGShadowFade> gg_shadowFades;
@@ -6371,6 +6372,10 @@ void UpdateVisibility(Visibility& vis)
 				// camera motion (no shadow-pop). Keyed on Entity, not the reused per-frame light index.
 				for (size_t p = 0; p < localShadowGrantedPrev.size(); ++p)
 					if (localShadowGrantedPrev[p] == c.ent) { c.score *= 1.15f; break; }
+				// GG: a shadow fading out (switched off, gg_shadow_leaving) ranks after every light still wanted, kept in its own
+				// order, so a cap passed while it fades cuts it, already part faded, and never a light wanted
+				if (L.gg_shadow_leaving)
+					c.score = c.score / (1.0f + c.score) - 1.0f;
 				if (lt == LightComponent::POINT) candsPoint.push_back(c); else candsSpot.push_back(c);
 			}
 			localShadowGrantedPrev.clear();
@@ -7891,9 +7896,10 @@ void UpdatePerFrameData(
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_CASTING_SHADOW);
 			}
-			// GG: the shadow's fade in its colour's alpha
+			// GG: the shadow's fade in its colour's alpha: its fade in times the share GameGuru eases out (gg_shadow_strength)
 			shaderentity.SetColor(float4(light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity,
-				gg_ShadowFadeFor(entity, shadowmap && light.IsCastingShadow() && (!GG_LocalShadowBudgetActive() || shadow_rect.w > 0), device->GetFrameCount())));
+				gg_ShadowFadeFor(entity, shadowmap && light.IsCastingShadow() && (!GG_LocalShadowBudgetActive() || shadow_rect.w > 0), device->GetFrameCount())
+				* wi::math::saturate(light.gg_shadow_strength)));
 			if (light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
@@ -7971,9 +7977,10 @@ void UpdatePerFrameData(
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_CASTING_SHADOW);
 			}
-			// GG: the shadow's fade in its colour's alpha
+			// GG: the shadow's fade in its colour's alpha: its fade in times the share GameGuru eases out (gg_shadow_strength)
 			shaderentity.SetColor(float4(light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity,
-				gg_ShadowFadeFor(entity, shadowmap && light.IsCastingShadow() && (!GG_LocalShadowBudgetActive() || shadow_rect.w > 0), device->GetFrameCount())));
+				gg_ShadowFadeFor(entity, shadowmap && light.IsCastingShadow() && (!GG_LocalShadowBudgetActive() || shadow_rect.w > 0), device->GetFrameCount())
+				* wi::math::saturate(light.gg_shadow_strength)));
 			if (light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
@@ -10174,14 +10181,23 @@ void DrawVolumeLights(
 				uint packed = wi::math::pack_half2(std::pow(std::sin(beamConeAngle), 2.0f), std::pow(std::cos(beamConeAngle), 2.0f));
 				std::memcpy(&miscCb.g_xColor.z, &packed, sizeof(packed));
 
-				const XMVECTOR LightPos = XMLoadFloat3(&light.position);
+				// GG: the beam's tip set back behind the light along its aim (gg_volumetric_back: a lamp's light sits under its
+				// bulb, and the beam must leave the bulb); the light's direction points back from its pool, so the tip is along it
+				const float beamBack = std::max(0.0f, light.gg_volumetric_back);
 				const XMVECTOR LightDirection = XMLoadFloat3(&light.direction);
+				const XMVECTOR LightPos = XMLoadFloat3(&light.position) + LightDirection * beamBack;
 				const XMVECTOR L = XMVector3Normalize(LightPos - CamPos);
 				const float spot_factor = XMVectorGetX(XMVector3Dot(L, LightDirection));
 				const float spot_cutoff = std::cos(beamConeAngle);
-				miscCb.g_xColor.w = (spot_factor < spot_cutoff) ? 1.0f : 0.0f;
+				// GG: the camera outside the cone in the sign, the tip's setback in the size (1 + back): the shader takes both
+				miscCb.g_xColor.w = ((spot_factor < spot_cutoff) ? 1.0f : -1.0f) * (1.0f + beamBack);
 
-				const float coneS = (const float)(beamConeAngle * 2 / XM_PIDIV4);
+				// GG: the cone mesh's sides are at atan(coneS / 2) from its axis, a 32-sided cone inside the round one: Wicked's
+				// scale reaches the beam's angle only to 45 degrees, and a wider beam (a streetlamp's 80 degree cone at width
+				// 0.8) was cut along the mesh's sides in straight lines from its tip; widened to cover it (gg_volumetric_cone_fit)
+				float coneS = (const float)(beamConeAngle * 2 / XM_PIDIV4);
+				if (gg_volumetric_cone_fit)
+					coneS = std::max(coneS, 2.05f * std::tan(std::min(beamConeAngle, XMConvertToRadians(85.0f))));
 				XMStoreFloat4x4(&miscCb.g_xTransform,
 					XMMatrixScaling(coneS * light.GetRange(), light.GetRange(), coneS * light.GetRange()) *
 					XMMatrixRotationQuaternion(XMLoadFloat4(&light.rotation)) *
@@ -10420,6 +10436,15 @@ uint32_t GetLocalShadowFullClearTotal()
 // GG: the local shadows' fade-in time in seconds (0 none), and how many fades have begun
 void SetShadowFadeSeconds(float seconds) { gg_shadow_fade_seconds = seconds < 0.0f ? 0.0f : seconds; }
 void GetShadowFadeStats(float& seconds, uint32_t& started) { seconds = gg_shadow_fade_seconds; started = gg_shadowFadesStarted; }
+// GG: a light's place in the last budget pass: 1 granted a local shadow, 0 not (capped, or not a candidate: no shadow flag, out of
+// view), -1 no budget in force (every caster keeps its shadow)
+int GetLocalShadowGranted(wi::ecs::Entity entity)
+{
+	if (!GG_LocalShadowBudgetActive()) return -1;
+	for (wi::ecs::Entity e : localShadowGrantedPrev)
+		if (e == entity) return 1;
+	return 0;
+}
 void SetLocalShadowStableSlots(int value)
 {
 	if (gg_shadow_stable_slots != value)
@@ -21810,6 +21835,7 @@ bool gg_fsr_prealpha_after_shafts = true;
 bool gg_volumetric_after_upscale = true;
 bool gg_volumetric_after_upscale_depth = true;
 bool gg_volumetric_after_upscale_temporal = true;
+bool gg_volumetric_cone_fit = true;
 bool gg_dots_after_upscale = true;
 int gg_dots_route_this_frame = 0;
 float gg_volumetric_temporal_share_frame = 1.0f;

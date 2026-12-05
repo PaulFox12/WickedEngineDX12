@@ -69,8 +69,11 @@ float4 main(VertexToPixel input) : SV_TARGET
 	// left hard steps where the ground left the reach and at every depth edge, and a haze over the whole street; summed, a
 	// ray through more of the lit air gets more of it and one that grazes it a little
 	const float range = light.GetRange();
+	// GG: the beam's tip set back behind the light along its aim (g_xColor.w: the camera outside the cone in the sign, 1 + the
+	// setback in the size): a lamp's light sits under its bulb, and the beam, its reach and its cone leave the bulb
+	const float3 beamPos = light.position + light.GetDirection() * max(0, abs(g_xColor.w) - 1);
 	const float3 rayDir = -V;
-	const float3 oc = nearP - light.position;
+	const float3 oc = nearP - beamPos;
 	const float b = dot(oc, rayDir);
 	const float h = b * b - (dot(oc, oc) - range * range);
 	if (h <= 0)
@@ -84,7 +87,7 @@ float4 main(VertexToPixel input) : SV_TARGET
 		float tnear = 0;
 		float tfar = 0;
 		float2 sina2_cosa2 = unpack_half2(asuint(g_xColor.z));
-		if (intersectInfiniteCone(GetCamera().position, -V, light.position, light.GetDirection(), sina2_cosa2.x, sina2_cosa2.y, tnear, tfar))
+		if (intersectInfiniteCone(GetCamera().position, -V, beamPos, light.GetDirection(), sina2_cosa2.x, sina2_cosa2.y, tnear, tfar))
 		{
 			tNear = max(tNear, tnear); // GG: the later of the reach's and the cone's near sides
 			//return float4(1,0,0,1);
@@ -113,7 +116,7 @@ float4 main(VertexToPixel input) : SV_TARGET
 	[loop]
 	for (uint i = 0; i < sampleCount; ++i)
 	{
-		float3 L = light.position - P;
+		float3 L = beamPos - P;
 		// GG: the distance and range in full floats: at GG's scale a light's range squared (1,000 units: 1,000,000) and any
 		// distance squared past 256 units overflow a half where a GPU keeps min16float at 16 bits
 		const float dist2 = dot(L, L);
