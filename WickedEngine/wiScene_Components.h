@@ -159,7 +159,12 @@ namespace wi::scene
 			GG_KILLBOXCLIP = 1 << 26,
 			// GG: a thin wire, drawn at least a pixel or so wide and faded rather than broken into dashes far off (#221; the
 			// cables between the poles); its radius, least radius in pixels and fade distance in userdata.y, z and w
-			GG_THINWIRE = 1 << 27
+			GG_THINWIRE = 1 << 27,
+			// GGMAX BR-0061b: == DX11 shaderType SHADERTYPE_WEAPON (the gg_hide_weapons set). Set by every
+			// WickedCall_SetMeshDisableDepth(true) whatever weaponforcedepth is; cleared ONLY where DX11 game code
+			// overwrote shaderType, never by transparency or depth re-enable. Read by RenderMeshes. Keep reserved.
+			// GG: bit 28 here, where Lee has 25 (ours holds GG_TERRAIN)
+			GG_WEAPONSHADER = 1 << 28
 		};
 		uint32_t _flags = CAST_SHADOW;
 
@@ -316,6 +321,7 @@ namespace wi::scene
 		constexpr bool IsCastingShadow() const { return _flags & CAST_SHADOW; }
 		constexpr bool IsAlphaTestEnabled() const { return alphaRef <= 1.0f - 1.0f / 256.0f; }
 		constexpr bool IsForceDepth() const { return _flags & GG_FORCEDEPTH; } // GGMAX 2.09
+		constexpr bool IsWeaponShader() const { return _flags & GG_WEAPONSHADER; } // GGMAX BR-0061b
 		constexpr bool IsUsingVertexColors() const { return _flags & USE_VERTEXCOLORS; }
 		constexpr bool IsUsingWind() const { return _flags & USE_WIND; }
 		constexpr bool IsReceiveShadow() const { return (_flags & DISABLE_RECEIVE_SHADOW) == 0; }
@@ -358,6 +364,8 @@ namespace wi::scene
 		// GGMAX 2.09: rides the existing _flags serialization, so it survives Entity_Duplicate's
 		// serialize round-trip (see the "unserialized field silently defaults in every clone" rule).
 		constexpr void SetForceDepth(bool value) { SetDirty(); if (value) { _flags |= GG_FORCEDEPTH; } else { _flags &= ~GG_FORCEDEPTH; } }
+		// GGMAX BR-0061b: rides _flags serialization like GG_FORCEDEPTH. Pair every DX11-mirrored shaderType write with SetWeaponShader(false).
+		constexpr void SetWeaponShader(bool value) { SetDirty(); if (value) { _flags |= GG_WEAPONSHADER; } else { _flags &= ~GG_WEAPONSHADER; } }
 		constexpr void SetUseVertexColors(bool value) { SetDirty(); if (value) { _flags |= USE_VERTEXCOLORS; } else { _flags &= ~USE_VERTEXCOLORS; } }
 		constexpr void SetUseWind(bool value) { SetDirty(); if (value) { _flags |= USE_WIND; } else { _flags &= ~USE_WIND; } }
 		constexpr void SetUseSpecularGlossinessWorkflow(bool value) { SetDirty(); if (value) { _flags |= SPECULAR_GLOSSINESS_WORKFLOW; } else { _flags &= ~SPECULAR_GLOSSINESS_WORKFLOW; } }
