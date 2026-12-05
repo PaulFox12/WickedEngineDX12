@@ -232,6 +232,14 @@ namespace wi::renderer
 	// (false = stock hard cut, for A/B); per-frame count of casters inside their fade band.
 	extern bool gg_shadow_distance_fade;
 	extern std::atomic<unsigned int> gg_dbg_shadow_fading;
+	// GG: the width in world units a shadow starting before its object's own fade dissolves over (1300 at first; 0 its radius)
+	extern float gg_shadow_fade_band;
+	// GG: the sun's shadow caster census (off until asked: harness SHADOW_CENSUS) and its last gather as text
+	extern bool gg_shadow_census;
+	void GetSunShadowCensus(std::string& out);
+	// GG: a local shadow's alpha as packed into its light's colour and its atlas rect (x, y, w, h), and the frames since; false if
+	// never recorded (only while gg_shadow_census is on)
+	bool GetLocalShadowDrawn(wi::ecs::Entity e, float& alpha, int rect[4], uint64_t& age);
 	// GGMAX 2.31: per-MESH draw tracer for the harness WHYNOTDRAWN command. Set gg_dbg_watch_mesh
 	// to a mesh index to arm it (-1 = off, zero cost). Counters are per RENDERPASS, so a mesh that
 	// draws in SHADOW but not in MAIN — the "no mesh, perfect shadow" signature — is visible at a

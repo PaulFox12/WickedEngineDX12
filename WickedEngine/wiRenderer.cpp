@@ -473,6 +473,9 @@ unsigned int gg_shadow_texel_skipped = 0;
 // SET_SHADOWDISTFADE 0, for A/B); gg_dbg_shadow_fading counts the casters inside their fade band this
 // frame - the executed-check that the dither is actually being asked for.
 bool gg_shadow_distance_fade = true;
+// GG: the width in world units such a shadow dissolves over when it starts before its object fades (gg_shadow_fade_start:
+// the Tree Shadow LOD Distance), 1300 (33 m) at first; 0 the object's radius as before (harness SET_SHADOWFADEBAND)
+float gg_shadow_fade_band = 1300.0f;
 std::atomic<unsigned int> gg_dbg_shadow_fading{ 0 };
 std::atomic<unsigned long long> gg_dbg_transparent_shadow_frames{ 0 };
 
@@ -590,7 +593,9 @@ struct GGShadowFade { double start = 0; uint64_t lastFrame = 0; };
 static wi::unordered_map<wi::ecs::Entity, GGShadowFade> gg_shadowFades;
 static uint32_t gg_shadowFadesStarted = 0; // shadows that began a fade (harness)
 // the fade (0..1) of a light this frame; casting false forgets it, so its next shadow fades in again; a light not seen
-// last frame starts afresh too
+// for more than GG_SHADOWFADE_GAP frames starts afresh too (a screenshot or readback submits its own command list and
+// advances the frame count: with no gap allowed every harness shot started every shadow's fade in again)
+static const uint64_t GG_SHADOWFADE_GAP = 8;
 static float gg_ShadowFadeFor(wi::ecs::Entity e, bool casting, uint64_t frame)
 {
 	if (!casting)
@@ -601,7 +606,7 @@ static float gg_ShadowFadeFor(wi::ecs::Entity e, bool casting, uint64_t frame)
 	static wi::Timer clock; // started at its first use
 	const double now = clock.elapsed_seconds();
 	GGShadowFade& f = gg_shadowFades[e];
-	if (f.lastFrame == 0 || frame > f.lastFrame + 1)
+	if (f.lastFrame == 0 || frame > f.lastFrame + GG_SHADOWFADE_GAP)
 	{
 		f.start = now;
 		gg_shadowFadesStarted++;
@@ -610,6 +615,31 @@ static float gg_ShadowFadeFor(wi::ecs::Entity e, bool casting, uint64_t frame)
 	if (gg_shadow_fade_seconds <= 0.0f) return 1.0f;
 	const double t = (now - f.start) / (double)gg_shadow_fade_seconds;
 	return t >= 1.0 ? 1.0f : (t <= 0.0 ? 0.0f : (float)t);
+}
+// GG: each local shadow's alpha as packed into its light's colour (what the shaders read) and its atlas rect, the last frame
+// it was written; recorded only while the shadow census is on (harness SHADOW_CENSUS, read by SHADOW_GRANTS)
+struct GGShadowDrawn { float alpha = 0; int x = 0, y = 0, w = 0, h = 0; uint64_t frame = 0; };
+static wi::unordered_map<wi::ecs::Entity, GGShadowDrawn> gg_shadowDrawn;
+static std::mutex gg_shadowDrawnLock;
+static void gg_RecordShadowDrawn(wi::ecs::Entity e, const ShaderEntity& se, const wi::rectpacker::Rect& r, uint64_t frame)
+{
+	std::lock_guard<std::mutex> lock(gg_shadowDrawnLock);
+	GGShadowDrawn& d = gg_shadowDrawn[e];
+	d.alpha = XMConvertHalfToFloat((HALF)(se.color.y >> 16u));
+	d.x = r.x; d.y = r.y; d.w = r.w; d.h = r.h;
+	d.frame = frame;
+}
+// false if never recorded; age the frames since it was last written
+bool GetLocalShadowDrawn(wi::ecs::Entity e, float& alpha, int rect[4], uint64_t& age)
+{
+	std::lock_guard<std::mutex> lock(gg_shadowDrawnLock);
+	auto it = gg_shadowDrawn.find(e);
+	if (it == gg_shadowDrawn.end()) return false;
+	alpha = it->second.alpha;
+	rect[0] = it->second.x; rect[1] = it->second.y; rect[2] = it->second.w; rect[3] = it->second.h;
+	const uint64_t now = device ? device->GetFrameCount() : it->second.frame;
+	age = now >= it->second.frame ? now - it->second.frame : 0;
+	return true;
 }
 static const int GG_SLOTID_POINT = -1000; // packer ids of the slots: -1000 - n (points), -2000 - n (spots and rects)
 static const int GG_SLOTID_SPOT = -2000;
@@ -7855,7 +7885,8 @@ void UpdatePerFrameData(
 			shaderentity.SetRadius(light.radius);
 			shaderentity.SetLength(light.length);
 			shaderentity.SetDirection(light.direction);
-			shaderentity.SetColor(float4(light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity, 1));
+			// GG: the colour is set once, below, with the shadow's fade in its alpha: SetColor ORs its bits in, and a second
+			// call OR'd the fade's half float into 1.0's, so 0.73 drew as 1.46 and a fading shadow went darker than full
 
 			const bool shadowmap = IsShadowsEnabled() && light.IsCastingShadow() && !light.IsStatic();
 			const wi::rectpacker::Rect& shadow_rect = vis.visibleLightShadowRects[lightIndex];
@@ -7897,9 +7928,11 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_CASTING_SHADOW);
 			}
 			// GG: the shadow's fade in its colour's alpha: its fade in times the share GameGuru eases out (gg_shadow_strength)
-			shaderentity.SetColor(float4(light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity,
-				gg_ShadowFadeFor(entity, shadowmap && light.IsCastingShadow() && (!GG_LocalShadowBudgetActive() || shadow_rect.w > 0), device->GetFrameCount())
-				* wi::math::saturate(light.gg_shadow_strength)));
+			const float ggShadowAlpha = gg_ShadowFadeFor(entity, shadowmap && light.IsCastingShadow() && (!GG_LocalShadowBudgetActive() || shadow_rect.w > 0), device->GetFrameCount())
+				* wi::math::saturate(light.gg_shadow_strength);
+			shaderentity.SetColor(float4(light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity, ggShadowAlpha));
+			if (gg_shadow_census && shadowmap)
+				gg_RecordShadowDrawn(entity, shaderentity, shadow_rect, device->GetFrameCount());
 			if (light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
@@ -7945,7 +7978,7 @@ void UpdatePerFrameData(
 			shaderentity.SetRadius(light.radius);
 			shaderentity.SetLength(light.length);
 			shaderentity.SetDirection(light.direction);
-			shaderentity.SetColor(float4(light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity, 1));
+			// GG: the colour is set once, below, with the shadow's fade in its alpha (SetColor ORs its bits in)
 
 			const bool shadowmap = IsShadowsEnabled() && light.IsCastingShadow() && !light.IsStatic();
 			const wi::rectpacker::Rect& shadow_rect = vis.visibleLightShadowRects[lightIndex];
@@ -7978,9 +8011,11 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_CASTING_SHADOW);
 			}
 			// GG: the shadow's fade in its colour's alpha: its fade in times the share GameGuru eases out (gg_shadow_strength)
-			shaderentity.SetColor(float4(light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity,
-				gg_ShadowFadeFor(entity, shadowmap && light.IsCastingShadow() && (!GG_LocalShadowBudgetActive() || shadow_rect.w > 0), device->GetFrameCount())
-				* wi::math::saturate(light.gg_shadow_strength)));
+			const float ggShadowAlpha = gg_ShadowFadeFor(entity, shadowmap && light.IsCastingShadow() && (!GG_LocalShadowBudgetActive() || shadow_rect.w > 0), device->GetFrameCount())
+				* wi::math::saturate(light.gg_shadow_strength);
+			shaderentity.SetColor(float4(light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity, ggShadowAlpha));
+			if (gg_shadow_census && shadowmap)
+				gg_RecordShadowDrawn(entity, shaderentity, shadow_rect, device->GetFrameCount());
 			if (light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
@@ -10496,6 +10531,49 @@ bool GetShadowFarCascadeCull()
 // The shift is applied only while fadeDistance is a real distance: RenderBatch clamps to the half
 // range (65504), so a shift off a huge fadeDistance (harness SET_TREEMESHFADE 0 gives 1e30) would be
 // lost to rounding - the game keeps its hard switch at the slider in that case.
+// GG: the sun's shadow casters by kind and distance from the camera and what became of each, counted while gg_shadow_census
+// is on (harness SHADOW_CENSUS): kinds the tree pool's meshes, cascade-limited objects (the tree shadow proxies), terrain
+// chunks, the rest; bands to 1000, 2000, 4000 and 8000 units (25, 51, 102, 203 m) and beyond
+bool gg_shadow_census = false;
+enum { GG_CENSUS_CAST, GG_CENSUS_FADING, GG_CENSUS_SMALL, GG_CENSUS_FARCULL, GG_CENSUS_OUTSIDE, GG_CENSUS_DISSOLVED, GG_CENSUS_UNFLAGGED, GG_CENSUS_BEYONDDRAW, GG_CENSUS_FATES };
+static const int GG_CENSUS_KINDS = 4;
+static const int GG_CENSUS_BANDS = 5;
+static uint32_t gg_shadow_census_work[GG_CENSUS_KINDS][GG_CENSUS_BANDS][GG_CENSUS_FATES] = {};
+static uint32_t gg_shadow_census_last[GG_CENSUS_KINDS][GG_CENSUS_BANDS][GG_CENSUS_FATES] = {};
+static uint32_t gg_shadow_census_frames = 0;
+static std::mutex gg_shadow_census_lock;
+static inline void gg_ShadowCensusAdd(const ObjectComponent& object, float distanceSq, int fate)
+{
+	const int kind = object.IsShadowDistanceFade() ? 0 : ((object.GetFilterMask() & wi::enums::FILTER_TERRAIN) ? 2 : (object.cascadeMask > 0 ? 1 : 3));
+	const float d = std::sqrt(distanceSq);
+	const int band = d < 1000.0f ? 0 : (d < 2000.0f ? 1 : (d < 4000.0f ? 2 : (d < 8000.0f ? 3 : 4)));
+	gg_shadow_census_work[kind][band][fate]++;
+}
+// the last sun gather's census as text: the gathers counted, then a line per kind and band with any object
+void GetSunShadowCensus(std::string& out)
+{
+	static const char* kinds[GG_CENSUS_KINDS] = { "treemesh", "proxy", "terrain", "other" };
+	static const char* bands[GG_CENSUS_BANDS] = { "0-1000", "1000-2000", "2000-4000", "4000-8000", "8000+" };
+	std::lock_guard<std::mutex> lock(gg_shadow_census_lock);
+	char line[320];
+	snprintf(line, sizeof(line), "frames=%u band=%.0f distfade=%d\n", gg_shadow_census_frames, gg_shadow_fade_band, gg_shadow_distance_fade ? 1 : 0);
+	out = line;
+	for (int k = 0; k < GG_CENSUS_KINDS; ++k)
+	{
+		for (int b = 0; b < GG_CENSUS_BANDS; ++b)
+		{
+			const uint32_t* c = gg_shadow_census_last[k][b];
+			uint32_t sum = 0;
+			for (int f = 0; f < GG_CENSUS_FATES; ++f) sum += c[f];
+			if (sum == 0) continue;
+			snprintf(line, sizeof(line), "%s %s cast=%u fading=%u small=%u farcull=%u outside=%u dissolved=%u unflagged=%u beyonddraw=%u\n",
+				kinds[k], bands[b], c[GG_CENSUS_CAST], c[GG_CENSUS_FADING], c[GG_CENSUS_SMALL], c[GG_CENSUS_FARCULL],
+				c[GG_CENSUS_OUTSIDE], c[GG_CENSUS_DISSOLVED], c[GG_CENSUS_UNFLAGGED], c[GG_CENSUS_BEYONDDRAW]);
+			out += line;
+		}
+	}
+}
+
 static inline bool gg_ShadowFadeBatchDistance(const ObjectComponent& object, float distanceSq, float& outDistance)
 {
 	outDistance = 0.0f;
@@ -10506,7 +10584,16 @@ static inline bool gg_ShadowFadeBatchDistance(const ObjectComponent& object, flo
 	{
 		const float early = object.fadeDistance - object.gg_shadow_fade_start;
 		if (early > 0.0f)
-			outDistance += early;
+		{
+			// GG: over a band of gg_shadow_fade_band world units from its start, not the object's radius (a small tree's
+			// shadow dissolved over a few metres: a pop at any speed): the distance mapped so the dither's
+			// (distance - fadeDistance) / radius reads (d - start) / band; the band kept inside the object's own fade
+			const float band = std::min(gg_shadow_fade_band, early + object.radius);
+			if (object.radius > 0.0f && band > object.radius)
+				outDistance = object.fadeDistance + (outDistance - object.gg_shadow_fade_start) * object.radius / band;
+			else
+				outDistance += early;
+		}
 	}
 	if (object.radius > 0.0f && (outDistance - object.fadeDistance) / object.radius > 0.99f)
 		return false;
@@ -10716,21 +10803,31 @@ void DrawShadowmaps(
 				ggMinCasterSize[cascade] = cascade < ggDedicatedCount ? 0.0f : gg_shadow_min_texels * texel;
 			}
 
+			const bool ggCensus = gg_shadow_census;
+			if (ggCensus)
+				std::memset(gg_shadow_census_work, 0, sizeof(gg_shadow_census_work));
 			for (size_t i = 0; i < vis.scene->aabb_objects.size(); ++i)
 			{
 				const AABB& aabb = vis.scene->aabb_objects[i];
 				if (aabb.layerMask & vis.layerMask)
 				{
 					const ObjectComponent& object = vis.scene->objects[i];
+					// GG: a tree pool mesh the pool has not flagged to cast (past its Tree Shadow LOD Distance and band)
+					if (ggCensus && object.IsRenderable() && !object.IsCastingShadow() && object.IsShadowDistanceFade())
+						gg_ShadowCensusAdd(object, wi::math::DistanceSquared(EYE, object.center), GG_CENSUS_UNFLAGGED);
 					if (object.IsRenderable() && object.IsCastingShadow())
 					{
 						const float distanceSq = wi::math::DistanceSquared(EYE, object.center);
 						if (distanceSq > sqr(object.draw_distance + object.radius)) // Note: here I use draw_distance instead of fadeDeistance because this doesn't account for impostor switch fade
+						{
+							if (ggCensus) gg_ShadowCensusAdd(object, distanceSq, GG_CENSUS_BEYONDDRAW);
 							continue;
+						}
 
 						// Determine which cascades the object is contained in:
 						uint8_t camera_mask = 0;
 						uint8_t shadow_lod = 0xFF;
+						bool ggSmall = false, ggFarCulled = false; // GG: why an object cast nothing (the census)
 						// GG: a terrain chunk casts from the mesh it is drawn with: a coarser LOD (the shadow LOD override, Shadows Use
 						// Fastest LOD) stood above the drawn ground in places and darkened it in blocky patches with long streaks
 						const bool gg_terrain_chunk = (object.GetFilterMask() & wi::enums::FILTER_TERRAIN) != 0;
@@ -10744,6 +10841,7 @@ void DrawShadowmaps(
 							if (ggCasterSize < ggMinCasterSize[cascade])
 							{
 								gg_shadow_texel_skipped++;
+								ggSmall = true;
 								continue;
 							}
 							// GGMAX far-cascade caster cull (DX11 parity): keep object shadows out of the far cascades.
@@ -10753,14 +10851,20 @@ void DrawShadowmaps(
 							{
 								const uint32_t sun_cascade = cascade - ggDedicatedCount;
 								if (sun_cascade >= 3)
+								{
+									ggFarCulled = ggFarCulled || (ggCensus && !gg_terrain_chunk && shcams[cascade].frustum.CheckBoxFast(aabb));
 									continue; // far cascades -> terrain-only shadows
+								}
 								if (sun_cascade == 2)
 								{
 									const float sx = aabb._max.x - aabb._min.x;
 									const float sy = aabb._max.y - aabb._min.y;
 									const float sz = aabb._max.z - aabb._min.z;
 									if (sx * sy < 38000.0f && sx * sz < 38000.0f && sy * sz < 38000.0f)
+									{
+										ggFarCulled = ggFarCulled || (ggCensus && shcams[cascade].frustum.CheckBoxFast(aabb));
 										continue; // 3rd cascade -> large objects only (~5m)
+									}
 								}
 							}
 							if ((cascade < (cascade_count - object.cascadeMask)) && shcams[cascade].frustum.CheckBoxFast(aabb))
@@ -10774,7 +10878,10 @@ void DrawShadowmaps(
 							}
 						}
 						if (camera_mask == 0)
+						{
+							if (ggCensus) gg_ShadowCensusAdd(object, distanceSq, ggFarCulled ? GG_CENSUS_FARCULL : (ggSmall ? GG_CENSUS_SMALL : GG_CENSUS_OUTSIDE));
 							continue;
+						}
 
 						// ★ GGMAX 3.108: an opted-in object (the tree pool) gets its REAL eye distance - the
 						// same EYE-to-centre value the camera pass uses (DrawScene) - so RenderMeshes computes
@@ -10791,9 +10898,13 @@ void DrawShadowmaps(
 						// to 1000 I saw the shadow pop in, no fade transition was evident".
 						float gg_shadowBatchDist = 0.0f;
 						if (!gg_ShadowFadeBatchDistance(object, distanceSq, gg_shadowBatchDist))
+						{
+							if (ggCensus) gg_ShadowCensusAdd(object, distanceSq, GG_CENSUS_DISSOLVED);
 							continue;   // fully dissolved: no batch, not a caster
+						}
 						if (gg_shadowBatchDist > object.fadeDistance)
 							gg_dbg_shadow_fading.fetch_add(1, std::memory_order_relaxed);
+						if (ggCensus) gg_ShadowCensusAdd(object, distanceSq, gg_shadowBatchDist > object.fadeDistance ? GG_CENSUS_FADING : GG_CENSUS_CAST);
 
 						// GGMAX 2.28: this object survived the cascade cull and WILL be drawn as a shadow
 						// caster. Counted HERE (not at the loop top) so the number responds to
@@ -10820,6 +10931,12 @@ void DrawShadowmaps(
 						}
 					}
 				}
+			}
+			if (ggCensus)
+			{
+				std::lock_guard<std::mutex> lock(gg_shadow_census_lock);
+				std::memcpy(gg_shadow_census_last, gg_shadow_census_work, sizeof(gg_shadow_census_last));
+				gg_shadow_census_frames++;
 			}
 
 			if (!renderQueue.empty() || !renderQueue_transparent.empty())
