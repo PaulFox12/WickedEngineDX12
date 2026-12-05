@@ -10151,7 +10151,9 @@ void DrawVolumeLights(
 			case LightComponent::POINT:
 			{
 				MiscCB miscCb;
-				miscCb.g_xColor.x = float(type_idx);
+				// GG: the beam's fade (gg_volumetric_fade) in the index's fraction, half of it at full: the shader takes the
+				// index as a whole number and the fade from the fraction
+				miscCb.g_xColor.x = float(type_idx) + 0.5f * wi::math::saturate(light.gg_volumetric_fade);
 				miscCb.g_xColor.y = light.volumetric_boost;
 				float sca = light.GetRange() + 1;
 				XMStoreFloat4x4(&miscCb.g_xTransform, XMMatrixScaling(sca, sca, sca) * XMMatrixTranslationFromVector(XMLoadFloat3(&light.position)) * VP);
@@ -10163,20 +10165,23 @@ void DrawVolumeLights(
 			case LightComponent::SPOT:
 			{
 				MiscCB miscCb;
-				miscCb.g_xColor.x = float(type_idx);
+				miscCb.g_xColor.x = float(type_idx) + 0.5f * wi::math::saturate(light.gg_volumetric_fade); // GG: the fade, as the point light's
 				miscCb.g_xColor.y = light.volumetric_boost;
 
-				uint packed = wi::math::pack_half2(std::pow(std::sin(light.outerConeAngle), 2.0f), std::pow(std::cos(light.outerConeAngle), 2.0f));
+				// GG: the beam's own cone, a share of the light's (gg_volumetric_cone): the light's cone is set wide for its pool on
+				// the ground, and the beam in the air would fill it to a hard edge; the shader fades it from its axis to this edge
+				const float beamConeAngle = light.outerConeAngle * std::max(0.02f, std::min(1.0f, light.gg_volumetric_cone));
+				uint packed = wi::math::pack_half2(std::pow(std::sin(beamConeAngle), 2.0f), std::pow(std::cos(beamConeAngle), 2.0f));
 				std::memcpy(&miscCb.g_xColor.z, &packed, sizeof(packed));
 
 				const XMVECTOR LightPos = XMLoadFloat3(&light.position);
 				const XMVECTOR LightDirection = XMLoadFloat3(&light.direction);
 				const XMVECTOR L = XMVector3Normalize(LightPos - CamPos);
 				const float spot_factor = XMVectorGetX(XMVector3Dot(L, LightDirection));
-				const float spot_cutoff = std::cos(light.outerConeAngle);
+				const float spot_cutoff = std::cos(beamConeAngle);
 				miscCb.g_xColor.w = (spot_factor < spot_cutoff) ? 1.0f : 0.0f;
 
-				const float coneS = (const float)(light.outerConeAngle * 2 / XM_PIDIV4);
+				const float coneS = (const float)(beamConeAngle * 2 / XM_PIDIV4);
 				XMStoreFloat4x4(&miscCb.g_xTransform,
 					XMMatrixScaling(coneS * light.GetRange(), light.GetRange(), coneS * light.GetRange()) *
 					XMMatrixRotationQuaternion(XMLoadFloat4(&light.rotation)) *

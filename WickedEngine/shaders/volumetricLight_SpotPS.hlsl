@@ -63,10 +63,20 @@ float4 main(VertexToPixel input) : SV_TARGET
 		}
 	}
 
-	float marchedDistance = 0;
-	half3 accumulation = 0;
-
-	float3 rayEnd = nearP;
+	// GG: the march only where the view ray is inside the light's reach (its range sphere), from the sphere's near side or
+	// the camera to the nearer of the scene and the sphere's far side, and summed by length over the range rather than
+	// averaged over the ray: averaged, a pixel's light hung on how far its ray ran past the light, and at GG's scale that
+	// left hard steps where the ground left the reach and at every depth edge, and a haze over the whole street; summed, a
+	// ray through more of the lit air gets more of it and one that grazes it a little
+	const float range = light.GetRange();
+	const float3 rayDir = -V;
+	const float3 oc = nearP - light.position;
+	const float b = dot(oc, rayDir);
+	const float h = b * b - (dot(oc, oc) - range * range);
+	if (h <= 0)
+		return float4(0, 0, 0, 1);
+	float tNear = max(0, -b - sqrt(h));
+	const float tFar = min(cameraDistance, -b + sqrt(h));
 
 	if(g_xColor.w > 0)
 	{
@@ -76,38 +86,50 @@ float4 main(VertexToPixel input) : SV_TARGET
 		float2 sina2_cosa2 = unpack_half2(asuint(g_xColor.z));
 		if (intersectInfiniteCone(GetCamera().position, -V, light.position, light.GetDirection(), sina2_cosa2.x, sina2_cosa2.y, tnear, tfar))
 		{
-			rayEnd -= V * max(0, tnear);
+			tNear = max(tNear, tnear); // GG: the later of the reach's and the cone's near sides
 			//return float4(1,0,0,1);
 		}
 	}
-	
-	const uint sampleCount = 16;
-	const half sampleCount_rcp = rcp((half)sampleCount);
-	const float stepSize = distance(rayEnd, P) / sampleCount;
+	if (tFar <= tNear)
+		return float4(0, 0, 0, 1);
 
-	// dither ray start to help with undersampling:
-	P = P + V * stepSize * dither(input.pos.xy);
+	float marchedDistance = 0;
+	half3 accumulation = 0;
+
+	const uint sampleCount = 16;
+	const float stepSize = (tFar - tNear) / sampleCount;
+
+	// dither ray start to help with undersampling (from the far end toward the camera):
+	P = nearP + rayDir * tFar + V * stepSize * dither(input.pos.xy);
 	
 	const uint maskTex = light.GetTextureIndex();
+
+	// GG: the beam's own cone (g_xColor.z: sin and cos squared of its half angle, a share of the light's, gg_volumetric_cone),
+	// its light fading from its axis to its edge so no hard edge shows in the air
+	const float beamCos = sqrt(unpack_half2(asuint(g_xColor.z)).y);
+	const float beamAngle = max(acos(saturate(beamCos)), 0.001);
 
 	// Perform ray marching to integrate light volume along view ray:
 	[loop]
 	for (uint i = 0; i < sampleCount; ++i)
 	{
 		float3 L = light.position - P;
-		const half dist2 = dot(L, L);
-		const half dist = sqrt(dist2);
+		// GG: the distance and range in full floats: at GG's scale a light's range squared (1,000 units: 1,000,000) and any
+		// distance squared past 256 units overflow a half where a GPU keeps min16float at 16 bits
+		const float dist2 = dot(L, L);
+		const float dist = sqrt(dist2);
 		L /= dist;
 
-		const half spot_factor = dot(L, light.GetDirection());
-		const half spot_cutoff = light.GetConeAngleCos();
+		const float beamFactor = dot(L, light.GetDirection());
+		const half spot_factor = beamFactor;
 
 		[branch]
-		if (spot_factor > spot_cutoff)
+		if (beamFactor > beamCos)
 		{
-			const half range = light.GetRange();
-			const half range2 = range * range;
+			const float range2 = range * range;
 			half3 attenuation = attenuation_spotlight(dist2, range, range2, spot_factor, light.GetAngleScale(), light.GetAngleOffset());
+			const float beamEdge = saturate(1 - acos(saturate(beamFactor)) / beamAngle);
+			attenuation *= (half)(beamEdge * beamEdge * (3 - 2 * beamEdge));
 
 			[branch]
 			if (light.IsCastingShadow())
@@ -133,7 +155,7 @@ float4 main(VertexToPixel input) : SV_TARGET
 			}
 
 			// Evaluate sample height for exponential fog calculation, given 0 for V:
-			attenuation *= g_xColor.y + GetFogAmount(cameraDistance - marchedDistance, P, 0);
+			attenuation *= g_xColor.y + GetFogAmount(tFar - marchedDistance, P, 0);
 			attenuation *= ComputeScattering(saturate(dot(L, -V)));
 
 			accumulation += attenuation;
@@ -143,7 +165,9 @@ float4 main(VertexToPixel input) : SV_TARGET
 		P = P + V * stepSize;
 	}
 
-	accumulation *= sampleCount_rcp;
+	accumulation *= (half)(stepSize / range); // GG: summed by length over the range (see above)
+	// GG: the beam faded in or out as it gains or loses its slot (gg_volumetric_fade), carried in the index's fraction, half at full
+	accumulation *= (half)saturate(frac(g_xColor.x) * 2.0);
 
 	return saturateMediump(max(0, half4(accumulation * light.GetColor().rgb, 1)));
 }

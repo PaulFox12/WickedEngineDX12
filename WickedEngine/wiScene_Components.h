@@ -1511,6 +1511,8 @@ namespace wi::scene
 		XMFLOAT3 scale = XMFLOAT3(1, 1, 1);
 		int maskTexDescriptor = -1;
 		float gg_maxDistance = 0.0f; // GG: this light's own reach from the camera (its range added); 0 takes gg_light_max_distance
+		float gg_volumetric_fade = 1.0f; // GG: a point or spot light's beam faded in or out (0 to 1) as it gains or loses its slot
+		float gg_volumetric_cone = 1.0f; // GG: a spot light's beam's cone as a share of the light's (0.02 to 1), fading softly from its axis to its edge
 
 		wi::vector<wi::Resource> lensFlareRimTextures;
 

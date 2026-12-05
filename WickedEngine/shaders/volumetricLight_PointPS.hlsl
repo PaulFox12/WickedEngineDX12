@@ -12,7 +12,8 @@ float4 main(VertexToPixel input) : SV_TARGET
 	float4 depths = texture_depth.GatherRed(sampler_point_clamp, ScreenCoord);
 	float depth = max(input.pos.z, max(depths.x, max(depths.y, max(depths.z, depths.w))));
 	float3 P = reconstruct_position(ScreenCoord, depth);
-	float3 V = GetCamera().frustum_corners.screen_to_nearplane(ScreenCoord) - P; // ortho support
+	const float3 nearP = GetCamera().frustum_corners.screen_to_nearplane(ScreenCoord);
+	float3 V = nearP - P; // ortho support
 	float cameraDistance = length(V);
 	V /= cameraDistance;
 
@@ -29,23 +30,31 @@ float4 main(VertexToPixel input) : SV_TARGET
 		}
 	}
 
+	// GG: the march only where the view ray is inside the light's reach (its range sphere), from the sphere's near side or
+	// the camera to the nearer of the scene and the sphere's far side, and summed by length over the range rather than
+	// averaged over the ray: averaged, a pixel's light hung on how far its ray ran past the light, and at GG's scale (a
+	// street lamp's 1,000 unit reach) that left hard steps where the ground left the sphere and at every depth edge, and a
+	// haze over the whole street; summed, a ray through more of the lit air gets more of it and one that grazes it a little
+	const float range = light.GetRange();
+	const float3 rayDir = -V;
+	const float3 oc = nearP - light.position;
+	const float b = dot(oc, rayDir);
+	const float h = b * b - (dot(oc, oc) - range * range);
+	if (h <= 0)
+		return float4(0, 0, 0, 1);
+	const float tNear = max(0, -b - sqrt(h));
+	const float tFar = min(cameraDistance, -b + sqrt(h));
+	if (tFar <= tNear)
+		return float4(0, 0, 0, 1);
+
 	float marchedDistance = 0;
 	half3 accumulation = 0;
 
-	float3 rayEnd = GetCamera().position;
-	if (length(rayEnd - light.position) > light.GetRange())
-	{
-		// if we are outside the light volume, then rayEnd will be the traced sphere frontface:
-		float t = trace_sphere(rayEnd, -V, light.position, light.GetRange());
-		rayEnd = rayEnd - t * V;
-	}
-
 	const uint sampleCount = 16;
-	const half sampleCount_rcp = rcp((half)sampleCount);
-	const float stepSize = distance(rayEnd, P) / sampleCount;
+	const float stepSize = (tFar - tNear) / sampleCount;
 
-	// dither ray start to help with undersampling:
-	P = P + V * stepSize * dither(input.pos.xy);
+	// dither ray start to help with undersampling (from the far end toward the camera):
+	P = nearP + rayDir * tFar + V * stepSize * dither(input.pos.xy);
 	
 	const uint maskTex = light.GetTextureIndex();
 
@@ -55,12 +64,13 @@ float4 main(VertexToPixel input) : SV_TARGET
 	{
 		float3 L = light.position - P;
 		const float3 Lunnormalized = L;
-		const half dist2 = dot(L, L);
-		const half dist = sqrt(dist2);
+		// GG: the distance and range in full floats: at GG's scale a light's range squared (1,000 units: 1,000,000) and any
+		// distance squared past 256 units overflow a half where a GPU keeps min16float at 16 bits
+		const float dist2 = dot(L, L);
+		const float dist = sqrt(dist2);
 		L /= dist;
 
-		const half range = light.GetRange();
-		const half range2 = range * range;
+		const float range2 = range * range;
 		half3 attenuation = attenuation_pointlight(dist2, range, range2);
 
 		[branch]
@@ -77,7 +87,7 @@ float4 main(VertexToPixel input) : SV_TARGET
 		}
 
 		// Evaluate sample height for height fog calculation, given 0 for V:
-		attenuation *= (half)g_xColor.y + GetFogAmount(cameraDistance - marchedDistance, P, 0);
+		attenuation *= (half)g_xColor.y + GetFogAmount(tFar - marchedDistance, P, 0);
 		attenuation *= ComputeScattering(saturate(dot(L, -V)));
 		
 		accumulation += attenuation;
@@ -86,7 +96,9 @@ float4 main(VertexToPixel input) : SV_TARGET
 		P = P + V * stepSize;
 	}
 
-	accumulation *= sampleCount_rcp;
+	accumulation *= (half)(stepSize / range); // GG: summed by length over the range (see above)
+	// GG: the beam faded in or out as it gains or loses its slot (gg_volumetric_fade), carried in the index's fraction, half at full
+	accumulation *= (half)saturate(frac(g_xColor.x) * 2.0);
 
 	return saturateMediump(max(0, half4(accumulation * light.GetColor().rgb, 1)));
 }
