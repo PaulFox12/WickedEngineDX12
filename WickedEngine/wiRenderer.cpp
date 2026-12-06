@@ -476,6 +476,10 @@ bool gg_shadow_distance_fade = true;
 // GG: the width in world units such a shadow dissolves over when it starts before its object fades (gg_shadow_fade_start:
 // the Tree Shadow LOD Distance), 1300 (33 m) at first; 0 the object's radius as before (harness SET_SHADOWFADEBAND)
 float gg_shadow_fade_band = 1300.0f;
+// GG: the sun's third cascade keeps only large casters (the far-cascade cull), so a smaller object's sun shadow dropped at
+// once where that cascade starts (950 units); it fades out over this many world units past the start instead, dithered
+// (1600 at first, gone at 65 m; 0 the old cut; Lua SetSunShadowFade, harness SET_SUNSHADOWFADE)
+float gg_sun_small_fade_band = 1600.0f;
 std::atomic<unsigned int> gg_dbg_shadow_fading{ 0 };
 std::atomic<unsigned long long> gg_dbg_transparent_shadow_frames{ 0 };
 
@@ -5636,6 +5640,10 @@ void RenderMeshes(
 		}
 
 		float dither = gg_no_fade ? instance.GetTransparency() : std::max(instance.GetTransparency(), std::max(0.0f, batch.GetDistance() - instance.fadeDistance) / instance.radius);
+		// GG: a negative batch distance is an explicit dither (a small sun caster fading out past the third cascade's start)
+		const float gg_batch_distance = batch.GetDistance();
+		if (gg_batch_distance < 0)
+			dither = std::max(dither, -gg_batch_distance);
 		// GG: an LOD crossfade: the LOD left dithers out by the fade's progress p, the LOD come in shows on the complementary
 		// pattern (the instance pointer's invert bit) by p, so together they cover each pixel once
 		bool gg_dither_in = false;
@@ -10828,6 +10836,7 @@ void DrawShadowmaps(
 						uint8_t camera_mask = 0;
 						uint8_t shadow_lod = 0xFF;
 						bool ggSmall = false, ggFarCulled = false; // GG: why an object cast nothing (the census)
+						float ggSmallFade = 0.0f; // GG: a small caster kept in the third cascade, its dither (gg_sun_small_fade_band)
 						// GG: a terrain chunk casts from the mesh it is drawn with: a coarser LOD (the shadow LOD override, Shadows Use
 						// Fastest LOD) stood above the drawn ground in places and darkened it in blocky patches with long streaks
 						const bool gg_terrain_chunk = (object.GetFilterMask() & wi::enums::FILTER_TERRAIN) != 0;
@@ -10862,8 +10871,24 @@ void DrawShadowmaps(
 									const float sz = aabb._max.z - aabb._min.z;
 									if (sx * sy < 38000.0f && sx * sz < 38000.0f && sy * sz < 38000.0f)
 									{
-										ggFarCulled = ggFarCulled || (ggCensus && shcams[cascade].frustum.CheckBoxFast(aabb));
-										continue; // 3rd cascade -> large objects only (~5m)
+										// GG: a small caster fades out over gg_sun_small_fade_band past the cascade's start instead
+										// of dropping there at once
+										bool ggKeep = false;
+										if (gg_sun_small_fade_band > 0 && !gg_terrain_chunk && light.cascade_distances.size() > 1)
+										{
+											const float t = (std::sqrt(distanceSq) - light.cascade_distances[1]) / gg_sun_small_fade_band;
+											if (t < 1.0f)
+											{
+												const float s = wi::math::saturate(t);
+												ggSmallFade = std::max(ggSmallFade, s * s * (3.0f - 2.0f * s));
+												ggKeep = true;
+											}
+										}
+										if (!ggKeep)
+										{
+											ggFarCulled = ggFarCulled || (ggCensus && shcams[cascade].frustum.CheckBoxFast(aabb));
+											continue; // 3rd cascade -> large objects only (~5m)
+										}
 									}
 								}
 							}
@@ -10902,9 +10927,13 @@ void DrawShadowmaps(
 							if (ggCensus) gg_ShadowCensusAdd(object, distanceSq, GG_CENSUS_DISSOLVED);
 							continue;   // fully dissolved: no batch, not a caster
 						}
-						if (gg_shadowBatchDist > object.fadeDistance)
+						// GG: a small caster fading past the third cascade's start: RenderMeshes takes a negative batch distance
+						// as its dither
+						if (ggSmallFade > 0 && gg_shadowBatchDist == 0.0f)
+							gg_shadowBatchDist = -std::min(ggSmallFade, 1.0f);
+						if (gg_shadowBatchDist > object.fadeDistance || gg_shadowBatchDist < 0)
 							gg_dbg_shadow_fading.fetch_add(1, std::memory_order_relaxed);
-						if (ggCensus) gg_ShadowCensusAdd(object, distanceSq, gg_shadowBatchDist > object.fadeDistance ? GG_CENSUS_FADING : GG_CENSUS_CAST);
+						if (ggCensus) gg_ShadowCensusAdd(object, distanceSq, (gg_shadowBatchDist > object.fadeDistance || gg_shadowBatchDist < 0) ? GG_CENSUS_FADING : GG_CENSUS_CAST);
 
 						// GGMAX 2.28: this object survived the cascade cull and WILL be drawn as a shadow
 						// caster. Counted HERE (not at the loop top) so the number responds to

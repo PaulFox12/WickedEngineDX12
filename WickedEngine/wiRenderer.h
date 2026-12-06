@@ -234,6 +234,8 @@ namespace wi::renderer
 	extern std::atomic<unsigned int> gg_dbg_shadow_fading;
 	// GG: the width in world units a shadow starting before its object's own fade dissolves over (1300 at first; 0 its radius)
 	extern float gg_shadow_fade_band;
+	// GG: the world units a small sun caster's shadow fades out over past the sun's third cascade's start (0 the old cut)
+	extern float gg_sun_small_fade_band;
 	// GG: the sun's shadow caster census (off until asked: harness SHADOW_CENSUS) and its last gather as text
 	extern bool gg_shadow_census;
 	void GetSunShadowCensus(std::string& out);
