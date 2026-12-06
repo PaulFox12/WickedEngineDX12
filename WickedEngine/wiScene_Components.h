@@ -1514,6 +1514,7 @@ namespace wi::scene
 		float gg_volumetric_fade = 1.0f; // GG: a point or spot light's beam faded in or out (0 to 1) as it gains or loses its slot
 		float gg_volumetric_cone = 1.0f; // GG: a spot light's beam's cone as a share of the light's (0.02 to 1), fading softly from its axis to its edge
 		float gg_volumetric_back = 0.0f; // GG: a spot light's beam's tip set back this far behind the light along its aim (a lamp's bulb above its light)
+		float gg_volumetric_cut = 0.0f; // GG: a spot light's beam ends this far from its tip along its aim, at what it shines on (a bridge's deck under a lamp on it); 0 none
 		float gg_shadow_strength = 1.0f; // GG: the share of a point or spot light's shadow drawn (1 full, 0 unshadowed), eased by GameGuru so a shadow switched off fades out
 		bool gg_shadow_leaving = false; // GG: the shadow is fading out: ranked last for the local shadow budget's slots, so a cap cuts it before a light still wanted
 
@@ -2056,6 +2057,7 @@ namespace wi::scene
 		float fogDensity = 0;
 		float fogHeightStart = 1;
 		float fogHeightEnd = 3;
+		float gg_fog_height_above = 0; // GG: the share of the fog's density kept above the height fog's layer, 0-1 (SetHeightFog's above). Not serialized
 		float gg_fog_opacity = 0; // GGMAX 1.65: DX11 FogA — scales/steers fog color, see fogHF.hlsli
 		float gg_overcast = 0; // GG: the game's overcast, 0-1 (SetOvercast): fades the sun's disc, shafts and water highlight. Not serialized
 		float gg_water_glint = 1; // GG: the sun's glint on water, 0-1 (SetWaterSunGlint). Not serialized

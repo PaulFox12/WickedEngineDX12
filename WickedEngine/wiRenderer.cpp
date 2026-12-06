@@ -7286,6 +7286,8 @@ void UpdatePerFrameData(
 	{
 		frameCB.options |= OPTION_BIT_OVERRIDE_FOG_COLOR;
 	}
+	// GG: the share of the fog's density kept above a height fog's layer (0: thinning to nothing above it)
+	frameCB.gg_fog_height_extra = XMFLOAT4(wi::math::saturate(vis.scene->weather.gg_fog_height_above), 0, 0, 0);
 	if (vis.scene->weather.IsHeightFog())
 	{
 		frameCB.options |= OPTION_BIT_HEIGHT_FOG;
@@ -10216,7 +10218,10 @@ void DrawVolumeLights(
 			{
 				MiscCB miscCb;
 				miscCb.g_xColor.x = float(type_idx) + 0.5f * wi::math::saturate(light.gg_volumetric_fade); // GG: the fade, as the point light's
-				miscCb.g_xColor.y = light.volumetric_boost;
+				// GG: the boost and the beam's end (gg_volumetric_cut, as a share of the range: 0 none), packed as two halves
+				const float beamCutShare = light.gg_volumetric_cut > 0.0f ? std::min(light.gg_volumetric_cut / std::max(light.GetRange(), 1.0f), 4.0f) : 0.0f;
+				uint packedBoost = wi::math::pack_half2(light.volumetric_boost, beamCutShare);
+				std::memcpy(&miscCb.g_xColor.y, &packedBoost, sizeof(packedBoost));
 
 				// GG: the beam's own cone, a share of the light's (gg_volumetric_cone): the light's cone is set wide for its pool on
 				// the ground, and the beam in the air would fill it to a hard edge; the shader fades it from its axis to this edge

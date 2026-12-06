@@ -48,6 +48,10 @@ inline half GetFogAmount(float distance, float3 O, float3 V)
 		float exponentialFogDistance = distance - baseHeightFogDistance; // Exclude distance below base height
 		float exponentialHeightLineIntegral = exp(-heightLineFalloff * fogFalloff) * (1.0 - exp(-exponentialFogDistance * effectiveZ * fogFalloff)) / (effectiveZ * fogFalloff);
 		
+		// GG: a share of the density kept above the layer (SetHeightFog's above): there it is above + (1 - above) x the
+		// thinning, so the far hills keep a haze over a valley mist; 1 the plain fog, 0 Wicked's
+		const float above = GetFrame().gg_fog_height_extra.x;
+		exponentialHeightLineIntegral = above * exponentialFogDistance + (1 - above) * exponentialHeightLineIntegral;
 		float opticalDepthHeightFog = fog.density * startDistanceFalloff * (baseHeightFogDistance + exponentialHeightLineIntegral);
 		float transmittanceHeightFog = exp(-opticalDepthHeightFog);
 		

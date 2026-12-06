@@ -79,7 +79,7 @@ float4 main(VertexToPixel input) : SV_TARGET
 	if (h <= 0)
 		return float4(0, 0, 0, 1);
 	float tNear = max(0, -b - sqrt(h));
-	const float tFar = min(cameraDistance, -b + sqrt(h));
+	float tFar = min(cameraDistance, -b + sqrt(h));
 
 	if(g_xColor.w > 0)
 	{
@@ -91,6 +91,32 @@ float4 main(VertexToPixel input) : SV_TARGET
 		{
 			tNear = max(tNear, tnear); // GG: the later of the reach's and the cone's near sides
 			//return float4(1,0,0,1);
+		}
+	}
+
+	// GG: g_xColor.y packs the boost and the beam's end (a share of the range, 0 none): the march kept on the tip's side of a
+	// plane across the aim that far from the tip, where the beam meets what it shines on (a lamp on a bridge's deck: its own
+	// shadow map stops it only when it casts one)
+	const float2 boost_cut = unpack_half2(asuint(g_xColor.y));
+	[branch]
+	if (boost_cut.y > 0)
+	{
+		const float cut = boost_cut.y * range;
+		// along the aim from the tip: s(t) = s0 - t * k, kept at or under cut
+		const float s0 = dot(beamPos - nearP, light.GetDirection());
+		const float k = dot(rayDir, light.GetDirection());
+		if (abs(k) < 0.00001)
+		{
+			if (s0 > cut)
+				return float4(0, 0, 0, 1);
+		}
+		else if (k > 0)
+		{
+			tNear = max(tNear, (s0 - cut) / k);
+		}
+		else
+		{
+			tFar = min(tFar, (s0 - cut) / k);
 		}
 	}
 	if (tFar <= tNear)
@@ -158,7 +184,7 @@ float4 main(VertexToPixel input) : SV_TARGET
 			}
 
 			// Evaluate sample height for exponential fog calculation, given 0 for V:
-			attenuation *= g_xColor.y + GetFogAmount(tFar - marchedDistance, P, 0);
+			attenuation *= boost_cut.x + GetFogAmount(tFar - marchedDistance, P, 0);
 			attenuation *= ComputeScattering(saturate(dot(L, -V)));
 
 			accumulation += attenuation;
