@@ -283,6 +283,12 @@ namespace wi::renderer
 	extern unsigned int gg_shadow_texel_skipped;
 	// GGMAX BR-0044: the same for point-light cube shadows below 256 (true = default; false = stock, A/B only).
 	extern bool gg_point_lowres_bias_enable;
+	// GGMAX BR-0062: true (default) = SPOT / RECT / POINT shadow maps are drawn with depth clip ON (the DX11 fork's state);
+	// false = depth clip off like the sun (pre-BR-0062, A/B only, harness SET_SHADOW_LOCALCLIP). The sun is never changed.
+	extern bool gg_local_shadow_depthclip;
+	// GGMAX BR-0062: CUMULATIVE local light shadow draws on the depth-clip twin / that fell back to depth clip off (instrument).
+	extern std::atomic<unsigned int> gg_dbg_local_clip_draws;
+	extern std::atomic<unsigned int> gg_dbg_local_clip_fallbacks;
 	// GGMAX (BR-0052 review): instrument - debug env-probe range boxes drawn / global-probe boxes skipped, last debug draw.
 	extern uint32_t gg_dbg_probe_boxes_drawn;
 	extern uint32_t gg_dbg_probe_boxes_global_skipped;
