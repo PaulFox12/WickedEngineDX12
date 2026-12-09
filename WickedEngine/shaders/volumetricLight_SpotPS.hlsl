@@ -91,6 +91,20 @@ float4 main(VertexToPixel input) : SV_TARGET
 		{
 			tNear = max(tNear, tnear); // GG: the later of the reach's and the cone's near sides
 			//return float4(1,0,0,1);
+			// GG: and the earlier of the reach's and the cone's far sides where the ray crosses the cone's lit side and leaves it
+			// (A > 0, both crossings ahead of the tip): with the far side of the reach alone the 16 samples spread over the
+			// air behind the cone too, and near the tip, a few units across, none fell inside it (the gap under the bulb)
+			const float3 gg_va = light.GetDirection();
+			const float gg_vva = dot(-V, gg_va);
+			const float3 gg_perp = -V - gg_vva * gg_va;
+			const float gg_A = sina2_cosa2.y * dot(gg_perp, gg_perp) - sina2_cosa2.x * gg_vva * gg_vva;
+			const float gg_s = dot(GetCamera().position - beamPos, gg_va);
+			const float gg_t0 = min(tnear, tfar);
+			const float gg_t1 = max(tnear, tfar);
+			if (gg_A > 0 && gg_s + gg_t0 * gg_vva > 0 && gg_s + gg_t1 * gg_vva > 0)
+			{
+				tFar = min(tFar, gg_t1);
+			}
 		}
 	}
 
