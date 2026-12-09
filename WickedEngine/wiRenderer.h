@@ -283,6 +283,11 @@ namespace wi::renderer
 	extern unsigned int gg_shadow_texel_skipped;
 	// GGMAX BR-0044: the same for point-light cube shadows below 256 (true = default; false = stock, A/B only).
 	extern bool gg_point_lowres_bias_enable;
+	// GGMAX 2026-12-09: SPOT / RECT shadow slope bias level, 0 = stock -4 (default), 1-3 = -2 / -1 / -0.5 (A/B, SET_SHADOW_RES spotbias).
+	extern uint32_t gg_spot_shadow_bias_level;
+	// GGMAX 2026-12-09: the slope level (default 3 = -0.5) for the opaque casters of a SPOT / RECT light with Double-Sided Shadows
+	// ticked - closes the leak at a thin wall's base (A/B: SET_SHADOW_RES dsbias 0-3, 0 = stock).
+	extern uint32_t gg_ds_shadow_bias_level;
 	// GGMAX BR-0062: true (default) = SPOT / RECT / POINT shadow maps are drawn with depth clip ON (the DX11 fork's state);
 	// false = depth clip off like the sun (pre-BR-0062, A/B only, harness SET_SHADOW_LOCALCLIP). The sun is never changed.
 	extern bool gg_local_shadow_depthclip;
@@ -297,6 +302,11 @@ namespace wi::renderer
 	extern std::atomic<unsigned int> gg_dbg_spot_shadow_passes;
 	extern std::atomic<unsigned int> gg_dbg_spot_shadow_casters;
 	extern std::atomic<unsigned int> gg_dbg_spot_shadow_sphererejects;
+	// GGMAX 2026-12-08 (Lee): per-light Double-Sided Shadows (LightComponent::SetDoubleSidedShadow, GG light panel). true (default) =
+	// honour the per-light flag; false = ignore it (A/B only, harness SET_LIGHT_DSSHADOW_ENABLE). CUMULATIVE counter: local light opaque
+	// shadow passes drawn with every caster double-sided.
+	extern bool gg_light_doublesided_shadows;
+	extern std::atomic<unsigned int> gg_dbg_ds_shadow_passes;
 	// GGMAX (BR-0052 review): instrument - debug env-probe range boxes drawn / global-probe boxes skipped, last debug draw.
 	extern uint32_t gg_dbg_probe_boxes_drawn;
 	extern uint32_t gg_dbg_probe_boxes_global_skipped;
