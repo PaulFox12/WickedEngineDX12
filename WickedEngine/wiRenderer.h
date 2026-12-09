@@ -281,6 +281,10 @@ namespace wi::renderer
 	// object-cascade pairs that left out last frame
 	extern float gg_shadow_min_texels;
 	extern unsigned int gg_shadow_texel_skipped;
+	// GGMAX 2026-12-09: the sun's object-caster slope level, -1 = automatic (BR-0040), 0..3 = -4/-2/-1/-0.5 (testpro2 door leak).
+	extern int gg_sun_bias_level_override;
+	// GGMAX 2026-12-09: GG's per-level Sun Shadow Bias as an engine level 0..3 (0 = slope -4 = DX11), written every frame by GG.
+	extern uint32_t gg_sun_bias_level_user;
 	// GGMAX BR-0044: the same for point-light cube shadows below 256 (true = default; false = stock, A/B only).
 	extern bool gg_point_lowres_bias_enable;
 	// GGMAX 2026-12-09: SPOT / RECT shadow slope bias level, 0 = stock -4 (default), 1-3 = -2 / -1 / -0.5 (A/B, SET_SHADOW_RES spotbias).
