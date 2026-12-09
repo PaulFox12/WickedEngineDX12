@@ -952,7 +952,12 @@ enum SHADER_ENTITY_FLAGS
 	ENTITY_FLAG_DECAL_GG_FACING = 1 << 5, // GG: a GameGuru decal's facing cutoff (GGDecalHF.hlsli)
 	ENTITY_FLAG_DECAL_GG_BLAST = 1 << 6, // GG: a GameGuru blast decal (GGDecalHF.hlsli)
 	ENTITY_FLAG_LIGHT_GG_CEILING_EXEMPT = 1 << 7, // GG: a point or spot light left out of the local light ceiling (gg_local_light_ceiling)
+	ENTITY_FLAG_LIGHT_SPOT_RIMSHADOW = 1 << 5, // GGMAX 2026-12-09: wide spot drawn as a light-aligned centre map + 4 rim maps (GG: shares bit 5 with ENTITY_FLAG_DECAL_GG_FACING: the flags byte is full, and one is read only on spot lights, the other only on decals)
 };
+// GGMAX 2026-12-09 (wide-spot RIM shadows, wiRenderer.cpp gg_spot_rim_shadow_deg): each of the 5 maps is drawn this much wider
+// (in tan space) than the region it is sampled for, so the receiver's 8-tap gather (+-1 texel, 2x2 each) near a seam always
+// reads real depth (~11 texels at a 1180 face). The C++ cameras and the shader's centre/rim pick share this one value.
+static const float GG_SPOT_RIM_EXPAND = 1.02f;
 
 struct alignas(16) ShaderEntity
 {
