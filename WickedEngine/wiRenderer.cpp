@@ -769,6 +769,8 @@ int gg_dbg_refl_opaque_batches = 0;
 int gg_dbg_refl_transparent_batches = 0;
 int gg_dbg_refl_transparent_capture = 0;
 wi::vector<std::pair<uint32_t, float>> gg_dbg_refl_transparent_list;
+int gg_dbg_refl_small_capture = 0;
+wi::vector<std::pair<uint32_t, float>> gg_dbg_refl_small_list;
 static bool localShadowInvalidate = true;           // settings/level change -> next decision forces a full clear
 static uint64_t localShadowDecisionFrame = ~0ull;   // frame the Phase 2 decision was produced
 // GGMAX 2.07c: dir + cone are part of the key — the spot shadow's content depends on the
@@ -11673,6 +11675,8 @@ void DrawScene(
 			// left out (662 streetlights, 2.1 million triangles, 1.5 ms at the shore, were drawn a few pixels high)
 			if (skip_planar_reflection_objects && gg_reflection_min_size > 0 && object.radius < distance * gg_reflection_min_size)
 			{
+				if (gg_dbg_refl_small_capture && opaque && renderPass == RENDERPASS_MAIN && !foreground)
+					gg_dbg_refl_small_list.push_back(std::make_pair(instanceIndex, distance));
 				continue;
 			}
 
@@ -11707,6 +11711,8 @@ void DrawScene(
 		}
 		if (gg_dbg_refl_transparent_capture && transparent && skip_planar_reflection_objects && renderPass == RENDERPASS_MAIN && !foreground)
 			gg_dbg_refl_transparent_capture = 0;
+		if (gg_dbg_refl_small_capture && opaque && skip_planar_reflection_objects && renderPass == RENDERPASS_MAIN && !foreground)
+			gg_dbg_refl_small_capture = 0;
 		if (renderPass == RENDERPASS_MAIN && !foreground)
 		{
 			// GG: the queue sizes for DUMP_LODSTATS; the reflection passes are the ones that skip the reflection objects,
