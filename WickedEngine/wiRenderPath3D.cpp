@@ -586,6 +586,11 @@ namespace wi
 			wi::renderer::UpdateVisibility(visibility_main);
 			wi::profiler::EndRange(gg_range);
 		}
+		// GG: a GameGuru draw into the volumetric lights' target (customDraw_Volumetrics) needs the pass with none in view
+		if (wi::renderer::gg_volumetric_extra && customDraw_Volumetrics != nullptr)
+		{
+			visibility_main.volumetriclight_request.store(true);
+		}
 
 		if (visibility_main.planar_reflection_visible)
 		{
@@ -2874,6 +2879,11 @@ namespace wi
 			device->BindViewports(1, &vp, cmd);
 
 			wi::renderer::DrawVolumeLights(visibility_main, cmd);
+
+			if (wi::renderer::gg_volumetric_extra && customDraw_Volumetrics != nullptr && camera != nullptr)
+			{
+				customDraw_Volumetrics(*camera, &depthBuffer_Copy, rtVolumetricLights.GetDesc().width, rtVolumetricLights.GetDesc().height, cmd);
+			}
 
 			device->RenderPassEnd(cmd);
 

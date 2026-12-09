@@ -1238,6 +1238,9 @@ namespace wi::renderer
 	extern bool gg_volumetric_after_upscale;
 	extern bool gg_volumetric_after_upscale_depth;
 	extern bool gg_volumetric_after_upscale_temporal;
+	// GG: something of GameGuru's draws into the volumetric lights' target this frame (RenderPath3D's customDraw_Volumetrics:
+	// the city's glow in the fog), so the pass runs and is added to the picture with no volumetric light in view
+	extern bool gg_volumetric_extra;
 	// GG: a spot light's beam drawn into a cone mesh wide enough for its angle (on by default): Wicked's scale covers half
 	// angles to 45 degrees, and a wider beam was cut along the mesh's sides in straight lines from its tip
 	extern bool gg_volumetric_cone_fit;

@@ -510,6 +510,10 @@ namespace wi
 		// tested), with the mirrored camera and the target's size and sample count; true if it drew, and the engine then rebinds
 		// its camera and state
 		bool (*customDraw_Reflection)(const wi::scene::CameraComponent&, uint32_t width, uint32_t height, uint32_t sample_count, wi::graphics::CommandList) = nullptr;
+		// GG: drawn into the volumetric lights' target after the volumetric lights, inside its render pass (half the render
+		// resolution, its viewport bound, no depth attached), so it is averaged, upscaled and added with them; depth the scene's
+		// at the render resolution (reversed, single sampled). Runs on frames wi::renderer::gg_volumetric_extra asks for it
+		void (*customDraw_Volumetrics)(const wi::scene::CameraComponent&, const wi::graphics::Texture* depth, uint32_t width, uint32_t height, wi::graphics::CommandList) = nullptr;
 		// GGMAX 3.120: a stand-in water surface seen from BELOW, drawn in the ocean's slot (RenderTransparents) - before
 		// the transparent scene, so transparents composite over it as they do over the live ocean. Called only while
 		// the camera is below oceanParameters.waterHeight, inside its own render pass.

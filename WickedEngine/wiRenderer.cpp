@@ -21986,6 +21986,7 @@ bool gg_fsr_prealpha_after_shafts = true;
 bool gg_volumetric_after_upscale = true;
 bool gg_volumetric_after_upscale_depth = true;
 bool gg_volumetric_after_upscale_temporal = true;
+bool gg_volumetric_extra = false;
 bool gg_volumetric_cone_fit = true;
 bool gg_dots_after_upscale = true;
 int gg_dots_route_this_frame = 0;
