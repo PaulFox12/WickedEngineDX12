@@ -240,6 +240,9 @@ GGOceanOut main(PSIn input)
 		const float2 gg_clip = uv_to_clipspace(ScreenCoord);
 		const float gg_depth = input.pos.z;
 		float4 gg_prev = mul(GetCamera().reprojection, float4(gg_clip, gg_depth, 1)) * compute_lineardepth(gg_depth);
+		// GG: where this point of the waves stood last frame (#283): the still surface's last place, as above, moved by the
+		// wave's own move (a small offset, exact 100,000 units out, where an absolute position would not be)
+		gg_prev += mul(GetCamera().previous_view_projection, float4(input.gg_wavemove, 0));
 		if (gg_prev.w > 0)
 		{
 			gg_prev.xy /= gg_prev.w;

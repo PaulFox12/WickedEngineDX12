@@ -11,6 +11,9 @@ namespace wi
 	// this many mips: turning the camera slides the grid over the waves, and waves finer than it flickered through the
 	// surface; below 0 as before (the finest level everywhere, no mips made)
 	extern float gg_ocean_geomlod;
+	// GG: the waves' own motion in the velocity buffer, for FSR and the TAA (#283): last frame's displacement kept and each point's
+	// move since then added to the camera's; 0 as before (the waves read as standing still)
+	extern int gg_ocean_wavemotion;
 
 	class Ocean
 	{
@@ -124,6 +127,8 @@ namespace wi
 	protected:
 		wi::graphics::Texture displacementMap;		// (RGBA32F)
 		wi::graphics::Texture gradientMap;			// (RGBA16F)
+		wi::graphics::Texture gg_displacementMapPrev;	// GG: last frame's displacementMap, with its mips (gg_ocean_wavemotion)
+		mutable uint64_t gg_lastStepFrame = ~0ull;
 
 		wi::graphics::Texture displacementMap_readback[wi::graphics::GraphicsDevice::GetBufferCount()];		// (RGBA32F)
 		mutable bool displacement_readback_valid[arraysize(displacementMap_readback)] = {};

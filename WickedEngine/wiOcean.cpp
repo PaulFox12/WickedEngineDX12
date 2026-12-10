@@ -18,6 +18,7 @@ using namespace wi::scene;
 namespace wi
 {
 	float gg_ocean_geomlod = 0.5f;
+	int gg_ocean_wavemotion = 1;
 
 	namespace ocean_internal
 	{
@@ -213,6 +214,13 @@ namespace wi
 		tex_desc.layout = ResourceState::COPY_SRC | ResourceState::SHADER_RESOURCE_COMPUTE;
 		device->CreateTexture(&tex_desc, initdata.data(), &displacementMap);
 		device->SetName(&displacementMap, "displacementMap");
+		{
+			TextureDesc gg_desc = tex_desc;
+			gg_desc.bind_flags = BindFlag::SHADER_RESOURCE;
+			gg_desc.layout = ResourceState::SHADER_RESOURCE;
+			device->CreateTexture(&gg_desc, initdata.data(), &gg_displacementMapPrev);
+			device->SetName(&gg_displacementMapPrev, "displacementMapPrev");
+		}
 		for (uint32_t i = 0; i < displacementMap.GetDesc().mip_levels; ++i)
 		{
 			int subresource_index;
@@ -376,6 +384,20 @@ namespace wi
 
 		device->EventBegin("Ocean Simulation", cmd);
 
+		// GG: last frame's displacement kept for the waves' own motion (#283): copied before the step when the last step was the last
+		// frame's, else after it (the first step after frames without one moves nothing)
+		const uint64_t gg_frame = device->GetFrameCount();
+		const bool gg_keep = gg_ocean_wavemotion != 0 && gg_displacementMapPrev.IsValid() && gg_lastStepFrame != gg_frame;
+		const bool gg_before = gg_keep && gg_lastStepFrame + 1 == gg_frame;
+		auto gg_copyprev = [&]() {
+			device->Barrier(GPUBarrier::Image(&gg_displacementMapPrev, gg_displacementMapPrev.desc.layout, ResourceState::COPY_DST), cmd);
+			device->CopyResource(&gg_displacementMapPrev, &displacementMap, cmd);
+			device->Barrier(GPUBarrier::Image(&gg_displacementMapPrev, ResourceState::COPY_DST, gg_displacementMapPrev.desc.layout), cmd);
+		};
+		if (gg_before)
+			gg_copyprev();
+		gg_lastStepFrame = gg_frame;
+
 		const uint2 dim = uint2(160 * params.surfaceDetail, 90 * params.surfaceDetail);
 		OceanCB cb = GetOceanCBAtDim(params, dim);
 
@@ -449,6 +471,9 @@ namespace wi
 		if (gg_ocean_geomlod >= 0)
 			wi::renderer::GenerateMipChain(displacementMap, wi::renderer::MIPGENFILTER_LINEAR, cmd);
 
+		if (gg_keep && !gg_before)
+			gg_copyprev();
+
 		device->EventEnd(cmd);
 	}
 
@@ -513,6 +538,7 @@ namespace wi
 		device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(OceanCB), cmd);
 
 		device->BindResource(&displacementMap, 0, cmd);
+		device->BindResource(&displacementMap, 3, cmd); // GG: the surface shader's last frame's displacement (no move here)
 
 		device->BindIndexBuffer(&indexBuffer_occlusionTest, IndexBufferFormat::UINT16, 0, cmd);
 
@@ -578,6 +604,7 @@ namespace wi
 
 		device->BindResource(&displacementMap, 0, cmd);
 		device->BindResource(&gradientMap, 1, cmd);
+		device->BindResource(gg_ocean_wavemotion != 0 && gg_displacementMapPrev.IsValid() ? &gg_displacementMapPrev : &displacementMap, 3, cmd); // GG: #283
 		if (shoreHeightMap != nullptr && shoreHeightMap->IsValid())
 		{
 			device->BindResource(shoreHeightMap, 2, cmd); // GG: Ocean::SetShoreHeightMap

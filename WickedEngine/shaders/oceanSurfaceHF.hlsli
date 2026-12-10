@@ -7,6 +7,7 @@ struct PSIn
 {
 	float4 pos		: SV_POSITION;
 	float2 uv		: TEXCOORD0;
+	float3 gg_wavemove	: TEXCOORD1; // GG: the wave's own move since the last frame, last frame's displacement less this one's (#283)
 	
 	inline float3 GetPos3D()
 	{
