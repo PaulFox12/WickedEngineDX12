@@ -734,6 +734,13 @@ int gg_ssgi_skip = 0;
 // GG: the sky's light darkened once by AO and SSGI together (#285, off by default; harness SET_SSGICOUNT)
 int gg_ssgi_count_once = 0;
 float gg_ssgi_count_strength = 1.0f;
+// GG: the sky's light held back by the buildings and hills round a point (#284, off by default; harness SET_SKYVIS)
+int gg_skyvis_on = 0;
+float gg_skyvis_strength = 1.0f;
+float gg_skyvis_bounce = 0.25f;
+float gg_skyvis_reach = 10000.0f; // 256 m
+int gg_skyvis_debug = 0;
+float gg_skyvis_ms = 0;
 // GGMAX: SSGI works its normals out from the depth buffer when nothing else needs the surface pass's (SSR, ray tracing,
 // screen-space shadows, VXGI off), so that pass is skipped (about 0.65 ms of 10 at 1440p, 2026-11-11). Off by default: up
 // close the normals worked out from the depth glitter along a building's edges (0.16% of a still frame changing from frame
@@ -2135,6 +2142,13 @@ static Shader particleCompositePS;
 static Shader ggParticleCompositeCS; // GG: the particles drawn apart laid over the TAA's picture
 static Shader ggHdrProbeCS; // GG: the white screen probe (GG_HdrProbe_*)
 static Shader ggVolumetricTemporalCS; // GG: the volumetric lights averaged over frames (GG_VolumetricTemporal)
+static Shader ggSkyVisibilityCS; // GG: the share of the sky seen past the buildings, at half resolution (#284)
+static Shader ggSkyVisibilityApplyCS; // GG: and multiplied into the AO
+static Texture ggSkyMap; // GG: GameGuru's height map of the level's tops, with max mips (GG_SkyMap_Set)
+static Texture ggSkyVisHalf; // GG: the share of the sky seen at half resolution
+static Texture ggSkyVisTemp; // GG: the blur's own half resolution texture
+static XMFLOAT4 ggSkyMapAt; // x0, z0, 1 / width, mips
+static XMFLOAT4 ggSkyMapHeight; // hmin, hrange, texel, 0
 static BlendState particleCompositeBlend;
 static PipelineState PSO_particlecomposite;
 
@@ -2360,6 +2374,8 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggParticleCompositeCS, "ggparticlecompositeCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggHdrProbeCS, "gg_hdrprobeCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggVolumetricTemporalCS, "ggVolumetricTemporalCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityCS, "ggSkyVisibilityCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityApplyCS, "ggSkyVisibilityCS_apply.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_AERIALPERSPECTIVE], "aerialPerspectiveCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_AERIALPERSPECTIVE_CAPTURE], "aerialPerspectiveCS_capture.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_AERIALPERSPECTIVE_CAPTURE_MSAA], "aerialPerspectiveCS_capture_MSAA.cso"); });
@@ -22035,6 +22051,111 @@ void GG_TemporalFilter(const Texture& current, const Texture& history, const Tex
 	device->Dispatch((output.desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, (output.desc.height + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, 1, cmd);
 	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout), cmd);
 	device->EventEnd(cmd);
+}
+
+void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, float x0, float z0, float texel, float hmin, float hrange)
+{
+	ggSkyMap = {};
+	if (levels == nullptr || size == 0 || mips == 0 || texel <= 0)
+		return;
+	TextureDesc desc;
+	desc.width = size;
+	desc.height = size;
+	desc.mip_levels = mips;
+	desc.format = Format::R16_UNORM;
+	desc.bind_flags = BindFlag::SHADER_RESOURCE;
+	desc.layout = ResourceState::SHADER_RESOURCE;
+	wi::vector<SubresourceData> data(mips);
+	for (uint32_t m = 0; m < mips; m++)
+	{
+		const uint32_t w = std::max(1u, size >> m);
+		data[m].data_ptr = levels[m];
+		data[m].row_pitch = w * sizeof(uint16_t);
+		data[m].slice_pitch = data[m].row_pitch * w;
+	}
+	if (!device->CreateTexture(&desc, data.data(), &ggSkyMap))
+	{
+		ggSkyMap = {};
+		return;
+	}
+	device->SetName(&ggSkyMap, "ggSkyMap");
+	ggSkyMapAt = XMFLOAT4(x0, z0, 1.0f / ((float)size * texel), (float)mips);
+	ggSkyMapHeight = XMFLOAT4(hmin, hrange, texel, 0);
+}
+void GG_SkyMap_Clear()
+{
+	ggSkyMap = {};
+	ggSkyVisHalf = {};
+	ggSkyVisTemp = {};
+	gg_skyvis_ms = 0;
+}
+bool GG_SkyMap_Ready()
+{
+	return ggSkyMap.IsValid();
+}
+// GG: the share of the sky each pixel sees past the buildings and hills round it (#284, ggSkyVisibilityCS): worked out at half
+// resolution over GameGuru's height map, smoothed by the depth-aware blur the SSAO takes (the normals rebuilt from the depth are
+// noisy on leaves and grass right at the camera and drew stripes there, 2026-12-10), then the AO multiplied by it, so
+// everything that reads the AO (the objects, the visibility buffer's shading, the grass) takes it
+void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList cmd)
+{
+	if (!gg_skyvis_on || !ggSkyMap.IsValid() || !ggSkyVisibilityCS.IsValid() || !ggSkyVisibilityApplyCS.IsValid() || !ao.IsValid())
+		return;
+	const uint32_t halfWidth = std::max(1u, (ao.desc.width + 1) / 2);
+	const uint32_t halfHeight = std::max(1u, (ao.desc.height + 1) / 2);
+	if (!ggSkyVisHalf.IsValid() || ggSkyVisHalf.desc.width != halfWidth || ggSkyVisHalf.desc.height != halfHeight)
+	{
+		TextureDesc desc;
+		desc.width = halfWidth;
+		desc.height = halfHeight;
+		desc.format = Format::R8_UNORM;
+		desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+		desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
+		if (!device->CreateTexture(&desc, nullptr, &ggSkyVisHalf))
+		{
+			ggSkyVisHalf = {};
+			return;
+		}
+		device->SetName(&ggSkyVisHalf, "ggSkyVisHalf");
+		if (!device->CreateTexture(&desc, nullptr, &ggSkyVisTemp))
+			ggSkyVisTemp = {};
+		else
+			device->SetName(&ggSkyVisTemp, "ggSkyVisTemp");
+	}
+	auto range = wi::profiler::BeginRangeGPU("Sky Visibility", cmd);
+	device->EventBegin("GG_SkyVisibility", cmd);
+	GGSkyVisCB cb = {};
+	cb.ggsky_map = ggSkyMapAt;
+	cb.ggsky_height = ggSkyMapHeight;
+	cb.ggsky_height.w = 250.0f; // a point is under cover where the map stands over it by more than this (about 6 m)
+	// from 4 m out, each step 35% farther, pushed a texel and a half out of the pixel's own building
+	cb.ggsky_march = XMFLOAT4(157.0f, std::max(gg_skyvis_reach, 200.0f), 1.35f, ggSkyMapHeight.z * 1.5f);
+	cb.ggsky_look = XMFLOAT4(gg_skyvis_strength, gg_skyvis_bounce, 0, 0);
+	cb.ggsky_resolution = XMUINT2(halfWidth, halfHeight);
+	cb.ggsky_resolution_rcp = XMFLOAT2(1.0f / (float)halfWidth, 1.0f / (float)halfHeight);
+	cb.ggsky_map_index = device->GetDescriptorIndex(&ggSkyMap, SubresourceType::SRV);
+	cb.ggsky_half_index = device->GetDescriptorIndex(&ggSkyVisHalf, SubresourceType::SRV);
+	cb.ggsky_debug = gg_skyvis_debug;
+	device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGSkyVisCB), cmd);
+
+	device->BindComputeShader(&ggSkyVisibilityCS, cmd);
+	device->Barrier(GPUBarrier::Image(&ggSkyVisHalf, ggSkyVisHalf.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+	device->BindUAV(&ggSkyVisHalf, 0, cmd);
+	device->Dispatch((halfWidth + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, (halfHeight + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, 1, cmd);
+	device->Barrier(GPUBarrier::Image(&ggSkyVisHalf, ResourceState::UNORDERED_ACCESS, ggSkyVisHalf.desc.layout), cmd);
+	if (ggSkyVisTemp.IsValid() && lineardepth.IsValid())
+	{
+		Postprocess_Blur_Bilateral(ggSkyVisHalf, lineardepth, ggSkyVisTemp, ggSkyVisHalf, cmd, 1.2f, -1, -1, true);
+		device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGSkyVisCB), cmd);
+	}
+
+	device->BindComputeShader(&ggSkyVisibilityApplyCS, cmd);
+	device->Barrier(GPUBarrier::Image(&ao, ao.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+	device->BindUAV(&ao, 0, cmd);
+	device->Dispatch((ao.desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, (ao.desc.height + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, 1, cmd);
+	device->Barrier(GPUBarrier::Image(&ao, ResourceState::UNORDERED_ACCESS, ao.desc.layout), cmd);
+	device->EventEnd(cmd);
+	wi::profiler::EndRange(range);
 }
 
 static bool GG_HdrProbe_On()

@@ -2687,6 +2687,8 @@ namespace wi
 			case AO_DISABLED:
 				break;
 			}
+			// GG: the AO multiplied by the share of the sky seen past the buildings and hills round each pixel (#284)
+			wi::renderer::GG_SkyVisibility(rtAO, rtLinearDepth, cmd);
 			// GG: this frame's AO averaged with the last's into the texture the lighting reads (PreRender chose it)
 			if (gg_aoTemporalThisFrame)
 			{

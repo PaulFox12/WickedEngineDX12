@@ -66,6 +66,16 @@ namespace wi::renderer
 	// Changing gg_ssgi_count_once needs the SSGI resources made again (its mips carry the share in their alpha)
 	extern int gg_ssgi_count_once;
 	extern float gg_ssgi_count_strength;
+	// GG: the sky's light held back by the buildings and hills round a point (#284): GameGuru's height map of the level
+	// (GG_SkyMap_Set) marched round each pixel after the AO, the AO multiplied by the share of the sky seen. Off by default;
+	// strength scales the hidden share, bounce is the share of the hidden sky's light the facades give back, reach in world
+	// units, debug 1 writes the share in place of the AO
+	extern int gg_skyvis_on;
+	extern float gg_skyvis_strength;
+	extern float gg_skyvis_bounce;
+	extern float gg_skyvis_reach;
+	extern int gg_skyvis_debug;
+	extern float gg_skyvis_ms; // the last frame's two dispatches as recorded, 0 when not drawn
 	extern int gg_ssgi_depth_normals;
 	extern bool gg_ssgi_normals_from_depth_now;
 	extern bool gg_temporal_upscale;
@@ -1266,6 +1276,13 @@ namespace wi::renderer
 	extern bool gg_ao_temporal;
 	extern float gg_ao_temporal_blend;
 	// GG: the frame averaging pass itself, at a given share of the history (GG_VolumetricTemporal is it with the shafts' share)
+	// GG: the height map of the level's tops (#284) from GameGuru: mips levels of size >> mip squared, 16-bit, a texel's height
+	// hmin + value / 65535 * hrange, the map's corner at x0, z0, each level 0 texel texel units wide; Clear lets it go
+	void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, float x0, float z0, float texel, float hmin, float hrange);
+	void GG_SkyMap_Clear();
+	bool GG_SkyMap_Ready();
+	// GG: the share of the sky seen worked out at half resolution and multiplied into the AO (after it, before its temporal pass)
+	void GG_SkyVisibility(const wi::graphics::Texture& ao, const wi::graphics::Texture& lineardepth, wi::graphics::CommandList cmd);
 	void GG_TemporalFilter(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, float share, wi::graphics::CommandList cmd); // GG: and that composite averaged over frames on the upscaled picture // GG: the after-FSR composite weighted by depth (false: a plain blend, steady under the jitter) // GG: with FSR, the volumetric lights and light shafts added to its output, outside its history // GG: FSR's opaque-only copy taken after the volumetric lights and light shafts // GG: the shafts' composite: a sample kept within this share of the pixel's depth (0: Wicked's one unit)
 	void GG_VolumetricTemporal(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, wi::graphics::CommandList cmd);
 	void GG_HdrProbe_Begin(wi::graphics::CommandList cmd);

@@ -203,5 +203,20 @@ struct PostprocessTileStatistics
 	IndirectDispatchArgs dispatch_expensive;
 };
 
+// GG: the sky's light held back by the buildings and hills round a point (#284, ggSkyVisibilityCS), after the AO
+CBUFFER(GGSkyVisCB, CBSLOT_MSAO)
+{
+	float4 ggsky_map; // the height map's x and z at its corner, 1 / its width in world units, its mips
+	float4 ggsky_height; // the height of 0, the height of 1 less that, a texel's width, the height over a point that covers it
+	float4 ggsky_march; // the first step, the reach, each step's growth, the start's push out of the pixel's own building
+	float4 ggsky_look; // strength, the share of the hidden sky's light the bounce gives back, 0, 0
+	uint2 ggsky_resolution; // the half resolution target's size
+	float2 ggsky_resolution_rcp;
+	int ggsky_map_index;
+	int ggsky_half_index;
+	int ggsky_debug; // 1: the apply pass writes the share seen in place of the AO
+	int ggsky_pad;
+};
+
 
 #endif // WI_SHADERINTEROP_POSTPROCESS_H

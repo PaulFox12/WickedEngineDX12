@@ -1,0 +1,153 @@
+#include "globals.hlsli"
+#include "ShaderInterop_Postprocess.h"
+
+// GG: the share of the sky a point sees past the buildings and hills round it (#284, 2026-12-10, after Ben Houston's fork).
+// GameGuru draws the level's static meshes and its terrain from above into a height map once (GGSkyMap.cpp: the highest
+// top in each texel of about 2 m, with a chain of max mips so a coarse step can't step over a thin tower). Each half
+// resolution pixel marches 16 directions out over it from 4 m to the reach, keeps each one's highest horizon, and weighs
+// the sky left above them by its normal (cosine). The apply pass multiplies the AO by it: the AO darkens a few metres round
+// each pixel on screen, this the buildings out to 256 m whether they are on screen or not. The hidden share keeps the part
+// of the sky's light the facades bounce back (ggsky_look.y).
+
+#ifndef GG_SKYVIS_APPLY
+
+RWTexture2D<unorm float> output : register(u0);
+
+static const uint GG_SKY_DIRECTIONS = 16;
+
+float gg_sky_height(float2 xz, float level)
+{
+	const float2 uv = (xz - ggsky_map.xy) * ggsky_map.z;
+	return bindless_textures_float[descriptor_index(ggsky_map_index)].SampleLevel(sampler_point_clamp, uv, level) * ggsky_height.y + ggsky_height.x;
+}
+
+// the sky's light from one direction's half slice between two elevations: the integral of max(0, a sin t + b cos t) cos t
+// dt, a the normal's upward part and b its part along the direction (cos t is the slice's share of the solid angle)
+float gg_sky_slice(float a, float b, float lo, float hi)
+{
+	// the normal faces the sky where a sin t + b cos t >= 0: t from -atan2(b, a) to pi - atan2(b, a)
+	const float alpha = atan2(b, a);
+	lo = max(lo, -alpha);
+	hi = min(hi, PI - alpha);
+	if (hi <= lo)
+		return 0;
+	// F(t) = a sin^2 t / 2 + b (t / 2 + sin 2t / 4)
+	const float shi = sin(hi);
+	const float slo = sin(lo);
+	return a * 0.5 * (shi * shi - slo * slo) + b * (0.5 * (hi - lo) + 0.25 * (sin(2 * hi) - sin(2 * lo)));
+}
+
+[numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
+void main(uint3 DTid : SV_DispatchThreadID)
+{
+	if (DTid.x >= ggsky_resolution.x || DTid.y >= ggsky_resolution.y)
+		return;
+	uint2 dim;
+	texture_depth.GetDimensions(dim.x, dim.y);
+	const float2 dim_rcp = rcp(dim);
+	const uint2 last = dim - 1;
+	// the full resolution pixel in this one's middle
+	const uint2 p = min(uint2((DTid.xy + 0.5) * ggsky_resolution_rcp * dim), last);
+	const float z = texture_depth[p];
+	if (z <= 0)
+	{
+		output[DTid.xy] = 1; // the sky itself
+		return;
+	}
+
+	// the point and its normal from the depth buffer (as ssgi_deinterleaveCS's gg_depth_normal: each side's step taken from the
+	// neighbour nearer in depth, so an edge doesn't bend it)
+	const float zr = texture_depth[min(p + uint2(1, 0), last)];
+	const float zl = texture_depth[uint2(p.x > 0 ? p.x - 1 : 0, p.y)];
+	const float zd = texture_depth[min(p + uint2(0, 1), last)];
+	const float zu = texture_depth[uint2(p.x, p.y > 0 ? p.y - 1 : 0)];
+	const float2 uv = (float2(p) + 0.5) * dim_rcp;
+	const float3 P = reconstruct_position(uv, z);
+	const float3 dx = abs(zr - z) < abs(zl - z) ? reconstruct_position(uv + float2(dim_rcp.x, 0), zr) - P : P - reconstruct_position(uv - float2(dim_rcp.x, 0), zl);
+	const float3 dy = abs(zd - z) < abs(zu - z) ? reconstruct_position(uv + float2(0, dim_rcp.y), zd) - P : P - reconstruct_position(uv - float2(0, dim_rcp.y), zu);
+	float3 N = normalize(cross(dy, dx) + 1e-12);
+	if (dot(N, GetCamera().position - P) < 0)
+		N = -N;
+
+	// where the march starts: a quarter texel over the point (the map holds each texel's highest top), pushed out of the
+	// pixel's own building along its normal's level part, so a facade doesn't take its own roof for its horizon
+	const float texel = ggsky_height.z;
+	float3 S = P + float3(0, texel * 0.25, 0);
+	// eased in from a slope of about 12 degrees to a wall, not switched at one: a ramp near the switch flipped from row to
+	// row with the depth's noise and drew stripes (the Long Bien deck's west end, 2026-12-10)
+	const float nhl = length(N.xz);
+	if (nhl > 0.2)
+		S.xz += N.xz / nhl * ggsky_march.w * smoothstep(0.2, 0.7, nhl);
+
+	// under cover (a bridge deck, an arcade) where the map stands over the point on all four corners round it: the sky then
+	// comes only from the sides, between the far horizon and the cover's edge. The cover's own height (the lowest of the four)
+	// marks where it ends, not the point's: a threshold on the point's height made a band at each step up a wall (2026-12-10).
+	// Both answers are made and blended over the cover's last few metres over the point, so the wall shows no seam either
+	const float coverLow = min(min(gg_sky_height(S.xz + float2(-texel, -texel), 0), gg_sky_height(S.xz + float2(texel, -texel), 0)),
+		min(gg_sky_height(S.xz + float2(-texel, texel), 0), gg_sky_height(S.xz + float2(texel, texel), 0)));
+	const float coverEdge = coverLow - ggsky_height.w * 0.5;
+	const float covered = saturate((coverLow - S.y - ggsky_height.w) / ggsky_height.w);
+
+	float seenOpen = 0;
+	float seenCovered = 0;
+	float open = 0;
+	[loop]
+	for (uint i = 0; i < GG_SKY_DIRECTIONS; i++)
+	{
+		float2 d;
+		sincos((i + 0.5) * (2 * PI / GG_SKY_DIRECTIONS), d.y, d.x);
+		float slope = 0; // the highest horizon's rise per unit out, at least level
+		float slopePast = 0; // the same past the cover's edge
+		bool under = true;
+		float edgeRise = 0; // the cover's rise per unit out at its edge (its top taken for its underside)
+		float r = ggsky_march.x;
+		[loop]
+		while (r < ggsky_march.y)
+		{
+			// the coarsest max mip whose texel is no wider than the step to the next sample
+			const float level = clamp(log2(max(r * (ggsky_march.z - 1) / texel, 1)), 0, ggsky_map.w - 1);
+			const float h = gg_sky_height(S.xz + d * r, level);
+			const float rise = (h - S.y) / r;
+			slope = max(slope, rise);
+			if (under && h >= coverEdge)
+				edgeRise = rise;
+			else
+			{
+				under = false;
+				slopePast = max(slopePast, rise);
+			}
+			r *= ggsky_march.z;
+		}
+		const float a = N.y;
+		const float b = dot(N.xz, d);
+		open += gg_sky_slice(a, b, 0, PI * 0.5);
+		seenOpen += gg_sky_slice(a, b, atan(slope), PI * 0.5);
+		if (!under)
+			seenCovered += gg_sky_slice(a, b, atan(slopePast), atan(max(edgeRise, slopePast)));
+	}
+	// a surface facing down takes little of the sky's light whatever stands round it: its share kept nearer 1 as the part of
+	// the sky its normal faces shrinks (a wall faces half of an upward face's, and is taken in full)
+	const float faces = saturate(open / (GG_SKY_DIRECTIONS * 0.5) * 3);
+	const float seen = open > 1e-5 ? saturate(lerp(seenOpen, seenCovered, covered) / open) : 1;
+	output[DTid.xy] = lerp(1, seen, faces);
+}
+
+#else // GG_SKYVIS_APPLY
+
+RWTexture2D<unorm float> ao : register(u0);
+
+[numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
+void main(uint3 DTid : SV_DispatchThreadID)
+{
+	uint2 dim;
+	ao.GetDimensions(dim.x, dim.y);
+	if (DTid.x >= dim.x || DTid.y >= dim.y)
+		return;
+	const float2 uv = (DTid.xy + 0.5) / float2(dim);
+	const float seen = bindless_textures_float[descriptor_index(ggsky_half_index)].SampleLevel(sampler_linear_clamp, uv, 0);
+	// the strength as a power, so above 1 it darkens further without going below black (a lerp past 1 did, 2026-12-10)
+	const float kept = pow(saturate(seen + (1 - seen) * ggsky_look.y), max(ggsky_look.x, 0));
+	ao[DTid.xy] = ggsky_debug == 1 ? kept : ao[DTid.xy] * kept;
+}
+
+#endif // GG_SKYVIS_APPLY
