@@ -1085,13 +1085,35 @@ struct Surface
 
 #ifdef SURFACE_LOAD_GG_MOTION
 		// GG: how far this point moved since the last frame, from the mesh's own numbers with the transforms' positions taken apart: a world
-		// position 100,000 units out steps in 1/128 of a unit, most of a pixel on a first-person gun. Wind has its own world space sum, so stays out
-		gg_motion_exact = !material.IsUsingWind();
+		// position 100,000 units out steps in 1/128 of a unit, most of a pixel on a first-person gun. Wind's sway is added as
+		// its own move (last frame's sway less this one's, each at the corners' weights), so wind materials take this path too:
+		// through the world space sum they read half a pixel of noise 100,000 units out (the bushes and plants); the frame's
+		// debug view 61 measures them as before
+		gg_motion_exact = !material.IsUsingWind() || GetFrame().gg_debugvis != 61;
 		{
 			const float4x4 ggNow = inst.transform.GetMatrix();
 			const float4x4 ggPre = inst.transformPrev.GetMatrix();
 			gg_motion = mul((float3x3)ggPre, attribute_at_bary(pre0, pre1, pre2, bary)) - mul((float3x3)ggNow, attribute_at_bary(data0.xyz, data1.xyz, data2.xyz, bary))
 				+ float3(ggPre[0][3] - ggNow[0][3], ggPre[1][3] - ggNow[1][3], ggPre[2][3] - ggNow[2][3]);
+#ifdef SURFACE_LOAD_ENABLE_WIND
+			[branch]
+			if (material.IsUsingWind())
+			{
+				const float ggMatWindM = asfloat(material.userdata.x);
+				const float ggAmpM = gg_tree_wind_amplitude(ggMatWindM);
+				float3 ggWPre = float3(data0.w, data1.w, data2.w);
+				float3 ggWNow = ggWPre;
+				[branch]
+				if (ggMatWindM > 0)
+				{
+					ggWPre = float3(gg_tree_wind_weight(data0.y, ggPre[1][1]), gg_tree_wind_weight(data1.y, ggPre[1][1]), gg_tree_wind_weight(data2.y, ggPre[1][1]));
+					ggWNow = float3(gg_tree_wind_weight(data0.y, ggNow[1][1]), gg_tree_wind_weight(data1.y, ggNow[1][1]), gg_tree_wind_weight(data2.y, ggNow[1][1]));
+				}
+				const float3 ggOrigin = gg_instance_origin(inst.transformRaw);
+				gg_motion += sample_wind_object_prev(ggOrigin, 1, ggAmpM) * attribute_at_bary(ggWPre.x, ggWPre.y, ggWPre.z, bary)
+					- sample_wind_object(ggOrigin, 1, ggAmpM) * attribute_at_bary(ggWNow.x, ggWNow.y, ggWNow.z, bary);
+			}
+#endif // SURFACE_LOAD_ENABLE_WIND
 		}
 #endif // SURFACE_LOAD_GG_MOTION
 

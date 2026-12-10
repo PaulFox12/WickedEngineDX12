@@ -56,6 +56,11 @@ namespace wi::scene
 	void GetSceneChangeCounts(uint32_t* last10, uint64_t* sum10, uint32_t& updates);
 	void ResetSceneChangeCounts();
 	uint64_t GetMaterialsRecomposedTotal();
+	// GG: an object's previous matrix (its motion vectors) and occlusion history kept by its entity, not its slot: 1, or 0 as
+	// before (a slot another object took gave it the old one's for a frame, and a new object a zero matrix); the objects moved
+	// to another slot and the new ones so far (harness SET_PREVBYENTITY)
+	extern int gg_prev_by_entity;
+	void GetPrevMatrixCounts(uint64_t& moved, uint64_t& fresh);
 
 	// GGMAX 3.25: Reduction Scale (the slider under "Lower Animation & LUA Speed"). Defined in
 	// wiScene.cpp - see the long note there for the specification and why the phase key is the
@@ -300,6 +305,11 @@ namespace wi::scene
 		// Separate stream of world matrices:
 		wi::vector<XMFLOAT4X4> matrix_objects;
 		wi::vector<XMFLOAT4X4> matrix_objects_prev;
+		// GG: the entity each slot of matrix_objects held last frame, so an object moved into another slot (a removed object's
+		// slot takes the last one) keeps its own previous matrix and a new one starts with none (gg_prev_by_entity); 1 where
+		// a slot's object is new this frame
+		wi::vector<wi::ecs::Entity> gg_matrix_entities;
+		wi::vector<uint8_t> gg_matrix_fresh;
 
 		// Shader visible scene parameters:
 		ShaderScene shaderscene;

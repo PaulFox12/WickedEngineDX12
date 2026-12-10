@@ -192,6 +192,9 @@ namespace wi::scene
 	void GetHierarchyWalkCounts(uint32_t& walks, uint32_t& full, uint32_t& fresh) { walks = gg_hier_stat_walks; full = gg_hier_stat_full; fresh = gg_hier_stat_fresh; }
 	static uint32_t gg_hier_walked_last = 0, gg_hier_roots_last = 0;
 	void GetHierarchySkipStats(uint32_t& missed, uint32_t& walked, uint32_t& roots) { missed = gg_hier_missed.load(); walked = gg_hier_walked_last; roots = gg_hier_roots_last; }
+	int gg_prev_by_entity = 1;
+	static uint64_t gg_prev_moved_total = 0, gg_prev_fresh_total = 0;
+	void GetPrevMatrixCounts(uint64_t& moved, uint64_t& fresh) { moved = gg_prev_moved_total; fresh = gg_prev_fresh_total; }
 	int gg_dbg_scene_changes = 0;
 	static std::atomic<uint32_t> gg_dbg_xdirty{ 0 }, gg_dbg_hchanged{ 0 }, gg_dbg_hvisited{ 0 }, gg_dbg_omoved{ 0 }, gg_dbg_mrecomposed{ 0 };
 	static uint32_t gg_dbg_last[10] = {};
@@ -1409,6 +1412,8 @@ namespace wi::scene
 
 		matrix_objects.clear();
 		matrix_objects_prev.clear();
+		gg_matrix_entities.clear();
+		gg_matrix_fresh.clear();
 
 		collider_count_cpu = 0;
 		collider_count_gpu = 0;
@@ -6202,10 +6207,58 @@ namespace wi::scene
 	}
 	void Scene::RunObjectUpdateSystem(wi::jobsystem::context& ctx)
 	{
+		// GG: the slots whose object changed since last frame (a removed object's slot takes the last object, a new one goes
+		// on the end). With gg_prev_by_entity an object moved to another slot takes its own last matrix and occlusion history
+		// with it, and a new object starts with its previous matrix its current one (no motion) and its history visible;
+		// before, the slot's last matrix and history were used, another object's or zero: one frame of wrong motion vectors
+		// on a still object after any delete or spawn, and a new object's drawn from the origin
+		const size_t ggCount = objects.GetCount();
+		gg_matrix_fresh.resize(ggCount);
+		wi::vector<std::pair<size_t, XMFLOAT4X4>> ggMoved;
+		wi::vector<size_t> ggChanged;
+		{
+			const wi::vector<Entity>& ents = objects.GetEntityArray();
+			const size_t ggOld = std::min<size_t>(gg_matrix_entities.size(), matrix_objects.size());
+			bool any = ggCount != gg_matrix_entities.size();
+			for (size_t i = 0; !any && i < ggCount; ++i)
+				any = ents[i] != gg_matrix_entities[i];
+			if (any)
+			{
+				wi::unordered_map<Entity, size_t> was; // a changed slot's entity last frame, and the slot
+				for (size_t j = 0; j < ggOld; ++j)
+					if (j >= ggCount || ents[j] != gg_matrix_entities[j])
+						was[gg_matrix_entities[j]] = j;
+				for (size_t i = 0; i < ggCount; ++i)
+				{
+					if (i < ggOld && ents[i] == gg_matrix_entities[i])
+						continue;
+					ggChanged.push_back(i);
+					auto it = was.find(ents[i]);
+					if (it != was.end())
+						ggMoved.push_back(std::make_pair(i, matrix_objects[it->second]));
+				}
+				gg_matrix_entities = ents;
+			}
+		}
 		aabb_objects.resize(objects.GetCount());
 		matrix_objects.resize(objects.GetCount());
 		matrix_objects_prev.resize(objects.GetCount());
 		occlusion_results_objects.resize(objects.GetCount());
+		if (gg_prev_by_entity && !ggChanged.empty())
+		{
+			for (size_t i : ggChanged)
+			{
+				gg_matrix_fresh[i] = 1;
+				occlusion_results_objects[i].occlusionHistory = ~0u;
+			}
+			for (auto& m : ggMoved)
+			{
+				matrix_objects[m.first] = m.second;
+				gg_matrix_fresh[m.first] = 0;
+			}
+			gg_prev_moved_total += ggMoved.size();
+			gg_prev_fresh_total += ggChanged.size() - ggMoved.size();
+		}
 
 		// GGMAX: each object's meshlets in object order, the hairs and impostor taking theirs after (they were handed out by
 		// the object jobs in whatever order they ran, so every instance's record changed each frame); last frame's mesh
@@ -6557,6 +6610,12 @@ namespace wi::scene
 				// Create GPU instance data:
 				ShaderMeshInstance inst = shader_mesh_instance_null;
 				XMFLOAT4X4 worldMatrixPrev = matrix_objects[args.jobIndex];
+				if (gg_matrix_fresh[args.jobIndex])
+				{
+					// GG: new this frame: no motion of its own (gg_prev_by_entity)
+					XMStoreFloat4x4(&worldMatrixPrev, W);
+					gg_matrix_fresh[args.jobIndex] = 0;
+				}
 				matrix_objects_prev[args.jobIndex] = worldMatrixPrev;
 				XMStoreFloat4x4(matrix_objects.data() + args.jobIndex, W);
 				if (gg_dbg_scene_changes && std::memcmp(&worldMatrixPrev, matrix_objects.data() + args.jobIndex, sizeof(XMFLOAT4X4)) != 0)

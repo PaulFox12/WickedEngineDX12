@@ -106,6 +106,19 @@ void main(uint2 DTid : SV_DispatchThreadID)
 	{
 		pos2DPrev.xy /= pos2DPrev.w;
 		float2 velocity = ((pos2DPrev.xy - GetCamera().temporalaa_jitter_prev) - (pos2D.xy - GetCamera().temporalaa_jitter)) * float2(0.5, -0.5);
+		[branch]
+		if (GetFrame().gg_debugvis == 60 || GetFrame().gg_debugvis == 61)
+		{
+			// GG: the surface's own motion alone (harness SET_TANGENTVIS 60, 61 with wind materials' motion made as before
+			// (surfaceHF.hlsli), read by DUMP_VELOCITY): the velocity less what
+			// the camera's move gives a still surface at this depth, so a still object that reads anything has a wrong
+			// previous position
+			const float ggCamDepth = texture_depth.SampleLevel(sampler_point_clamp, uv, 0);
+			float4 ggCamPrev = mul(GetCamera().reprojection, float4(clipspace, ggCamDepth, 1)) * compute_lineardepth(ggCamDepth);
+			ggCamPrev.xy /= max(0.0001, ggCamPrev.w);
+			const float2 ggCamVelocity = ((ggCamPrev.xy - GetCamera().temporalaa_jitter_prev) - (pos2D.xy - GetCamera().temporalaa_jitter)) * float2(0.5, -0.5);
+			velocity -= ggCamVelocity;
+		}
 		output_velocity[pixel] = clamp(velocity, -1, 1);
 	}
 }
