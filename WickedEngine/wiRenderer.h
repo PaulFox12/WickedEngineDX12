@@ -60,6 +60,12 @@ namespace wi::renderer
 	extern float gg_reflection_min_size;
 	// GGMAX: the SSGI's sampling octaves left out (bit 0 the finest, 2x, to bit 3 the widest, 16x); 0 all drawn
 	extern int gg_ssgi_skip;
+	// GG: the sky's light darkened once (#285): SSGI also measures the share of each pixel's sky its neighbours on screen
+	// block, and the ambient takes the smaller of the AO's and SSGI's visible share in place of the AO's alone; 0 as before
+	// (SSGI's bounce added over the sky's full light where it reaches past the AO). The strength scales the blocked share.
+	// Changing gg_ssgi_count_once needs the SSGI resources made again (its mips carry the share in their alpha)
+	extern int gg_ssgi_count_once;
+	extern float gg_ssgi_count_strength;
 	extern int gg_ssgi_depth_normals;
 	extern bool gg_ssgi_normals_from_depth_now;
 	extern bool gg_temporal_upscale;

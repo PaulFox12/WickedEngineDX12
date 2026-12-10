@@ -1262,11 +1262,22 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 #if !defined(PREPASS) && !defined(ENVMAPRENDERING) && !defined(TRANSPARENT) && !defined(CARTOON) && !defined(GG_SUPERQUICK)
 	// GGMAX 3.34: SSAO lookup. The MSAO pass itself still runs and still costs its own row in the
 	// profiler - Super Quick only stops the object shader reading the result.
+	half ggSkySeen = 1;
 	[branch]
 	if (camera.texture_ao_index >= 0)
 	{
-		surface.occlusion *= bindless_textures_half4[descriptor_index(camera.texture_ao_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).r;
+		ggSkySeen = bindless_textures_half4[descriptor_index(camera.texture_ao_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).r;
 	}
+#ifndef WATER
+	// GG: SSGI's alpha is the share of the sky its neighbours on screen leave seen (1 unless gg_ssgi_count_once, #285): the
+	// sky's light darkened once, by the AO or SSGI's own, whichever hides more, where SSGI's bounce stands in for it
+	[branch]
+	if (camera.texture_ssgi_index >= 0)
+	{
+		ggSkySeen = min(ggSkySeen, bindless_textures_half4[descriptor_index(camera.texture_ssgi_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).a);
+	}
+#endif // WATER
+	surface.occlusion *= ggSkySeen;
 #endif // !PREPASS && !ENVMAPRENDERING && !TRANSPARENT && !CARTOON && !GG_SUPERQUICK
 
 #ifndef PREPASS

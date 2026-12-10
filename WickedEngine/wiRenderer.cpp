@@ -731,6 +731,9 @@ std::atomic<int> gg_dbg_lod_fading{ 0 };
 bool gg_temporal_upscale = false;
 // GGMAX: SSGI sampling octaves left out, a mask: 1 the finest (2x), 2 the 4x, 4 the 8x, 8 the widest (16x); SET_SSGISKIP
 int gg_ssgi_skip = 0;
+// GG: the sky's light darkened once by AO and SSGI together (#285, off by default; harness SET_SSGICOUNT)
+int gg_ssgi_count_once = 0;
+float gg_ssgi_count_strength = 1.0f;
 // GGMAX: SSGI works its normals out from the depth buffer when nothing else needs the surface pass's (SSR, ray tracing,
 // screen-space shadows, VXGI off), so that pass is skipped (about 0.65 ms of 10 at 1440p, 2026-11-11). Off by default: up
 // close the normals worked out from the depth glitter along a building's edges (0.16% of a still frame changing from frame
@@ -18896,7 +18899,8 @@ void CreateSSGIResources(SSGIResources& res, XMUINT2 resolution)
 	device->CreateTexture(&desc, nullptr, &res.texture_depth_mips);
 	desc.format = Format::R16G16_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_normal_mips);
-	desc.format = Format::R11G11B10_FLOAT;
+	// GG: with the sky darkened once (gg_ssgi_count_once) the alpha carries the share of the sky blocked
+	desc.format = gg_ssgi_count_once ? Format::R16G16B16A16_FLOAT : Format::R11G11B10_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_diffuse_mips);
 
 	for (uint32_t i = 0; i < 4u; ++i)
@@ -18941,6 +18945,7 @@ void Postprocess_SSGI(
 {
 	device->EventBegin("Postprocess_SSGI", cmd);
 	if (unitsPerMetre <= 0) unitsPerMetre = 1;
+	const bool ggCountOnce = res.texture_diffuse_mips.desc.format == Format::R16G16B16A16_FLOAT;
 	auto profilerRange = wi::profiler::BeginRangeGPU("SSGI", cmd);
 
 	{
@@ -19041,7 +19046,9 @@ void Postprocess_SSGI(
 		postprocess.params1.x = 0.1f * unitsPerMetre;
 		postprocess.params1.y = 1.0f / unitsPerMetre;
 		postprocess.params1.z = strength;
-		postprocess.params1.w = 0;
+		// GG: the share of the sky blocked, written in the alpha times this (0: none written); only when the mips were made
+		// to carry it (gg_ssgi_count_once when the resources were made)
+		postprocess.params1.w = ggCountOnce ? std::max(0.0f, gg_ssgi_count_strength) : 0.0f;
 
 		// Wide sampling passes:
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_SSGI_WIDE], cmd);
@@ -19313,7 +19320,8 @@ void Postprocess_SSGI(
 			postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 			postprocess.params0.x = 1; // range
 			postprocess.params0.y = 1; // spread
-			postprocess.params0.w = gg_ssgi_normals_from_depth_now ? 1.0f : 0.0f; // GG: no full-resolution normals, weigh by depth
+			// GG: flags: 1 no full-resolution normals, weigh by depth; 2 the alpha the share of the sky seen (#285), else 1
+			postprocess.params0.w = (gg_ssgi_normals_from_depth_now ? 1.0f : 0.0f) + (ggCountOnce ? 2.0f : 0.0f);
 			const TextureDesc& desc2 = res.texture_diffuse_mips.desc;
 			postprocess.params1.x = float(desc2.width);
 			postprocess.params1.y = float(desc2.height);

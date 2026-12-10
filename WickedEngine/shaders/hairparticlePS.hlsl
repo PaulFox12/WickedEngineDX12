@@ -77,16 +77,22 @@ float4 main(VertexToPixel input) : SV_Target
 #ifndef ENVMAPRENDERING
 #ifndef TRANSPARENT
 #ifndef CARTOON
+	// GG: SSGI's alpha is the share of the sky its neighbours on screen leave seen (1 unless gg_ssgi_count_once, #285): the
+	// sky's light darkened once, by the AO or SSGI's own, whichever hides more
+	half ggSkySeen = 1;
 	[branch]
 	if (GetCamera().texture_ao_index >= 0)
 	{
-		surface.occlusion *= bindless_textures_half4[descriptor_index(GetCamera().texture_ao_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).r;
+		ggSkySeen = bindless_textures_half4[descriptor_index(GetCamera().texture_ao_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).r;
 	}
 	[branch]
 	if (GetCamera().texture_ssgi_index >= 0)
 	{
-		surface.ssgi = bindless_textures[descriptor_index(GetCamera().texture_ssgi_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).rgb;
+		const float4 ggSSGI = bindless_textures[descriptor_index(GetCamera().texture_ssgi_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0);
+		surface.ssgi = ggSSGI.rgb;
+		ggSkySeen = min(ggSkySeen, (half)ggSSGI.a);
 	}
+	surface.occlusion *= ggSkySeen;
 #endif // CARTOON
 #endif // TRANSPARENT
 #endif // ENVMAPRENDERING

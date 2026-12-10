@@ -32,17 +32,32 @@ float3 compute_diffuse(
 	float3 origin_position,
 	float3 origin_normal,
 	int2 originLoc, // coord in cache
-	int2 sampleLoc // coord in cache
+	int2 sampleLoc, // coord in cache
+	inout float blocked // GG: 0 to 1, how much this sample stands over the pixel's surface (#285)
 )
 {
 	const uint t = coord_to_cache(sampleLoc);
 	uint c = cache_rgb[t];
-	if(c == 0)
-		return 0; // early exit if pixel doesn't have lighting
 	float3 sample_position;
 	sample_position.z = cache_z[t];
 	sample_position.xy = unpack_half2(cache_xy[t]);
     const float3 origin_to_sample = sample_position - origin_position;
+	// GG: a surface on screen above the pixel's tangent plane and above its horizon hides the sky that way (the sky's light
+	// already holds the ground below the horizon; the sky itself and what lies much nearer the camera, as the light's depth
+	// rejection, hide none); counted with or without light of its own
+	[branch]
+	if (postprocess.params1.w > 0 && sample_position.z < GetCamera().z_far - 1)
+	{
+		const float ggLen2 = dot(origin_to_sample, origin_to_sample);
+		if (ggLen2 > 0.0001)
+		{
+			const float3 ggDir = origin_to_sample * rsqrt(ggLen2);
+			const float3 ggUp = mul((float3x3)GetCamera().view, float3(0, 1, 0));
+			blocked = saturate(dot(origin_normal, ggDir) * 4) * saturate(dot(ggUp, ggDir) * 4) * saturate(1 + origin_to_sample.z * postprocess.params0.w);
+		}
+	}
+	if(c == 0)
+		return 0; // early exit if pixel doesn't have lighting
     float occlusion = saturate(dot(origin_normal, origin_to_sample * postprocess.params1.y));		// normal falloff (GG: in metres)
     occlusion *= saturate(1 + origin_to_sample.z * postprocess.params0.w);	// depth rejection
 	
@@ -149,8 +164,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint2 GTid :
 	GroupMemoryBarrierWithGroupSync();
 
 	[branch]
-	if (group_valid == 0)
-		return; // if no valid color was cached, whole group can exit early
+	if (group_valid == 0 && postprocess.params1.w <= 0)
+		return; // if no valid color was cached, whole group can exit early (GG: not when the sky blocked is measured too)
 
 	const int2 originLoc = GTid.xy + TILE_BORDER;
 	const uint t = coord_to_cache(originLoc);
@@ -167,6 +182,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint2 GTid :
 	
 	float3 diffuse = 0;
 	float sum = 0;
+	float ggBlocked = 0;
 	const int range = int(postprocess.params0.x);
 	const float spread = postprocess.params0.y /*+ dither(DTid.xy)*/;
 	const float rangespread_rcp2 = postprocess.params0.z;
@@ -177,16 +193,19 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint2 GTid :
 		{
 			const int2 offset = int2(x, y) * spread;
 			const float weight = saturate(1 - abs(offset.x) * abs(offset.y) * rangespread_rcp2);
-			diffuse += compute_diffuse(P, N, originLoc, originLoc + offset) * weight;
+			float ggB = 0;
+			diffuse += compute_diffuse(P, N, originLoc, originLoc + offset, ggB) * weight;
+			ggBlocked += ggB * weight;
 			sum += weight;
 		}
 	}
 	if(sum > 0)
 	{
 		diffuse = diffuse / sum;
+		ggBlocked = ggBlocked / sum;
 	}
 	diffuse *= postprocess.params1.z; // GG: the strength (stock 1)
 
-	// interleave result:
-    output_diffuse[interleaved_pixel] = float4(diffuse, 1);
+	// interleave result: (GG: the alpha the share of the sky blocked times its strength, #285; dropped by the stock format)
+    output_diffuse[interleaved_pixel] = float4(diffuse, saturate(ggBlocked * postprocess.params1.w));
 }

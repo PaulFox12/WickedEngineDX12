@@ -23,6 +23,7 @@ static const int TILE_SIZE = TILE_BORDER + THREADCOUNT + TILE_BORDER;
 groupshared float cache_z[TILE_SIZE * TILE_SIZE];
 groupshared uint cache_rgb[TILE_SIZE * TILE_SIZE];
 groupshared uint cache_oct[TILE_SIZE * TILE_SIZE];
+groupshared float cache_a[TILE_SIZE * TILE_SIZE]; // GG: the share of the sky blocked (#285; 1 from the stock format, unused)
 
 inline uint coord_to_cache(int2 coord)
 {
@@ -47,6 +48,7 @@ void main(uint2 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 		const float4 reds = input_diffuse_low.GatherRed(sampler_linear_clamp, uv);
 		const float4 greens = input_diffuse_low.GatherGreen(sampler_linear_clamp, uv);
 		const float4 blues = input_diffuse_low.GatherBlue(sampler_linear_clamp, uv);
+		const float4 alphas = input_diffuse_low.GatherAlpha(sampler_linear_clamp, uv);
 		const float4 xxxx = input_normal_low.GatherRed(sampler_linear_clamp, uv);
 		const float4 yyyy = input_normal_low.GatherGreen(sampler_linear_clamp, uv);
 		const float Z0 = compute_lineardepth(depths.w);
@@ -66,18 +68,22 @@ void main(uint2 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 		cache_z[t] = Z0;
 		cache_rgb[t] = C0;
 		cache_oct[t] = OCT0;
+		cache_a[t] = alphas.w;
 		
 		cache_z[t + 1] = Z1;
 		cache_rgb[t + 1] = C1;
 		cache_oct[t + 1] = OCT1;
+		cache_a[t + 1] = alphas.z;
 		
 		cache_z[t + TILE_SIZE] = Z2;
 		cache_rgb[t + TILE_SIZE] = C2;
 		cache_oct[t + TILE_SIZE] = OCT2;
+		cache_a[t + TILE_SIZE] = alphas.x;
 		
 		cache_z[t + TILE_SIZE + 1] = Z3;
 		cache_rgb[t + TILE_SIZE + 1] = C3;
 		cache_oct[t + TILE_SIZE + 1] = OCT3;
+		cache_a[t + TILE_SIZE + 1] = alphas.y;
 	}
 	GroupMemoryBarrierWithGroupSync();
 	
@@ -86,8 +92,10 @@ void main(uint2 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	
 	const float depth = input_depth_high[pixel];
 	const float linearDepth = compute_lineardepth(depth);
-	// GG: params0.w > 0: no full-resolution normals (the surface pass skipped for SSGI): the last step weighs by depth only
-	const bool gg_no_high_normals = postprocess.params0.w > 0;
+	// GG: params0.w flags, set for the last step only: 1 no full-resolution normals (the surface pass skipped for SSGI): the
+	// last step weighs by depth only; 2 the output's alpha is the share of the sky seen (#285), else 1 as stock
+	const uint gg_flags = uint(postprocess.params0.w + 0.5);
+	const bool gg_no_high_normals = (gg_flags & 1u) != 0;
 	const float3 N = gg_no_high_normals ? float3(0, 1, 0) : decode_oct(input_normal_high[pixel].rg);
 	
 #if 1
@@ -112,6 +120,7 @@ void main(uint2 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	const int2 coord_base = GTid.xy / 2 + TILE_BORDER;
 
 	float3 result = 0;
+	float resultA = 0;
 	float sum = 0;
 	for(int x = -range; x <= range; ++x)
 	{
@@ -132,6 +141,7 @@ void main(uint2 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 			
 			//weight = 1;
 			result += sampleDiffuse * weight;
+			resultA += cache_a[t] * weight;
 			sum += weight;
 		}
 	}
@@ -139,10 +149,15 @@ void main(uint2 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	if(sum > 0)
 	{
 		result /= sum;
+		resultA /= sum;
 	}
 	
 	result = max(0, result);
 	
-	output[pixel] = output[pixel] + float4(result, 1);
+	// GG: the alpha: in the mips the share of the sky blocked, the larger of this octave's and the wider ones' (#285; the
+	// stock format drops it); the last step writes the share seen when flagged, else 1 as stock
+	const float4 ggPrev = output[pixel];
+	const float ggA = (gg_flags & 2u) != 0 ? saturate(1 - resultA) : (gg_flags != 0 ? 1 : max(ggPrev.a, resultA));
+	output[pixel] = float4(ggPrev.rgb + result, ggA);
 	//output[pixel] = float4(curve.xxx, 1);
 }

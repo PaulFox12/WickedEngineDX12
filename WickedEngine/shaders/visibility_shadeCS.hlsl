@@ -112,16 +112,22 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 		half4 ssr = bindless_textures_half4[descriptor_index(GetCamera().texture_ssr_index)].SampleLevel(sampler_linear_clamp, surface.screenUV, 0);
 		lighting.indirect.specular = lerp(lighting.indirect.specular, ssr.rgb * surface.F, ssr.a);
 	}
+	// GG: SSGI's alpha is the share of the sky its neighbours on screen leave seen (1 unless gg_ssgi_count_once, #285): the
+	// sky's light darkened once, by the AO or SSGI's own, whichever hides more
+	half ggSkySeen = 1;
 	[branch]
 	if (GetCamera().texture_ssgi_index >= 0)
 	{
-		surface.ssgi = bindless_textures_half4[descriptor_index(GetCamera().texture_ssgi_index)].SampleLevel(sampler_linear_clamp, surface.screenUV, 0).rgb;
+		const half4 ggSSGI = bindless_textures_half4[descriptor_index(GetCamera().texture_ssgi_index)].SampleLevel(sampler_linear_clamp, surface.screenUV, 0);
+		surface.ssgi = ggSSGI.rgb;
+		ggSkySeen = ggSSGI.a;
 	}
 	[branch]
 	if (GetCamera().texture_ao_index >= 0)
 	{
-		surface.occlusion *= bindless_textures_half4[descriptor_index(GetCamera().texture_ao_index)].SampleLevel(sampler_linear_clamp, surface.screenUV, 0).r;
+		ggSkySeen = min(ggSkySeen, bindless_textures_half4[descriptor_index(GetCamera().texture_ao_index)].SampleLevel(sampler_linear_clamp, surface.screenUV, 0).r);
 	}
+	surface.occlusion *= ggSkySeen;
 #endif // CARTOON
 
 	half4 color = 0;
