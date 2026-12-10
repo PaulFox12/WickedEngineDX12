@@ -242,11 +242,20 @@ GGOceanOut main(PSIn input)
 		float4 gg_prev = mul(GetCamera().reprojection, float4(gg_clip, gg_depth, 1)) * compute_lineardepth(gg_depth);
 		// GG: where this point of the waves stood last frame (#283): the still surface's last place, as above, moved by the
 		// wave's own move (a small offset, exact 100,000 units out, where an absolute position would not be)
+		const float4 gg_still = gg_prev;
 		gg_prev += mul(GetCamera().previous_view_projection, float4(input.gg_wavemove, 0));
 		if (gg_prev.w > 0)
 		{
 			gg_prev.xy /= gg_prev.w;
-			gg_velocity = clamp(((gg_prev.xy - GetCamera().temporalaa_jitter_prev) - (gg_clip - GetCamera().temporalaa_jitter)) * float2(0.5, -0.5), -1, 1);
+			float2 gg_v = ((gg_prev.xy - GetCamera().temporalaa_jitter_prev) - (gg_clip - GetCamera().temporalaa_jitter)) * float2(0.5, -0.5);
+			[branch]
+			if ((GetFrame().gg_debugvis == 60 || GetFrame().gg_debugvis == 61) && gg_still.w > 0)
+			{
+				// GG: the waves' own motion alone, as visibility_velocityCS gives every other surface's under the same switch
+				// (harness SET_TANGENTVIS 60, 61): the sea writes its velocity here, after that pass
+				gg_v -= ((gg_still.xy / gg_still.w - GetCamera().temporalaa_jitter_prev) - (gg_clip - GetCamera().temporalaa_jitter)) * float2(0.5, -0.5);
+			}
+			gg_velocity = clamp(gg_v, -1, 1);
 		}
 	}
 
