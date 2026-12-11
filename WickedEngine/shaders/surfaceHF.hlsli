@@ -826,6 +826,11 @@ struct Surface
 					// under here will be VGPR!
 					if ((decal.layerMask & layerMask) == 0)
 						continue;
+					// GG: GameGuru's projected decals are drawn by the shading's own decal pass (shadingHF.hlsli,
+					// GGDecalHF.hlsli), and their slots hold its own values: a blast's remap is its occlusion bits, which
+					// read as the angle scale made its normal map's normal NaN, and the reflections' normals with it
+					if (decal.GetFlags() & (ENTITY_FLAG_DECAL_GG_FACING | ENTITY_FLAG_DECAL_GG_BLAST))
+						continue;
 					const float3 clipSpacePos = mul(decalProjection, float4(P, 1)).xyz;
 					float3 uvw = clipspace_to_uv(clipSpacePos.xyz);
 					[branch]

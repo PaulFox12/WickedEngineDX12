@@ -736,6 +736,7 @@ int gg_ssgi_count_once = 0;
 float gg_ssgi_count_strength = 1.0f;
 // GG: the sky's light held back by the buildings and hills round a point (#284, off by default; harness SET_SKYVIS)
 int gg_skyvis_on = 0;
+int gg_ssr_nanguard = 1;
 float gg_skyvis_strength = 1.0f;
 float gg_skyvis_bounce = 0.25f;
 float gg_skyvis_reach = 10000.0f; // 256 m
@@ -20153,6 +20154,7 @@ void Postprocess_SSR(
 	postprocess.resolution.y = desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
+	postprocess.params0.x = (float)gg_ssr_nanguard;
 
 	// Bilateral blur pass:
 	{

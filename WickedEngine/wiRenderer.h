@@ -71,6 +71,9 @@ namespace wi::renderer
 	// strength scales the hidden share, bounce is the share of the hidden sky's light the facades give back, reach in world
 	// units, debug 1 writes the share in place of the AO
 	extern int gg_skyvis_on;
+	// GG: a NaN or infinite screen-space reflection is written as none (1, the default; 0 as before): one lit the scene
+	// past the half float's top and bloomed white
+	extern int gg_ssr_nanguard;
 	extern float gg_skyvis_strength;
 	extern float gg_skyvis_bounce;
 	extern float gg_skyvis_reach;
@@ -1235,7 +1238,9 @@ namespace wi::renderer
 	// depths), 6 the screen-space GI's result, 7 the scene copy it reads (the frame before's); each slot's NaN, infinite and
 	// negative pixel counts and its brightest finite value, with the eye adaption's exposure and adapted luminance, read
 	// back GetBufferCount() frames later
-	static constexpr int GG_HDRPROBE_SLOTS = 9; // 8: the screen-space reflections' result (rtSSR)
+	// 8: the screen-space reflections' result (rtSSR); 9-12 its ray trace, spatial resolve, temporal output and ray
+	// directions
+	static constexpr int GG_HDRPROBE_SLOTS = 13;
 	struct GGHdrProbeResult
 	{
 		bool valid = false;

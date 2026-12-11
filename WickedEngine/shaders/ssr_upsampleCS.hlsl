@@ -97,5 +97,11 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		outputColor = result;
 	}
 
+	// GG: a NaN or infinite reflection is none (params0.x, gg_ssr_nanguard): it lit the scene past the half float's top
+	if (postprocess.params0.x > 0 && (any(isnan(outputColor)) || any(isinf(outputColor))))
+	{
+		outputColor = 0;
+	}
+
 	output[DTid.xy] = outputColor;
 }

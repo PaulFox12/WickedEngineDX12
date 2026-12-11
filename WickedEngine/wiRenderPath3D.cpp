@@ -2527,6 +2527,14 @@ namespace wi
 			if ((getSSREnabled() || getRaytracedReflectionEnabled()) && rtSSR.IsValid())
 			{
 				wi::renderer::GG_HdrProbe_Texture(rtSSR, 8, cmd);
+				if (getSSREnabled() && ssrResources.texture_resolve.IsValid())
+				{
+					// its passes, as left this frame (the temporal output swaps each frame)
+					wi::renderer::GG_HdrProbe_Texture(ssrResources.texture_rayIndirectSpecular, 9, cmd);
+					wi::renderer::GG_HdrProbe_Texture(ssrResources.texture_resolve, 10, cmd);
+					wi::renderer::GG_HdrProbe_Texture(ssrResources.texture_temporal[(ssrResources.frame + 1) % 2], 11, cmd);
+					wi::renderer::GG_HdrProbe_Texture(ssrResources.texture_rayDirectionPDF, 12, cmd);
+				}
 			}
 
 			RenderLightShafts(cmd);
