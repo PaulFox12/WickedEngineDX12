@@ -71,8 +71,21 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	// Write out sampleable attributes for post processing into textures:
 #ifdef CLEARCOAT
 	// Clearcoat must write out the top layer's normal and roughness to match the specs:
-	output_normal[pixel] = encode_oct(surface.clearcoat.N);
-	output_roughness[pixel] = surface.clearcoat.roughness;
+	// GG: where the coat covers the surface (a material's coat over half), the base's elsewhere. GameGuru's terrain takes the
+	// clear coat permutation while wet (#286) with its water coat worked out per pixel by the object shader alone, so here
+	// its factor is the material's 0: the coat's untouched 0 roughness written for every ground pixel made SSR, the AO and
+	// SSGI read the whole ground as a mirror (the wet road milky at night, 2026-12-11 _2150_wetcoat_)
+	[branch]
+	if (surface.clearcoat.factor > 0.5)
+	{
+		output_normal[pixel] = encode_oct(surface.clearcoat.N);
+		output_roughness[pixel] = surface.clearcoat.roughness;
+	}
+	else
+	{
+		output_normal[pixel] = encode_oct(surface.N);
+		output_roughness[pixel] = surface.roughness;
+	}
 #else
 	output_normal[pixel] = encode_oct(surface.N);
 	output_roughness[pixel] = surface.roughness;

@@ -2075,6 +2075,19 @@ namespace wi::terrain
 
 			material->sampler_descriptor = device->GetDescriptorIndex(&sampler);
 
+			// GGMAX: GameGuru's wet ground as a coat of water (#286): the clear coat permutation while the ground is wet and the
+			// coat is on (objectHF.hlsli puts the water in the coat), the plain one otherwise, so dry ground costs nothing more
+			if (material->shaderType == MaterialComponent::SHADERTYPE_PBR || material->shaderType == MaterialComponent::SHADERTYPE_PBR_CLEARCOAT)
+			{
+				const MaterialComponent::SHADERTYPE gg_type = (gg_paint_blend.wetness > 0 && gg_paint_blend.wet_coat > 0) ?
+					MaterialComponent::SHADERTYPE_PBR_CLEARCOAT : MaterialComponent::SHADERTYPE_PBR;
+				if (material->shaderType != gg_type)
+				{
+					material->shaderType = gg_type;
+					material->SetDirty();
+				}
+			}
+
 			// This should have been created on generation thread, but if not (serialized), create it last minute:
 			{
 				// GGMAX 2.61: detect + time when this "last minute" path ACTUALLY creates textures on
@@ -3337,6 +3350,7 @@ namespace wi::terrain
 			shader_terrain.gg_wetness = pb.wetness;
 			shader_terrain.gg_wet_buffer = gg_wet_srv;
 			shader_terrain.gg_dry_boxes = std::min(pb.dry_boxes, 8u);
+			shader_terrain.gg_wet_coat = pb.wet_coat > 0 ? std::max(pb.wet_coat, 0.01f) : 0.0f; // #286
 		}
 
 		// GGMAX: GameGuru's Steep Rock, with its material's index (none, or one without a live material: off)

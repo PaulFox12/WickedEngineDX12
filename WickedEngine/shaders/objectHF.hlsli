@@ -1210,7 +1210,8 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	// GGMAX: GameGuru's wet ground (SetTerrainWetness) on the terrain's chunks, as its DX11 terrain did: by the paint map's
 	// value (the four nearest cells blended), each painted texture glossier and darker by its own amounts (the table in
 	// gg_wet_buffer) and its bumps smoothed as water fills them; dry inside the dry boxes. Only where the colour is lit (not
-	// the depth prepass)
+	// the depth prepass). With the coat on (#286, the clear coat permutation) the water goes in the coat instead, below
+	float2 gg_wetcoat = 0;
 #if defined(OBJECTSHADER_USE_NORMAL) && !defined(PREPASS)
 	[branch]
 	if (GetScene().terrain.gg_wetness > 0 && material.IsGGTerrain())
@@ -1241,8 +1242,21 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 				gg_r[gg_i] = asfloat(gg_wet.Load2(gg_m * 8));
 			}
 			const float2 gg_wetresp = lerp(lerp(gg_r[0], gg_r[1], gg_f.x), lerp(gg_r[2], gg_r[3], gg_f.x), gg_f.y) * gg_amount;
-			surface.roughness = lerp(surface.roughness, 0.05, gg_wetresp.x);
-			surface.N = normalize(lerp(surface.N, normalize(input.nor), gg_wetresp.x * 0.5));
+#ifdef CLEARCOAT
+			[branch]
+			if (gg_t.gg_wet_coat > 0)
+			{
+				// a coat of water (#286): the ground keeps its own roughness and bumps under it, a little smoother where the
+				// water fills its pores, darker by its own amount; the coat is set after the material's own, below
+				gg_wetcoat = gg_wetresp;
+				surface.roughness = lerp(surface.roughness, surface.roughness * 0.7, gg_wetresp.x);
+			}
+			else
+#endif // CLEARCOAT
+			{
+				surface.roughness = lerp(surface.roughness, 0.05, gg_wetresp.x);
+				surface.N = normalize(lerp(surface.N, normalize(input.nor), gg_wetresp.x * 0.5));
+			}
 			surface.albedo *= 1 - gg_wetresp.y;
 		}
 	}
@@ -1360,6 +1374,15 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	surface.clearcoat.N = normalize(surface.clearcoat.N);
 
 #endif // OBJECTSHADER_USE_UVSETS
+	// GG: GameGuru's wet ground as a coat of water (#286): as glossy as the painted texture's wet gloss, flat as water lies
+	// (the ground's own geometric normal), its roughness the coat's (SetTerrainWetCoat)
+	[branch]
+	if (gg_wetcoat.x > 0)
+	{
+		surface.clearcoat.factor = gg_wetcoat.x;
+		surface.clearcoat.roughness = GetScene().terrain.gg_wet_coat;
+		surface.clearcoat.N = normalize(input.nor);
+	}
 #endif // CLEARCOAT
 
 	surface.sss = material.GetSSS();

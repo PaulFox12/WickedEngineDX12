@@ -144,6 +144,10 @@ namespace wi::terrain
 		XMFLOAT3 dry_min[8] = {};
 		XMFLOAT3 dry_max[8] = {};
 		uint32_t wet_version = 0;
+		// GameGuru's wet ground as a coat of water (#286, Lua SetTerrainWetCoat): the coat's roughness, 0 off (the wetness
+		// worked into the ground's own roughness and bumps as before); above 0 the chunks take the clear coat permutation while
+		// wet and the water lies over the ground as a coat, the ground under it keeping its own roughness and bumps
+		float wet_coat = 0;
 
 		// GameGuru's Steep Rock (the level's DX11 keys), drawn on the chunks by the object shader (ggTerrainRockHF.hlsli):
 		// the rock texture's material, strength (0 off), the slope where it starts and ends, the tile size in world units,

@@ -34,7 +34,8 @@ struct alignas(16) ShaderTerrain
 
 	int gg_wet_buffer;
 	uint gg_dry_boxes;
-	float2 gg_padding;
+	float gg_wet_coat;	// #286: the water coat's roughness while wet, 0 off (the wetness worked into the ground itself, as before)
+	float gg_padding;
 
 	// GGMAX: GameGuru's Steep Rock on the chunks (ggTerrainRockHF.hlsli): the rock material, how strong (0 off), the slope
 	// where it starts and 1 / its width, 1 / the tile size, the edge breakup, the two-size variation, the level's bumpiness
@@ -76,7 +77,8 @@ struct alignas(16) ShaderTerrain
 		gg_wetness = 0;
 		gg_wet_buffer = -1;
 		gg_dry_boxes = 0;
-		gg_padding = float2(0, 0);
+		gg_wet_coat = 0;
+		gg_padding = 0;
 		gg_rock_material = 0;
 		gg_rock_strength = 0;
 		gg_rock_start = 0;
