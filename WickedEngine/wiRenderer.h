@@ -78,6 +78,11 @@ namespace wi::renderer
 	extern float gg_skyvis_bounce;
 	extern float gg_skyvis_reach;
 	extern int gg_skyvis_debug;
+	// GG: the lighting broken down by its sources (#293, harness LIGHT_VIEW): 0 the frame as it is; 1-6 one source alone through the
+	// frame's post-process (the sun and lamps, the sky and probes, the same after the AO, SSGI's bounce, the reflections, the glow);
+	// 10-16 a source's own texture over the frame (the AO as read, the MSAO alone, #284's sky seen, #285's count, SSGI's bounce,
+	// the reflections, where they reflect); 20-25 the sources added one at a time up to the whole
+	extern int gg_lightview;
 	extern float gg_skyvis_ms; // the last frame's two dispatches as recorded, 0 when not drawn
 	extern int gg_ssgi_depth_normals;
 	extern bool gg_ssgi_normals_from_depth_now;
@@ -1288,6 +1293,7 @@ namespace wi::renderer
 	bool GG_SkyMap_Ready();
 	// GG: the share of the sky seen worked out at half resolution and multiplied into the AO (after it, before its temporal pass)
 	void GG_SkyVisibility(const wi::graphics::Texture& ao, const wi::graphics::Texture& lineardepth, wi::graphics::CommandList cmd);
+	void GG_LightView_Screen(const wi::graphics::Texture& output, const wi::graphics::Texture* ao, const wi::graphics::Texture* ssgi, const wi::graphics::Texture* ssr, wi::graphics::CommandList cmd);
 	void GG_TemporalFilter(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, float share, wi::graphics::CommandList cmd); // GG: and that composite averaged over frames on the upscaled picture // GG: the after-FSR composite weighted by depth (false: a plain blend, steady under the jitter) // GG: with FSR, the volumetric lights and light shafts added to its output, outside its history // GG: FSR's opaque-only copy taken after the volumetric lights and light shafts // GG: the shafts' composite: a sample kept within this share of the pixel's depth (0: Wicked's one unit)
 	void GG_VolumetricTemporal(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, wi::graphics::CommandList cmd);
 	void GG_HdrProbe_Begin(wi::graphics::CommandList cmd);

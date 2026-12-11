@@ -45,6 +45,33 @@ inline void ApplyLighting(in Surface surface, in Lighting lighting, inout half4 
 	color.rgb = lerp(surface.albedo * diffuse, surface.refraction.rgb, surface.refraction.a);
 	color.rgb += specular;
 	color.rgb += surface.emissiveColor;
+
+	// GG: the lighting broken down by its sources (#293, harness LIGHT_VIEW): 71-76 one alone (the sun and lamps, the sky and
+	// probes, the same after the AO, SSGI's bounce, the reflections, the glow), 80-85 the same added one at a time up to the
+	// whole; through the frame's own post-process, so a source looks as it adds to the picture
+	[branch]
+	if (GetFrame().gg_debugvis >= 71 && GetFrame().gg_debugvis <= 85)
+	{
+		const uint view = GetFrame().gg_debugvis;
+		const half3 direct = surface.albedo * lighting.direct.diffuse / PI + lighting.direct.specular;
+		const half3 sky = surface.albedo * lighting.indirect.diffuse * GetGIBoost() * (1 - surface.F);
+		const half3 bounce = surface.albedo * surface.ssgi;
+		const half3 reflections = lighting.indirect.specular * surface.occlusion;
+		half3 shown = 0;
+		if (view == 71 || view >= 80)
+			shown += direct;
+		if (view == 72 || view == 81)
+			shown += sky;
+		if (view == 73 || view >= 82)
+			shown += sky * surface.occlusion;
+		if (view == 74 || view >= 83)
+			shown += bounce;
+		if (view == 75 || view >= 84)
+			shown += reflections;
+		if (view == 76 || view >= 85)
+			shown += surface.emissiveColor;
+		color.rgb = shown;
+	}
 }
 
 //#define CASCADE_DITHERING

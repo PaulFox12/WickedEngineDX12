@@ -741,6 +741,7 @@ float gg_skyvis_strength = 1.0f;
 float gg_skyvis_bounce = 0.25f;
 float gg_skyvis_reach = 10000.0f; // 256 m
 int gg_skyvis_debug = 0;
+int gg_lightview = 0;
 float gg_skyvis_ms = 0;
 // GGMAX: SSGI works its normals out from the depth buffer when nothing else needs the surface pass's (SSR, ray tracing,
 // screen-space shadows, VXGI off), so that pass is skipped (about 0.65 ms of 10 at 1440p, 2026-11-11). Off by default: up
@@ -2145,6 +2146,7 @@ static Shader ggHdrProbeCS; // GG: the white screen probe (GG_HdrProbe_*)
 static Shader ggVolumetricTemporalCS; // GG: the volumetric lights averaged over frames (GG_VolumetricTemporal)
 static Shader ggSkyVisibilityCS; // GG: the share of the sky seen past the buildings, at half resolution (#284)
 static Shader ggSkyVisibilityApplyCS; // GG: and multiplied into the AO
+static Shader ggLightViewCS; // GG: #293's screen views, a lighting source's own texture over the frame
 static Texture ggSkyMap; // GG: GameGuru's height map of the level's tops, with max mips (GG_SkyMap_Set)
 static Texture ggSkyVisHalf; // GG: the share of the sky seen at half resolution
 static Texture ggSkyVisTemp; // GG: the blur's own half resolution texture
@@ -2377,6 +2379,7 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggVolumetricTemporalCS, "ggVolumetricTemporalCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityCS, "ggSkyVisibilityCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityApplyCS, "ggSkyVisibilityCS_apply.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggLightViewCS, "ggLightViewCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_AERIALPERSPECTIVE], "aerialPerspectiveCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_AERIALPERSPECTIVE_CAPTURE], "aerialPerspectiveCS_capture.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_AERIALPERSPECTIVE_CAPTURE_MSAA], "aerialPerspectiveCS_capture_MSAA.cso"); });
@@ -7253,6 +7256,11 @@ void UpdatePerFrameData(
 	frameCB.capsuleshadow_fade_angle = uint32_t(XMConvertFloatToHalf(CAPSULE_SHADOW_FADE)) | uint32_t(XMConvertFloatToHalf(std::max(0.001f, CAPSULE_SHADOW_ANGLE * 0.5f))) << 16u;
 	frameCB.gg_shadow_receiver_bias = gg_shadow_receiver_bias; // GGMAX 1.57
 	frameCB.gg_debugvis = gg_debugvis; // GGMAX 1.62 tangent-vis
+	// GG: #293's lit views ride the same field: 71-76 one source alone, 80-85 the build-up (gg_lightview 1-6 and 20-25)
+	if (gg_debugvis == 0 && gg_lightview >= 1 && gg_lightview <= 6)
+		frameCB.gg_debugvis = 70 + gg_lightview;
+	else if (gg_debugvis == 0 && gg_lightview >= 20 && gg_lightview <= 25)
+		frameCB.gg_debugvis = 60 + gg_lightview;
 
 	frameCB.options = 0;
 	if (gg_dx11_light_falloff)
@@ -22103,6 +22111,8 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 {
 	if (!gg_skyvis_on || !ggSkyMap.IsValid() || !ggSkyVisibilityCS.IsValid() || !ggSkyVisibilityApplyCS.IsValid() || !ao.IsValid())
 		return;
+	if (gg_lightview == 11)
+		return; // #293's view of the MSAO alone
 	const uint32_t halfWidth = std::max(1u, (ao.desc.width + 1) / 2);
 	const uint32_t halfHeight = std::max(1u, (ao.desc.height + 1) / 2);
 	if (!ggSkyVisHalf.IsValid() || ggSkyVisHalf.desc.width != halfWidth || ggSkyVisHalf.desc.height != halfHeight)
@@ -22137,7 +22147,7 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 	cb.ggsky_resolution_rcp = XMFLOAT2(1.0f / (float)halfWidth, 1.0f / (float)halfHeight);
 	cb.ggsky_map_index = device->GetDescriptorIndex(&ggSkyMap, SubresourceType::SRV);
 	cb.ggsky_half_index = device->GetDescriptorIndex(&ggSkyVisHalf, SubresourceType::SRV);
-	cb.ggsky_debug = gg_skyvis_debug;
+	cb.ggsky_debug = gg_lightview == 12 ? 1 : gg_skyvis_debug; // 12: #293's view of the sky seen alone
 	device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGSkyVisCB), cmd);
 
 	device->BindComputeShader(&ggSkyVisibilityCS, cmd);
@@ -22158,6 +22168,62 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 	device->Barrier(GPUBarrier::Image(&ao, ResourceState::UNORDERED_ACCESS, ao.desc.layout), cmd);
 	device->EventEnd(cmd);
 	wi::profiler::EndRange(range);
+}
+
+// GG: #293's screen views: one lighting source's own texture drawn over the whole finished frame, before the HUD (gg_lightview
+// 10 the AO as the lighting reads it, 11 the MSAO alone, 12 #284's sky seen alone, 13 #285's count, 14 SSGI's bounce, 15 the
+// screen-space reflections, 16 where they reflect); a source that is off this frame shows dark red
+void GG_LightView_Screen(const Texture& output, const Texture* ao, const Texture* ssgi, const Texture* ssr, CommandList cmd)
+{
+	if (gg_lightview < 10 || gg_lightview > 16 || !ggLightViewCS.IsValid() || !output.IsValid())
+		return;
+	const Texture* input = nullptr;
+	float show = 1;
+	switch (gg_lightview)
+	{
+	case 10:
+	case 11:
+		input = ao;
+		break;
+	case 12:
+		input = gg_skyvis_on && ggSkyMap.IsValid() ? ao : nullptr;
+		break;
+	case 13:
+		input = ssgi;
+		show = 3;
+		break;
+	case 14:
+		input = ssgi;
+		show = 2;
+		break;
+	case 15:
+		input = ssr;
+		show = 2;
+		break;
+	case 16:
+		input = ssr;
+		show = 3;
+		break;
+	}
+	if (input != nullptr && !input->IsValid())
+		input = nullptr;
+
+	device->EventBegin("GG_LightView", cmd);
+	device->BindComputeShader(&ggLightViewCS, cmd);
+	device->BindResource(input != nullptr ? input : wi::texturehelper::getBlack(), 0, cmd);
+	const TextureDesc& desc = output.GetDesc();
+	PostProcess postprocess = {};
+	postprocess.resolution.x = desc.width;
+	postprocess.resolution.y = desc.height;
+	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
+	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
+	postprocess.params0.x = input != nullptr ? show : 0.0f;
+	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+	device->BindUAV(&output, 0, cmd);
+	device->Dispatch((desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, (desc.height + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, 1, cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout), cmd);
+	device->EventEnd(cmd);
 }
 
 static bool GG_HdrProbe_On()

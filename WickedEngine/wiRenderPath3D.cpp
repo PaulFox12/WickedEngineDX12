@@ -3905,6 +3905,13 @@ namespace wi
 				wi::renderer::Postprocess_FSR(*rt_read, rtFSR[1], rtFSR[0], cmd, getFSRSharpness());
 				lastPostprocessRT = &rtFSR[0];
 			}
+
+			// GG: #293's screen views, a lighting source's own texture over the finished frame (gg_lightview 10-16)
+			if (wi::renderer::gg_lightview >= 10 && wi::renderer::gg_lightview <= 16)
+			{
+				const Texture* ao = !getAOEnabled() ? nullptr : (gg_aoTemporalThisFrame ? &gg_rtAOTemporal[gg_aoTemporalIndex] : &rtAO);
+				wi::renderer::GG_LightView_Screen(*lastPostprocessRT, ao, getSSGIEnabled() ? &rtSSGI : nullptr, getSSREnabled() ? &rtSSR : nullptr, cmd);
+			}
 		}
 	}
 
