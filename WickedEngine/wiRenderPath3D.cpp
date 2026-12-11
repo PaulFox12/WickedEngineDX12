@@ -2524,6 +2524,10 @@ namespace wi
 				wi::renderer::GG_HdrProbe_Texture(rtSSGI, 6, cmd);
 				wi::renderer::GG_HdrProbe_Texture(rtSceneCopy, 7, cmd);
 			}
+			if ((getSSREnabled() || getRaytracedReflectionEnabled()) && rtSSR.IsValid())
+			{
+				wi::renderer::GG_HdrProbe_Texture(rtSSR, 8, cmd);
+			}
 
 			RenderLightShafts(cmd);
 

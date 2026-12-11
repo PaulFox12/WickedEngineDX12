@@ -1235,7 +1235,7 @@ namespace wi::renderer
 	// depths), 6 the screen-space GI's result, 7 the scene copy it reads (the frame before's); each slot's NaN, infinite and
 	// negative pixel counts and its brightest finite value, with the eye adaption's exposure and adapted luminance, read
 	// back GetBufferCount() frames later
-	static constexpr int GG_HDRPROBE_SLOTS = 8;
+	static constexpr int GG_HDRPROBE_SLOTS = 9; // 8: the screen-space reflections' result (rtSSR)
 	struct GGHdrProbeResult
 	{
 		bool valid = false;
