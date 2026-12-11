@@ -366,6 +366,79 @@ inline half3 shadow_2D_feathered(in ShaderEntity light, in float z, in float2 sh
 	return shadow;
 }
 
+// GG: the sun's soft shadows by distance from the caster (#292, after Ben Houston's GTA article: percentage closer soft
+// shadows, as GTA V offered on PC), in place of shadow_2D_feathered's one width everywhere when the frame's
+// gg_fog_height_extra.y (the softness: the penumbra's width per unit of distance between caster and receiver, the sun's
+// apparent size) is above 0. A blocker search over a disc of the cap's width (gg_fog_height_extra.z, atlas texels) finds the
+// casters' average depth; their distance from the receiver along the light, in world units from the cascade's own
+// orthographic matrix, times the softness is the penumbra, held between one texel and the cap; the same feathered taps
+// then spread over it, the disc turned per pixel. Sharp where a pole meets the ground, softening along its shadow.
+inline half3 shadow_2D_pcss(in ShaderEntity light, in float z, in float2 shadow_uv, in uint cascade, in float4x4 cascade_projection, in min16uint2 pixel)
+{
+	shadow_uv.x += cascade;
+	shadow_uv = mad(shadow_uv, light.shadowAtlasMulAdd.xy, light.shadowAtlasMulAdd.zw);
+	const float4 uv_clamping = shadow_border_clamp(light, cascade);
+	Texture2D texture_shadowatlas_f = bindless_textures[descriptor_index(GetFrame().texture_shadowatlas_index)];
+	const float2 res = (float2)GetFrame().shadow_atlas_resolution;
+	const float2 res_rcp = GetFrame().shadow_atlas_resolution_rcp;
+
+	// the cascade's scales: atlas texels per world unit across the light, depth per world unit along it
+	const float texels_per_unit = 0.5 * length(cascade_projection[0].xyz) * light.shadowAtlasMulAdd.x * res.x;
+	const float depth_per_unit = max(length(cascade_projection[2].xyz), 1e-12);
+	const float softness = GetFrame().gg_fog_height_extra.y;
+	const float cap = max(GetFrame().gg_fog_height_extra.z, 1);
+	const float scaleFactor = 65536.0 / (cascade + 1u); // shadow_2D_feathered's depth feather
+	const half2x2 rot = dither_rot2x2(pixel);
+
+	// the blocker search: the feathered occlusion weighs each caster's depth
+	float blocker_weight = 0;
+	float blocker_depth = 0;
+	[loop]
+	for (min16uint i = 0; i < soft_shadow_sample_count; ++i)
+	{
+		const float2 tap = clamp(mad(mul(vogel_points[i], rot), res_rcp * cap, shadow_uv), uv_clamping.xy, uv_clamping.zw);
+		const float4 d = texture_shadowatlas_f.GatherRed(sampler_point_clamp, tap);
+		const float4 w = (d > z) * saturate((d - z) * scaleFactor);
+		blocker_weight += dot(w, 1);
+		blocker_depth += dot(w, d);
+	}
+	half3 shadow = 1;
+	[branch]
+	if (blocker_weight > 0)
+	{
+		const float distance_to_caster = (blocker_depth / blocker_weight - z) / depth_per_unit;
+		const float penumbra = clamp(distance_to_caster * softness * texels_per_unit, 1, cap);
+		float occlusion = 0;
+		[loop]
+		for (min16uint i = 0; i < soft_shadow_sample_count; ++i)
+		{
+			const float2 tap = clamp(mad(mul(vogel_points[i], rot), res_rcp * penumbra, shadow_uv), uv_clamping.xy, uv_clamping.zw);
+			float4 interp;
+			interp.xy = frac(tap * res - 0.5);
+			interp.zw = 1 - interp.xy;
+			interp = interp.zxzx * interp.wwyy;
+			const float4 d = texture_shadowatlas_f.GatherRed(sampler_point_clamp, tap);
+			float4 occl = d > z;
+			occl *= saturate((d - z) * scaleFactor);
+			occlusion += dot(occl.wzxy, interp);
+		}
+		shadow = (half3)(1 - occlusion * soft_shadow_sample_count_rcp);
+	}
+
+#ifndef DISABLE_TRANSPARENT_SHADOWMAP
+	Texture2D<half4> texture_shadowatlas_transparent = bindless_textures_half4[descriptor_index(GetFrame().texture_shadowatlas_transparent_index)];
+	half4 transparent_shadow = texture_shadowatlas_transparent.SampleLevel(sampler_linear_clamp, clamp(shadow_uv, uv_clamping.xy, uv_clamping.zw), 0);
+#ifdef TRANSPARENT_SHADOWMAP_SECONDARY_DEPTH_CHECK
+	if (transparent_shadow.a > z)
+#endif // TRANSPARENT_SHADOWMAP_SECONDARY_DEPTH_CHECK
+	{
+		shadow *= transparent_shadow.rgb;
+	}
+#endif // DISABLE_TRANSPARENT_SHADOWMAP
+
+	return shadow;
+}
+
 inline half3 shadow_cube(in ShaderEntity light, in float3 Lunnormalized, min16uint2 pixel = 0)
 {
 	const float remapped_distance = light.GetCubemapDepthRemapNear() + light.GetCubemapDepthRemapFar() / (max(max(abs(Lunnormalized.x), abs(Lunnormalized.y)), abs(Lunnormalized.z)) * 0.989); // little bias to avoid artifact

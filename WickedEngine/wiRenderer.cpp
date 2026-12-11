@@ -237,6 +237,11 @@ float gg_shadow_caster_extrude = 4000.0f; // ~101 m; stock behaviour is 1000 u (
 // GG: the sun's feathered shadow filter (shadow_2D_feathered) takes this many taps nearest the camera, one fewer each
 // 333 units out, down to 1; 8 is DX11's. Each tap is a 2x2 gather. Harness: SET_SUNSHADOWTAPS <1-8>.
 int gg_sun_shadow_taps = 8;
+// GG: the sun's soft shadows by distance from the caster (#292, shadow_2D_pcss): the penumbra's width per unit of distance
+// between caster and receiver (0 off, the feathered filter as before; the real sun is 0.0093) and its cap in shadow atlas
+// texels. Into FrameCB's spare gg_fog_height_extra.y and .z. Harness: SET_SUNPCSS [softness [cap]].
+float gg_sun_pcss = 0.0f;
+float gg_sun_pcss_cap = 8.0f;
 
 // GG: the vehicles' boxes a plant's pixels are clipped inside (objectHF.hlsli GGInKillBoxClip), into FrameCB each frame
 static XMFLOAT4 gg_killbox_clip[GG_KILLBOX_CLIP_MAX * 2] = {};
@@ -7319,7 +7324,8 @@ void UpdatePerFrameData(
 		frameCB.options |= OPTION_BIT_OVERRIDE_FOG_COLOR;
 	}
 	// GG: the share of the fog's density kept above a height fog's layer (0: thinning to nothing above it)
-	frameCB.gg_fog_height_extra = XMFLOAT4(wi::math::saturate(vis.scene->weather.gg_fog_height_above), 0, 0, 0);
+	frameCB.gg_fog_height_extra = XMFLOAT4(wi::math::saturate(vis.scene->weather.gg_fog_height_above), std::max(0.0f, gg_sun_pcss),
+		std::max(1.0f, std::min(32.0f, gg_sun_pcss_cap)), 0);
 	if (vis.scene->weather.IsHeightFog())
 	{
 		frameCB.options |= OPTION_BIT_HEIGHT_FOG;
