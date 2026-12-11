@@ -390,11 +390,13 @@ inline half3 shadow_2D_pcss(in ShaderEntity light, in float z, in float2 shadow_
 	const float scaleFactor = 65536.0 / (cascade + 1u); // shadow_2D_feathered's depth feather
 	const half2x2 rot = dither_rot2x2(pixel);
 
-	// the blocker search: the feathered occlusion weighs each caster's depth
+	// the blocker search over every other point of the disc (8 gathers): the feathered occlusion weighs each caster's depth.
+	// Nothing found: lit; every texel searched fully behind casters: in shadow, the filter skipped (most pixels, 2026-12-11:
+	// the full 16 + 16 gathers everywhere cost 1.28 ms at the street)
 	float blocker_weight = 0;
 	float blocker_depth = 0;
 	[loop]
-	for (min16uint i = 0; i < soft_shadow_sample_count; ++i)
+	for (min16uint i = 0; i < soft_shadow_sample_count; i += 2)
 	{
 		const float2 tap = clamp(mad(mul(vogel_points[i], rot), res_rcp * cap, shadow_uv), uv_clamping.xy, uv_clamping.zw);
 		const float4 d = texture_shadowatlas_f.GatherRed(sampler_point_clamp, tap);
@@ -404,7 +406,11 @@ inline half3 shadow_2D_pcss(in ShaderEntity light, in float z, in float2 shadow_
 	}
 	half3 shadow = 1;
 	[branch]
-	if (blocker_weight > 0)
+	if (blocker_weight >= soft_shadow_sample_count * 2 * 0.999)
+	{
+		shadow = 0;
+	}
+	else if (blocker_weight > 0)
 	{
 		const float distance_to_caster = (blocker_depth / blocker_weight - z) / depth_per_unit;
 		const float penumbra = clamp(distance_to_caster * softness * texels_per_unit, 1, cap);
