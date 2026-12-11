@@ -77,6 +77,10 @@ namespace wi::renderer
 	extern float gg_skyvis_strength;
 	extern float gg_skyvis_bounce;
 	extern float gg_skyvis_reach;
+	// GG: the tree crowns' weight in the sky map (#291): 0 none (the map holds the buildings and hills only), above 0 the map
+	// takes a second channel with every standing tree's crown as a disc at its top, and the share of the sky seen is blended
+	// that far toward the share past the crowns too (leaves let the rest through); read at the map's build
+	extern float gg_skyvis_trees;
 	extern int gg_skyvis_debug;
 	// GG: the lighting broken down by its sources (#293, harness LIGHT_VIEW): 0 the frame as it is; 1-6 one source alone through the
 	// frame's post-process (the sun and lamps, the sky and probes, the same after the AO, SSGI's bounce, the reflections, the glow);
@@ -1288,7 +1292,7 @@ namespace wi::renderer
 	// GG: the frame averaging pass itself, at a given share of the history (GG_VolumetricTemporal is it with the shafts' share)
 	// GG: the height map of the level's tops (#284) from GameGuru: mips levels of size >> mip squared, 16-bit, a texel's height
 	// hmin + value / 65535 * hrange, the map's corner at x0, z0, each level 0 texel texel units wide; Clear lets it go
-	void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, float x0, float z0, float texel, float hmin, float hrange);
+	void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, float x0, float z0, float texel, float hmin, float hrange, uint32_t channels = 1);
 	void GG_SkyMap_Clear();
 	bool GG_SkyMap_Ready();
 	// GG: the share of the sky seen worked out at half resolution and multiplied into the AO (after it, before its temporal pass)

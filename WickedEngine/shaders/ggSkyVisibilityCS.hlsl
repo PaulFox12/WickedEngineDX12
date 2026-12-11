@@ -7,7 +7,9 @@
 // resolution pixel marches 16 directions out over it from 4 m to the reach, keeps each one's highest horizon, and weighs
 // the sky left above them by its normal (cosine). The apply pass multiplies the AO by it: the AO darkens a few metres round
 // each pixel on screen, this the buildings out to 256 m whether they are on screen or not. The hidden share keeps the part
-// of the sky's light the facades bounce back (ggsky_look.y).
+// of the sky's light the facades bounce back (ggsky_look.y). With the trees' weight above 0 (#291, 2026-12-11) the map has
+// a second channel, the same tops with every standing tree's crown over them, marched alongside, and the share seen is
+// blended toward the share past the crowns by that weight (leaves let some of the sky through).
 
 #ifndef GG_SKYVIS_APPLY
 
@@ -19,6 +21,13 @@ float gg_sky_height(float2 xz, float level)
 {
 	const float2 uv = (xz - ggsky_map.xy) * ggsky_map.z;
 	return bindless_textures_float[descriptor_index(ggsky_map_index)].SampleLevel(sampler_point_clamp, uv, level) * ggsky_height.y + ggsky_height.x;
+}
+
+// with the tree crowns' channel (#291): the tops without the trees and with them, each with its own max mips
+float2 gg_sky_heights(float2 xz, float level)
+{
+	const float2 uv = (xz - ggsky_map.xy) * ggsky_map.z;
+	return bindless_textures_float2[descriptor_index(ggsky_map_index)].SampleLevel(sampler_point_clamp, uv, level) * ggsky_height.y + ggsky_height.x;
 }
 
 // the sky's light from one direction's half slice between two elevations: the integral of max(0, a sin t + b cos t) cos t
@@ -88,8 +97,23 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	const float coverEdge = coverLow - ggsky_height.w * 0.5;
 	const float covered = saturate((coverLow - S.y - ggsky_height.w) / ggsky_height.w);
 
+	// the tree crowns (#291): the same march over the tops with every standing tree's crown as a disc at its top (the map's
+	// second channel), a crown over the point taken as cover as a deck is; the answer blended in by the leaves' weight
+	const bool trees = ggsky_trees > 0;
+	float coverEdgeT = coverEdge;
+	float coveredT = covered;
+	if (trees)
+	{
+		const float coverLowT = min(min(gg_sky_heights(S.xz + float2(-texel, -texel), 0).y, gg_sky_heights(S.xz + float2(texel, -texel), 0).y),
+			min(gg_sky_heights(S.xz + float2(-texel, texel), 0).y, gg_sky_heights(S.xz + float2(texel, texel), 0).y));
+		coverEdgeT = coverLowT - ggsky_height.w * 0.5;
+		coveredT = saturate((coverLowT - S.y - ggsky_height.w) / ggsky_height.w);
+	}
+
 	float seenOpen = 0;
 	float seenCovered = 0;
+	float seenOpenT = 0;
+	float seenCoveredT = 0;
 	float open = 0;
 	[loop]
 	for (uint i = 0; i < GG_SKY_DIRECTIONS; i++)
@@ -100,13 +124,30 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		float slopePast = 0; // the same past the cover's edge
 		bool under = true;
 		float edgeRise = 0; // the cover's rise per unit out at its edge (its top taken for its underside)
+		float slopeT = 0; // the same three with the crowns
+		float slopePastT = 0;
+		bool underT = true;
+		float edgeRiseT = -1; // below 0: no sample under the crown (one narrower than the first step)
 		float r = ggsky_march.x;
 		[loop]
 		while (r < ggsky_march.y)
 		{
 			// the coarsest max mip whose texel is no wider than the step to the next sample
 			const float level = clamp(log2(max(r * (ggsky_march.z - 1) / texel, 1)), 0, ggsky_map.w - 1);
-			const float h = gg_sky_height(S.xz + d * r, level);
+			float h;
+			float hT;
+			[branch]
+			if (trees)
+			{
+				const float2 hh = gg_sky_heights(S.xz + d * r, level);
+				h = hh.x;
+				hT = hh.y;
+			}
+			else
+			{
+				h = gg_sky_height(S.xz + d * r, level);
+				hT = h;
+			}
 			const float rise = (h - S.y) / r;
 			slope = max(slope, rise);
 			if (under && h >= coverEdge)
@@ -116,6 +157,15 @@ void main(uint3 DTid : SV_DispatchThreadID)
 				under = false;
 				slopePast = max(slopePast, rise);
 			}
+			const float riseT = (hT - S.y) / r;
+			slopeT = max(slopeT, riseT);
+			if (underT && hT >= coverEdgeT)
+				edgeRiseT = riseT;
+			else
+			{
+				underT = false;
+				slopePastT = max(slopePastT, riseT);
+			}
 			r *= ggsky_march.z;
 		}
 		const float a = N.y;
@@ -124,11 +174,26 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		seenOpen += gg_sky_slice(a, b, atan(slope), PI * 0.5);
 		if (!under)
 			seenCovered += gg_sky_slice(a, b, atan(slopePast), atan(max(edgeRise, slopePast)));
+		if (trees)
+		{
+			seenOpenT += gg_sky_slice(a, b, atan(slopeT), PI * 0.5);
+			// a crown narrower than the first step: its edge taken at that step
+			const float edgeT = edgeRiseT >= 0 ? edgeRiseT : (coverEdgeT - S.y) / ggsky_march.x;
+			if (!underT)
+				seenCoveredT += gg_sky_slice(a, b, atan(slopePastT), atan(max(edgeT, slopePastT)));
+		}
 	}
 	// a surface facing down takes little of the sky's light whatever stands round it: its share kept nearer 1 as the part of
 	// the sky its normal faces shrinks (a wall faces half of an upward face's, and is taken in full)
 	const float faces = saturate(open / (GG_SKY_DIRECTIONS * 0.5) * 3);
-	const float seen = open > 1e-5 ? saturate(lerp(seenOpen, seenCovered, covered) / open) : 1;
+	float seen = open > 1e-5 ? saturate(lerp(seenOpen, seenCovered, covered) / open) : 1;
+	if (trees)
+	{
+		// the leaves let part of the sky through: the share seen past the crowns (never more than past the solid tops alone)
+		// weighed in by ggsky_trees
+		const float seenT = open > 1e-5 ? saturate(lerp(seenOpenT, seenCoveredT, coveredT) / open) : 1;
+		seen = lerp(seen, min(seen, seenT), ggsky_trees);
+	}
 	output[DTid.xy] = lerp(1, seen, faces);
 }
 

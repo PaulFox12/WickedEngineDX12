@@ -740,6 +740,7 @@ int gg_ssr_nanguard = 1;
 float gg_skyvis_strength = 1.0f;
 float gg_skyvis_bounce = 0.25f;
 float gg_skyvis_reach = 10000.0f; // 256 m
+float gg_skyvis_trees = 0.0f;
 int gg_skyvis_debug = 0;
 int gg_lightview = 0;
 float gg_skyvis_ms = 0;
@@ -2152,6 +2153,7 @@ static Texture ggSkyVisHalf; // GG: the share of the sky seen at half resolution
 static Texture ggSkyVisTemp; // GG: the blur's own half resolution texture
 static XMFLOAT4 ggSkyMapAt; // x0, z0, 1 / width, mips
 static XMFLOAT4 ggSkyMapHeight; // hmin, hrange, texel, 0
+static bool ggSkyMapTrees = false; // the map holds the tree crowns' channel (#291)
 static BlendState particleCompositeBlend;
 static PipelineState PSO_particlecomposite;
 
@@ -22063,7 +22065,7 @@ void GG_TemporalFilter(const Texture& current, const Texture& history, const Tex
 	device->EventEnd(cmd);
 }
 
-void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, float x0, float z0, float texel, float hmin, float hrange)
+void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, float x0, float z0, float texel, float hmin, float hrange, uint32_t channels)
 {
 	ggSkyMap = {};
 	if (levels == nullptr || size == 0 || mips == 0 || texel <= 0)
@@ -22072,7 +22074,7 @@ void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, 
 	desc.width = size;
 	desc.height = size;
 	desc.mip_levels = mips;
-	desc.format = Format::R16_UNORM;
+	desc.format = channels == 2 ? Format::R16G16_UNORM : Format::R16_UNORM; // the second channel: the tops with the tree crowns (#291)
 	desc.bind_flags = BindFlag::SHADER_RESOURCE;
 	desc.layout = ResourceState::SHADER_RESOURCE;
 	wi::vector<SubresourceData> data(mips);
@@ -22080,7 +22082,7 @@ void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, 
 	{
 		const uint32_t w = std::max(1u, size >> m);
 		data[m].data_ptr = levels[m];
-		data[m].row_pitch = w * sizeof(uint16_t);
+		data[m].row_pitch = w * sizeof(uint16_t) * (channels == 2 ? 2 : 1);
 		data[m].slice_pitch = data[m].row_pitch * w;
 	}
 	if (!device->CreateTexture(&desc, data.data(), &ggSkyMap))
@@ -22091,6 +22093,7 @@ void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, 
 	device->SetName(&ggSkyMap, "ggSkyMap");
 	ggSkyMapAt = XMFLOAT4(x0, z0, 1.0f / ((float)size * texel), (float)mips);
 	ggSkyMapHeight = XMFLOAT4(hmin, hrange, texel, 0);
+	ggSkyMapTrees = channels == 2;
 }
 void GG_SkyMap_Clear()
 {
@@ -22148,6 +22151,7 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 	cb.ggsky_map_index = device->GetDescriptorIndex(&ggSkyMap, SubresourceType::SRV);
 	cb.ggsky_half_index = device->GetDescriptorIndex(&ggSkyVisHalf, SubresourceType::SRV);
 	cb.ggsky_debug = gg_lightview == 12 ? 1 : gg_skyvis_debug; // 12: #293's view of the sky seen alone
+	cb.ggsky_trees = ggSkyMapTrees ? std::min(1.0f, std::max(0.0f, gg_skyvis_trees)) : 0.0f;
 	device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGSkyVisCB), cmd);
 
 	device->BindComputeShader(&ggSkyVisibilityCS, cmd);

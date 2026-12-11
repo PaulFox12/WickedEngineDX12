@@ -215,7 +215,7 @@ CBUFFER(GGSkyVisCB, CBSLOT_MSAO)
 	int ggsky_map_index;
 	int ggsky_half_index;
 	int ggsky_debug; // 1: the apply pass writes the share seen in place of the AO
-	int ggsky_pad;
+	float ggsky_trees; // the tree crowns' weight, 0 when the map has no crowns' channel (#291)
 };
 
 
