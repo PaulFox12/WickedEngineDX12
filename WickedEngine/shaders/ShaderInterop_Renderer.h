@@ -1450,7 +1450,8 @@ struct alignas(16) FrameCB
 	uint gg_killbox_clip_count;
 	float4 gg_killbox_clip[GG_KILLBOX_CLIP_MAX * 2];
 	// GG: x the share of the fog's density kept above a height fog's layer (Lua SetHeightFog's above: 0 thins to nothing above
-	// it, 1 the plain fog), yzw spare; last, so nothing before moves
+	// it, 1 the plain fog), y and z the sun's soft shadows (#292), w the geometric specular anti-aliasing's strength (#275);
+	// last, so nothing before moves
 	float4 gg_fog_height_extra;
 };
 

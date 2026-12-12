@@ -242,6 +242,8 @@ namespace wi::renderer
 	// and receiver (0 off, the default; the real sun 0.0093) and its cap in shadow atlas texels (1-32, default 8)
 	extern float gg_sun_pcss;
 	extern float gg_sun_pcss_cap;
+	// GG: geometric specular anti-aliasing's strength in the object shader (#275; 0 off, the default; 1 the paper's)
+	extern float gg_spec_aa;
 	// GG: the vehicles' boxes a plant's pixels are clipped inside (materials marked MaterialComponent::GG_KILLBOXCLIP): two
 	// float4 a box (the centre and the cos of its yaw, then the half sizes and the sin), up to GG_KILLBOX_CLIP_MAX; 0 none
 	void SetKillBoxClip(const XMFLOAT4* pShapes, uint32_t count);

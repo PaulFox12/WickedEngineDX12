@@ -1377,6 +1377,21 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	surface.pixel = pixel;
 	surface.screenUV = ScreenCoord;
 
+#if !defined(PREPASS) && !defined(WATER)
+	// GG: geometric specular anti-aliasing (Tokuyoshi and Kaplanyan 2019, #275): the normal's change across the screen widens
+	// the highlight, so a thin or far glossy surface (a rotor blade) no longer sparkles as it moves under the pixels; strength in
+	// gg_fog_height_extra.w, 0 off (the branch is uniform, so the derivatives inside it are sound)
+	[branch]
+	if (GetFrame().gg_fog_height_extra.w > 0)
+	{
+		const float3 gg_dndx = ddx(surface.N);
+		const float3 gg_dndy = ddy(surface.N);
+		const float gg_var = 0.25 * GetFrame().gg_fog_height_extra.w * (dot(gg_dndx, gg_dndx) + dot(gg_dndy, gg_dndy));
+		const float gg_r = surface.roughness;
+		surface.roughness = (half)sqrt(sqrt(saturate(gg_r * gg_r * gg_r * gg_r + min(2 * gg_var, 0.18))));
+	}
+#endif
+
 	surface.update();
 
 #ifndef PREPASS

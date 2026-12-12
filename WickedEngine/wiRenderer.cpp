@@ -242,6 +242,10 @@ int gg_sun_shadow_taps = 8;
 // texels. Into FrameCB's spare gg_fog_height_extra.y and .z. Harness: SET_SUNPCSS [softness [cap]].
 float gg_sun_pcss = 0.0f;
 float gg_sun_pcss_cap = 8.0f;
+// GG: geometric specular anti-aliasing in the object shader (#275): a normal changing fast across the screen widens the
+// highlight, so a thin or far glossy surface (a rotor blade) stops sparkling as it moves under the pixels; the strength (0 off,
+// 1 Tokuyoshi and Kaplanyan's). Into FrameCB's spare gg_fog_height_extra.w. Harness: SET_SPECAA [strength].
+float gg_spec_aa = 0.0f;
 
 // GG: the vehicles' boxes a plant's pixels are clipped inside (objectHF.hlsli GGInKillBoxClip), into FrameCB each frame
 static XMFLOAT4 gg_killbox_clip[GG_KILLBOX_CLIP_MAX * 2] = {};
@@ -7325,7 +7329,7 @@ void UpdatePerFrameData(
 	}
 	// GG: the share of the fog's density kept above a height fog's layer (0: thinning to nothing above it)
 	frameCB.gg_fog_height_extra = XMFLOAT4(wi::math::saturate(vis.scene->weather.gg_fog_height_above), std::max(0.0f, gg_sun_pcss),
-		std::max(1.0f, std::min(32.0f, gg_sun_pcss_cap)), 0);
+		std::max(1.0f, std::min(32.0f, gg_sun_pcss_cap)), std::max(0.0f, gg_spec_aa));
 	if (vis.scene->weather.IsHeightFog())
 	{
 		frameCB.options |= OPTION_BIT_HEIGHT_FOG;
