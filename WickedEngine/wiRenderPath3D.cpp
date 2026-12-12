@@ -3155,8 +3155,9 @@ namespace wi
 		// GG: with FSR they are added to its output instead (gg_volumetric_after_upscale), outside its history: averaged by it,
 		// their glow trailed every edge as the camera moved (the user, 2026-11-27)
 		const bool gg_shafts_after_upscale = wi::renderer::gg_volumetric_after_upscale && getFSR2Enabled() && fsr2Resources.IsValid();
-		if (getVolumeLightsEnabled() && visibility_main.IsRequestedVolumetricLights() && !gg_shafts_after_upscale)
-		{
+		// GG: or the beams alone before FSR, after its opaque-only copy, so they are reactive (gg_volumetric_before_fsr_reactive)
+		const bool gg_beams_reactive = wi::renderer::gg_volumetric_before_fsr_reactive && getFSR2Enabled() && fsr2Resources.IsValid();
+		auto gg_contribute_beams = [&]() {
 			device->EventBegin("Contribute Volumetric Lights", cmd);
 			wi::renderer::Postprocess_Upsample_Bilateral(
 				gg_volumetricHistoryValid ? rtVolumetricLightsTemporal[gg_volumetricTemporalIndex] : rtVolumetricLights,
@@ -3168,6 +3169,11 @@ namespace wi
 				wi::renderer::gg_volumetric_upsample_share > 0 ? -1.0f / wi::renderer::gg_volumetric_upsample_share : 1.5f
 			);
 			device->EventEnd(cmd);
+		};
+		const bool gg_beams_wanted = getVolumeLightsEnabled() && visibility_main.IsRequestedVolumetricLights();
+		if (gg_beams_wanted && (gg_beams_reactive ? !gg_prealpha_after_shafts && !gg_prealpha_after_meshes : !gg_shafts_after_upscale))
+		{
+			gg_contribute_beams();
 		}
 
 		XMVECTOR sunDirection = XMLoadFloat3(&scene->weather.sunDirection);
@@ -3187,6 +3193,10 @@ namespace wi
 			device->RenderPassEnd(cmd);
 			gg_copy_prealpha();
 			device->RenderPassBegin(rp, rp_count, cmd);
+			if (gg_beams_wanted && gg_beams_reactive)
+			{
+				gg_contribute_beams();
+			}
 		}
 
 		// Transparent scene
@@ -3251,6 +3261,10 @@ namespace wi
 			device->RenderPassEnd(cmd);
 			gg_copy_prealpha();
 			device->RenderPassBegin(rp, rp_count, cmd);
+			if (gg_beams_wanted && gg_beams_reactive)
+			{
+				gg_contribute_beams();
+			}
 		}
 
 		// GGMAX 2.91: everything from here to RenderPassEnd used to sit in NO profiler range —
@@ -3502,7 +3516,7 @@ namespace wi
 				// (gg_volumetric_after_upscale; the render pass skipped them for this)
 				if (wi::renderer::gg_volumetric_after_upscale)
 				{
-					const bool gg_vol = getVolumeLightsEnabled() && visibility_main.IsRequestedVolumetricLights();
+					const bool gg_vol = getVolumeLightsEnabled() && visibility_main.IsRequestedVolumetricLights() && !wi::renderer::gg_volumetric_before_fsr_reactive;
 					const bool gg_shafts = getLightShaftsEnabled() && XMVectorGetX(XMVector3Dot(XMLoadFloat3(&scene->weather.sunDirection), camera->GetAt())) > 0;
 					if (gg_vol || gg_shafts)
 					{

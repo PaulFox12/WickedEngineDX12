@@ -22040,6 +22040,11 @@ bool gg_fsr_prealpha_after_shafts = true;
 // drawn after, stay reactive. Off by default until seen (harness SET_FSRPREALPHA 1 1)
 bool gg_fsr_prealpha_after_meshes = false;
 bool gg_volumetric_after_upscale = true;
+// GG: the volumetric lights (the lamps' beams) added before FSR at the render size, after its opaque-only copy so they are
+// marked reactive and shown unaveraged, in place of after FSR at the display size with an averaging pass of their own (leftover
+// d of the lamp work, 2026-12-12: about half a millisecond under a lamp at 2560x1440). Off by default until seen (harness
+// SET_BEAMSBEFOREFSR 1)
+bool gg_volumetric_before_fsr_reactive = false;
 bool gg_volumetric_after_upscale_depth = true;
 bool gg_volumetric_after_upscale_temporal = true;
 bool gg_volumetric_extra = false;

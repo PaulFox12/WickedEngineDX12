@@ -1278,6 +1278,7 @@ namespace wi::renderer
 	// GG: FSR's opaque-only copy taken after the transparent meshes, so their blended parts (a lamp's lens) aren't reactive
 	// (#282; off by default)
 	extern bool gg_fsr_prealpha_after_meshes;
+	extern bool gg_volumetric_before_fsr_reactive;
 	extern bool gg_volumetric_after_upscale;
 	extern bool gg_volumetric_after_upscale_depth;
 	extern bool gg_volumetric_after_upscale_temporal;
