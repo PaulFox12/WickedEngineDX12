@@ -187,7 +187,9 @@ half3 BRDF_GetSpecular(in Surface surface, in SurfaceToLight surface_to_light)
 	half clearcoat_roughnessBRDF = sqr(clamp(surface.clearcoat.roughness, min_roughness, 1));
 	D = D_GGX(clearcoat_roughnessBRDF, NdotH, surface_to_light.H);
 	Vis = V_Kelemen(surface_to_light.LdotH);
-	specular += D * Vis * surface.clearcoat.F;
+	// GG: capped where asked (#286: the terrain's water coat at roughness 0.05 turned a point lamp into a highlight past the
+	// half float's top, 65,504, that the bloom spread over the whole frame as a veil, 2026-12-11 _2340_wetcoatterms_)
+	specular += min(D * Vis * surface.clearcoat.F, surface.clearcoat_gg_cap);
 #endif // CLEARCOAT
 
 	return specular * surface_to_light.NdotL;

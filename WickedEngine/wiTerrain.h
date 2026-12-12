@@ -148,6 +148,7 @@ namespace wi::terrain
 		// worked into the ground's own roughness and bumps as before); above 0 the chunks take the clear coat permutation while
 		// wet and the water lies over the ground as a coat, the ground under it keeping its own roughness and bumps
 		float wet_coat = 0;
+		float wet_coat_sky = 1;	// the share of the sky map the coat reflects (1 all; Lua dims it at night, where the map is too bright)
 
 		// GameGuru's Steep Rock (the level's DX11 keys), drawn on the chunks by the object shader (ggTerrainRockHF.hlsli):
 		// the rock texture's material, strength (0 off), the slope where it starts and ends, the tile size in world units,

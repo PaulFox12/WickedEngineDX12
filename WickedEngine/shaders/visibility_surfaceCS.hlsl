@@ -10,6 +10,7 @@
 #include "raytracingHF.hlsli"
 #include "surfaceHF.hlsli"
 #include "shadingHF.hlsli"
+#include "ggTerrainWetHF.hlsli" // GG: the wet ground's response (#286)
 
 struct VisibilityPushConstants
 {
@@ -75,11 +76,20 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	// clear coat permutation while wet (#286) with its water coat worked out per pixel by the object shader alone, so here
 	// its factor is the material's 0: the coat's untouched 0 roughness written for every ground pixel made SSR, the AO and
 	// SSGI read the whole ground as a mirror (the wet road milky at night, 2026-12-11 _2150_wetcoat_)
+	// The terrain's water coat is worked out here as in the object shader, so SSR traces the water where it lies (#286)
+	float gg_coat = surface.clearcoat.factor;
+	float gg_coat_roughness = surface.clearcoat.roughness;
 	[branch]
-	if (surface.clearcoat.factor > 0.5)
+	if (surface.material.IsGGTerrain())
+	{
+		gg_coat = GetScene().terrain.gg_wet_coat > 0 ? GGTerrainWetResponse(surface.P).x : 0;
+		gg_coat_roughness = GetScene().terrain.gg_wet_coat;
+	}
+	[branch]
+	if (gg_coat > 0.5)
 	{
 		output_normal[pixel] = encode_oct(surface.clearcoat.N);
-		output_roughness[pixel] = surface.clearcoat.roughness;
+		output_roughness[pixel] = gg_coat_roughness;
 	}
 	else
 	{

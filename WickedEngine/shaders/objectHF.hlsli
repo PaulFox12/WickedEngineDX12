@@ -97,6 +97,7 @@
 #include "ShaderInterop_DDGI.h"
 #include "shadingHF.hlsli"
 #include "ggTerrainRockHF.hlsli" // GGMAX: Steep Rock on the terrain's chunks
+#include "ggTerrainWetHF.hlsli" // GGMAX: the wet ground's response (SetTerrainWetness)
 
 // DEFINITIONS
 //////////////////
@@ -1217,31 +1218,10 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	if (GetScene().terrain.gg_wetness > 0 && material.IsGGTerrain())
 	{
 		const ShaderTerrain gg_t = GetScene().terrain;
-		ByteAddressBuffer gg_wet = bindless_buffers[descriptor_index(gg_t.gg_wet_buffer)];
-		float gg_amount = gg_t.gg_wetness;
-		for (uint gg_b = 0; gg_b < gg_t.gg_dry_boxes; gg_b++)
-		{
-			const float3 gg_min = asfloat(gg_wet.Load3((66 + gg_b * 6) * 4));
-			const float3 gg_max = asfloat(gg_wet.Load3((66 + gg_b * 6 + 3) * 4));
-			if (all(surface.P >= gg_min) && all(surface.P <= gg_max))
-				gg_amount = 0;
-		}
+		const float2 gg_wetresp = GGTerrainWetResponse(surface.P);
 		[branch]
-		if (gg_amount > 0)
+		if (any(gg_wetresp > 0))
 		{
-			Texture2D<float> gg_paint = bindless_textures_float[descriptor_index(gg_t.gg_paintmap)];
-			const float2 gg_p = (surface.P.xz * gg_t.gg_map_scale + 0.5) * gg_t.gg_map_resolution - 0.5;
-			const int2 gg_cell = (int2)floor(gg_p);
-			const float2 gg_f = gg_p - gg_cell;
-			float2 gg_r[4];
-			[unroll]
-			for (uint gg_i = 0; gg_i < 4; gg_i++)
-			{
-				const int2 gg_c = clamp(gg_cell + int2(gg_i & 1, gg_i >> 1), 0, (int)gg_t.gg_map_resolution - 1);
-				const uint gg_m = min((uint)(gg_paint.Load(int3(gg_c, 0)) * 255 + 0.5), 32u);
-				gg_r[gg_i] = asfloat(gg_wet.Load2(gg_m * 8));
-			}
-			const float2 gg_wetresp = lerp(lerp(gg_r[0], gg_r[1], gg_f.x), lerp(gg_r[2], gg_r[3], gg_f.x), gg_f.y) * gg_amount;
 #ifdef CLEARCOAT
 			[branch]
 			if (gg_t.gg_wet_coat > 0)
@@ -1382,6 +1362,8 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 		surface.clearcoat.factor = gg_wetcoat.x;
 		surface.clearcoat.roughness = GetScene().terrain.gg_wet_coat;
 		surface.clearcoat.N = normalize(input.nor);
+		surface.clearcoat_gg_sky = GetScene().terrain.gg_wet_coat_sky;
+		surface.clearcoat_gg_cap = 8; // a lamp's highlight on the water bright but not past what the bloom can take
 	}
 #endif // CLEARCOAT
 
@@ -1576,7 +1558,12 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	if (camera.texture_ssr_index >= 0)
 	{
 		half4 ssr = bindless_textures_half4[descriptor_index(camera.texture_ssr_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0);
+#ifdef CLEARCOAT
+		// GG: a coat reflects by its own Fresnel over the base's (#286: SSR traces the coat's normal and roughness)
+		lighting.indirect.specular = lerp(lighting.indirect.specular, ssr.rgb * (surface.F * (1 - surface.clearcoat.F) + surface.clearcoat.F), ssr.a);
+#else
 		lighting.indirect.specular = lerp(lighting.indirect.specular, ssr.rgb * surface.F, ssr.a);
+#endif // CLEARCOAT
 	}
 	[branch]
 	if (camera.texture_ssgi_index >= 0)

@@ -779,7 +779,9 @@ inline half3 EnvironmentReflection_Global(in Surface surface)
 #ifdef CLEARCOAT
 	envColor *= 1 - surface.clearcoat.F;
 	MIP = surface.clearcoat.roughness * mipcount16f;
-	envColor += cubemap.SampleLevel(sampler_linear_clamp, surface.clearcoat.R, MIP).rgb * surface.clearcoat.F;
+	// GG: the terrain's water coat (#286) reflects the sky map dimmed by gg_wet_coat_sky (darker at night, where the map
+	// is brighter than the scene it stands for)
+	envColor += cubemap.SampleLevel(sampler_linear_clamp, surface.clearcoat.R, MIP).rgb * surface.clearcoat.F * surface.clearcoat_gg_sky;
 #endif // CLEARCOAT
 
 	// GGMAX 1.55: global env-probe brightness (1 = stock) — restores the DX11 slider
@@ -905,7 +907,7 @@ inline half4 EnvironmentReflection_Local(in TextureCube<half4> cubemap, in Surfa
 
 	envColor *= 1 - surface.clearcoat.F;
 	MIP = surface.clearcoat.roughness * mipcount16f;
-	envColor += cubemap.SampleLevel(sampler_linear_clamp, R_parallaxCorrected, MIP).rgb * surface.clearcoat.F;
+	envColor += cubemap.SampleLevel(sampler_linear_clamp, R_parallaxCorrected, MIP).rgb * surface.clearcoat.F * surface.clearcoat_gg_sky; // GG: #286
 #endif // CLEARCOAT
 
 	envColor *= GGShineEnvScale(surface); // GGMAX 3.148

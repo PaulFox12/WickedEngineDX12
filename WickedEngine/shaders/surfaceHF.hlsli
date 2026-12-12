@@ -125,6 +125,8 @@ struct Surface
 
 #ifdef CLEARCOAT
 	ClearcoatSurface clearcoat;
+	half clearcoat_gg_sky; // GG: the share of the sky map the coat reflects (#286: the terrain's water coat, dimmed at night)
+	half clearcoat_gg_cap; // GG: the most a light's coat highlight gives (#286: the terrain's water coat; none elsewhere)
 #endif // CLEARCOAT
 
 #ifdef ANISOTROPIC
@@ -183,6 +185,8 @@ struct Surface
 		clearcoat.factor = 0;
 		clearcoat.roughness = 0;
 		clearcoat.N = 0;
+		clearcoat_gg_sky = 1;
+		clearcoat_gg_cap = 65504;
 #endif // CLEARCOAT
 
 #ifdef ANISOTROPIC
