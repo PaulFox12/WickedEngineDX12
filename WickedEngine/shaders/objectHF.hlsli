@@ -338,7 +338,11 @@ struct VertexInput
 // pixels at its distance (userdata.y its own radius), so a far wire covers whole pixels whichever way the camera's jitter
 // falls instead of breaking into dashes; drawn in its own colour, opaque, with its depth and motion, so the fog and haze shade
 // it as they shade the ground behind and FSR 3.1 and the TAA move it as it moves; thinned to nothing over the last quarter
-// of userdata.w, past which none of it is drawn (mixed toward the sky's colour it turned blue against the hills, 2026-11-30)
+// of userdata.w, past which none of it is drawn (mixed toward the sky's colour it turned blue against the hills, 2026-11-30).
+// While the wire moves across the screen the least radius rises toward userdata.x pixels (a material with no wind; 0 leaves
+// it): a line under two render pixels wide keeps its place in FSR 3.1's history only while the camera is still, and in a
+// turn it broke into dashes a few pixels long whatever the still radius (2026-12-12: at 15 pixels a frame a wire of 0.5
+// kept 29% of its darkness, of 1.0 79%, of 1.25 93%)
 float gg_thinwire_radius(in ShaderMaterial material, float3 P)
 {
 	const ShaderCamera cam = GetCamera();
@@ -346,7 +350,21 @@ float gg_thinwire_radius(in ShaderMaterial material, float3 P)
 	const float pixel = d * 2.0 / (abs(cam.projection[1][1]) * (float)max(1u, cam.internal_resolution.y));
 	const float far = asfloat(material.userdata.w);
 	const float keep = far > 0 ? saturate((far - d) / (far * 0.25)) : 1;
-	return max(asfloat(material.userdata.y), asfloat(material.userdata.z) * pixel) * keep;
+	float least = asfloat(material.userdata.z);
+	const float moving = material.IsUsingWind() ? 0 : asfloat(material.userdata.x);
+	[branch]
+	if (moving > least)
+	{
+		const float4 now = mul(cam.view_projection, float4(P, 1));
+		const float4 was = mul(cam.previous_view_projection, float4(P, 1));
+		if (now.w > 0 && was.w > 0)
+		{
+			// the point's move over the screen in render pixels a frame; the two frames' jitter alone is under 1.5
+			const float2 moved = (now.xy / now.w - was.xy / was.w) * 0.5 * float2(cam.internal_resolution);
+			least = lerp(least, moving, smoothstep(1.5, 8.0, length(moved)));
+		}
+	}
+	return max(asfloat(material.userdata.y), least * pixel) * keep;
 }
 
 struct VertexSurface
