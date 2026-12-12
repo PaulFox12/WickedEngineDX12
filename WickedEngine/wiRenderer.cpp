@@ -22035,6 +22035,10 @@ bool gg_volumetric_temporal = true;
 float gg_volumetric_temporal_blend = 0.9f;
 float gg_volumetric_upsample_share = 0.05f;
 bool gg_fsr_prealpha_after_shafts = true;
+// GG: the copy taken later still, after the transparent meshes (#282): a lamp's blended lens, or glass, then is not marked
+// reactive, so FSR averages it like the opaque scene instead of showing its jittered edge raw each frame; the particles,
+// drawn after, stay reactive. Off by default until seen (harness SET_FSRPREALPHA 1 1)
+bool gg_fsr_prealpha_after_meshes = false;
 bool gg_volumetric_after_upscale = true;
 bool gg_volumetric_after_upscale_depth = true;
 bool gg_volumetric_after_upscale_temporal = true;

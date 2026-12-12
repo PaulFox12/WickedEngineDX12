@@ -3015,8 +3015,11 @@ namespace wi
 		// GG: and after the volumetric lights and light shafts when gg_fsr_prealpha_after_shafts is set (the default): the glow
 		// they lay over the scene is its lighting, not a transparent; copied before it, every pixel it brightened past the
 		// threshold was marked reactive and shown unaveraged, and each outline in a hazy view flickered (2026-11-27)
-		const bool gg_prealpha_after_shafts = getFSR2Enabled() && wi::renderer::gg_fsr_prealpha_after_shafts;
-		const bool gg_prealpha_after_sea = getFSR2Enabled() && (gg_ocean_fsr & 2) != 0 && !gg_prealpha_after_shafts;
+		// GG: or after the transparent meshes when gg_fsr_prealpha_after_meshes is set (#282): a lamp's blended lens isn't
+		// marked reactive then, the particles drawn after it still are
+		const bool gg_prealpha_after_meshes = getFSR2Enabled() && wi::renderer::gg_fsr_prealpha_after_meshes;
+		const bool gg_prealpha_after_shafts = getFSR2Enabled() && wi::renderer::gg_fsr_prealpha_after_shafts && !gg_prealpha_after_meshes;
+		const bool gg_prealpha_after_sea = getFSR2Enabled() && (gg_ocean_fsr & 2) != 0 && !gg_prealpha_after_shafts && !gg_prealpha_after_meshes;
 		auto gg_copy_prealpha = [&]() {
 			// Save the pre-alpha for FSR2 reactive mask:
 			//	Note that rtFSR temp resource is always larger or equal to rtMain, so CopyTexture is used instead of CopyResource!
@@ -3036,7 +3039,7 @@ namespace wi
 			}
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		};
-		if (getFSR2Enabled() && !gg_prealpha_after_sea && !gg_prealpha_after_shafts)
+		if (getFSR2Enabled() && !gg_prealpha_after_sea && !gg_prealpha_after_shafts && !gg_prealpha_after_meshes)
 		{
 			gg_copy_prealpha();
 		}
@@ -3241,6 +3244,13 @@ namespace wi
 
 			device->EventEnd(cmd);
 			wi::profiler::EndRange(range); // Transparent Scene
+		}
+
+		if (gg_prealpha_after_meshes)
+		{
+			device->RenderPassEnd(cmd);
+			gg_copy_prealpha();
+			device->RenderPassBegin(rp, rp_count, cmd);
 		}
 
 		// GGMAX 2.91: everything from here to RenderPassEnd used to sit in NO profiler range —
