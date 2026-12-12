@@ -346,7 +346,10 @@ namespace wi::renderer
 	//	The buffer will be DEFAULT usage, useable as vertex buffer, index buffer, shader resource and unordered access
 	//	The purpose is to suballocate smaller GPUBuffers inside a larger GPUBuffer and bind the large GPUBuffer once as index buffer,
 	//	while the small buffers can be allocated/deallocated from it with memory aliasing and also used regularly by themselves
-	BufferSuballocation SuballocateGPUBuffer(uint64_t size);
+	//	GG: placed_desc is the buffer that will be placed there (CreateBuffer's alias); with it the pool can give a tight
+	//	buffer its own size in 4 KB pages where the device has tight alignment, not 64 KB at least
+	BufferSuballocation SuballocateGPUBuffer(uint64_t size, const wi::graphics::GPUBufferDesc* placed_desc = nullptr);
+	uint32_t GG_GetSuballocatorPageSize(); // GG: the pool's page in bytes: 65536, or 4096 with tight alignment
 	void UpdateGPUSuballocator(); // called every frame for deferred release of GPU suballocations
 	// GGMAX 1.70 (VRAM census): mesh-data suballocator occupancy — blocks (256MB each), total and free bytes
 	void GG_GetSuballocatorStats(unsigned int* out_blocks, unsigned long long* out_total_bytes, unsigned long long* out_free_bytes);

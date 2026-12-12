@@ -407,6 +407,8 @@ namespace wi::graphics
 		ColorSpace GetSwapChainColorSpace(const SwapChain* swapchain) const override;
 		bool IsSwapChainSupportsHDR(const SwapChain* swapchain) const override;
 
+		bool GG_GetTightPlacedBufferInfo(const GPUBufferDesc* desc, uint64_t* size, uint64_t* alignment) const override;
+
 		uint32_t GetMinOffsetAlignment(const GPUBufferDesc* desc) const override
 		{
 			uint32_t alignment = 1u;

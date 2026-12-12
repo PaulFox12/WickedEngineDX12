@@ -4415,28 +4415,14 @@ struct GPUSubAllocator
 	};
 	wi::vector<Block> blocks;
 	std::mutex locker;
+	// GG: the pool's page, set at the first request: 64 KB (D3D12's placement alignment), or gg_tight_page where the device
+	// places a tight buffer finer
+	static constexpr uint32_t gg_tight_page = 4096;
+	uint32_t page_size = 0;
+	bool tight = false;
 } static suballocator;
-BufferSuballocation SuballocateGPUBuffer(uint64_t size)
+static GPUBufferDesc gg_suballocator_blockdesc()
 {
-	if (size > GPUSubAllocator::blocksize / 2)
-		return {}; // invalid, larger allocations than half block size will not be suballocated
-
-	std::scoped_lock lock(suballocator.locker);
-
-	// See if any of the large blocks can fulfill the allocation request:
-	BufferSuballocation allocation;
-	for (auto& block : suballocator.blocks)
-	{
-		allocation.allocation = block.allocator.allocate(size);
-		if (allocation.allocation.IsValid())
-		{
-			allocation.alias = block.buffer;
-			//wilog("SuballocateGPUBuffer allocated size: %s, pages: %d, free space remaining: %s", wi::helper::GetMemorySizeText(size).c_str(), block.allocator.page_count_from_bytes(size), wi::helper::GetMemorySizeText(allocation.allocation.allocator->allocator.storageReport().totalFreeSpace * block.allocator.page_size).c_str());
-			return allocation;
-		}
-	}
-
-	// Allocation couldn't be fulfilled, create new block:
 	GPUBufferDesc desc;
 	desc.size = GPUSubAllocator::blocksize;
 	if (device->CheckCapability(GraphicsDeviceCapability::CACHE_COHERENT_UMA))
@@ -4455,11 +4441,84 @@ BufferSuballocation SuballocateGPUBuffer(uint64_t size)
 		desc.misc_flags |= ResourceMiscFlag::RAY_TRACING;
 	}
 	desc.alignment = device->GetMinOffsetAlignment(&desc);
+	return desc;
+}
+BufferSuballocation SuballocateGPUBuffer(uint64_t size, const GPUBufferDesc* placed_desc)
+{
+	if (size > GPUSubAllocator::blocksize / 2)
+		return {}; // invalid, larger allocations than half block size will not be suballocated
+
+	std::scoped_lock lock(suballocator.locker);
+
+	// GG: the pool's page. A buffer placed in a block's memory sat at a multiple of 64 KB, D3D12's placement alignment, so
+	// every mesh took 64 KB at least: 4,165 meshes under 64 KB on Outdoors, 255 MB of rounding in a 1,277 MB pool
+	// (2026-12-12). Where the device places a tight buffer finer (the Agility SDK's runtime and a driver with tight
+	// alignment: GG_GetTightPlacedBufferInfo, asked for a small, a middling and the largest buffer), the page is 4 KB and a
+	// mesh takes what the device says its buffer takes
+	if (suballocator.page_size == 0)
+	{
+		const GPUBufferDesc blockdesc = gg_suballocator_blockdesc();
+		suballocator.page_size = (uint32_t)blockdesc.alignment;
+		GPUBufferDesc probe;
+		probe.usage = blockdesc.usage;
+		probe.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::VERTEX_BUFFER | BindFlag::INDEX_BUFFER;
+		bool tight = suballocator.page_size > GPUSubAllocator::gg_tight_page;
+		uint64_t worst_alignment = 0;
+		const uint64_t probe_sizes[] = { 1000ull, 100000ull, 10000000ull, GPUSubAllocator::blocksize / 2 };
+		for (uint64_t probe_size : probe_sizes)
+		{
+			probe.size = probe_size;
+			uint64_t tight_size = 0, tight_alignment = 0;
+			if (!tight || !device->GG_GetTightPlacedBufferInfo(&probe, &tight_size, &tight_alignment) || tight_alignment == 0 ||
+				(GPUSubAllocator::gg_tight_page % tight_alignment) != 0 || tight_size > AlignTo(probe_size, (uint64_t)GPUSubAllocator::gg_tight_page))
+			{
+				tight = false;
+				break;
+			}
+			worst_alignment = std::max(worst_alignment, tight_alignment);
+		}
+		if (tight)
+		{
+			suballocator.page_size = GPUSubAllocator::gg_tight_page;
+			suballocator.tight = true;
+		}
+		wilog("SuballocateGPUBuffer: the pool's page is %u bytes (%s, a tight buffer's alignment %u)", (unsigned)suballocator.page_size,
+			tight ? "tight alignment" : "D3D12's placement alignment", (unsigned)worst_alignment);
+	}
+	if (suballocator.tight)
+	{
+		// the buffer's own size and alignment by the device; one that can't sit on a page is made on its own by the caller
+		uint64_t tight_size = 0, tight_alignment = 0;
+		if (placed_desc == nullptr || !device->GG_GetTightPlacedBufferInfo(placed_desc, &tight_size, &tight_alignment) || tight_alignment == 0 ||
+			(suballocator.page_size % tight_alignment) != 0)
+		{
+			return {};
+		}
+		size = std::max(size, tight_size);
+		if (size > GPUSubAllocator::blocksize / 2)
+			return {};
+	}
+
+	// See if any of the large blocks can fulfill the allocation request:
+	BufferSuballocation allocation;
+	for (auto& block : suballocator.blocks)
+	{
+		allocation.allocation = block.allocator.allocate(size);
+		if (allocation.allocation.IsValid())
+		{
+			allocation.alias = block.buffer;
+			//wilog("SuballocateGPUBuffer allocated size: %s, pages: %d, free space remaining: %s", wi::helper::GetMemorySizeText(size).c_str(), block.allocator.page_count_from_bytes(size), wi::helper::GetMemorySizeText(allocation.allocation.allocator->allocator.storageReport().totalFreeSpace * block.allocator.page_size).c_str());
+			return allocation;
+		}
+	}
+
+	// Allocation couldn't be fulfilled, create new block:
+	const GPUBufferDesc desc = gg_suballocator_blockdesc();
 	auto& block = suballocator.blocks.emplace_back();
 	bool success = device->CreateBuffer(&desc, nullptr, &block.buffer);
 	assert(success);
 	device->SetName(&block.buffer, "GPUSubAllocator");
-	block.allocator.init(desc.size, (uint32_t)desc.alignment, true);
+	block.allocator.init(desc.size, suballocator.page_size, true);
 	wilog("SuballocateGPUBuffer created buffer block with size: %s, with page size: %s, page count: %d", wi::helper::GetMemorySizeText(block.allocator.total_size_in_bytes()).c_str(), wi::helper::GetMemorySizeText(block.allocator.page_size).c_str(), (int)block.allocator.page_count);
 
 	allocation.allocation = block.allocator.allocate(size);
@@ -4488,6 +4547,12 @@ void GG_GetSuballocatorStats(unsigned int* out_blocks, unsigned long long* out_t
 	if (out_blocks) *out_blocks = (unsigned int)suballocator.blocks.size();
 	if (out_total_bytes) *out_total_bytes = total;
 	if (out_free_bytes) *out_free_bytes = freebytes;
+}
+
+uint32_t GG_GetSuballocatorPageSize()
+{
+	std::scoped_lock lock(suballocator.locker);
+	return suballocator.page_size != 0 ? suballocator.page_size : 65536u;
 }
 
 void UpdateGPUSuballocator()

@@ -156,6 +156,11 @@ namespace wi::graphics
 		// pass. Default no-op for backends that do not implement it.
 		virtual void GG_InvalidateCommandListState(CommandList cmd) {}
 
+		// GG: what a GPU-only buffer of this desc takes when it is placed in another buffer's memory (CreateBuffer's alias)
+		// with tight alignment: its size there and the alignment of its offset. False where the device places such a buffer
+		// at D3D12's 64 KB steps (no tight alignment, or not in use)
+		virtual bool GG_GetTightPlacedBufferInfo(const GPUBufferDesc* desc, uint64_t* size, uint64_t* alignment) const { return false; }
+
 		// The current PipelineState cache will be cleared. It is useful to clear this when reloading shaders, to avoid accumulating unused pipeline states
 		virtual void ClearPipelineStateCache() = 0;
 

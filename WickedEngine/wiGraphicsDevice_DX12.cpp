@@ -723,6 +723,9 @@ namespace wi::graphics
 	// GG: GPU-only buffers are made with tight alignment where the device has it; the startup argument notightalign makes
 	// them the old way (64 KB at least each), for a before and after of video memory on one exe
 	bool gg_tight_alignment_use = true;
+	// GG: the mesh pool's buffers too (each placed in a pool block's memory, wi::renderer::SuballocateGPUBuffer): the
+	// startup argument notightmeshpool places them at 64 KB steps, as before
+	bool gg_tight_alignment_meshpool = true;
 	// GG: freed bindless slots cleared to the null texture (AllocationHandler::gg_null_texture2d), for GET_D3D12RUNTIME
 	std::atomic<unsigned long long> gg_bindless_slots_cleared{ 0 };
 	static bool gg_rm_dred_file_at_launch = false;       // dred.txt was there when arming was attempted
@@ -3864,6 +3867,7 @@ std::mutex queue_locker;
 			const HRESULT gg_hr = device->CheckFeatureSupport((D3D12_FEATURE)54, &gg_tier, sizeof(gg_tier));
 			gg_tight_alignment_tier = SUCCEEDED(gg_hr) ? (int)gg_tier : -1;
 			gg_tight_alignment_use = !wi::arguments::HasArgument("notightalign");
+			gg_tight_alignment_meshpool = !wi::arguments::HasArgument("notightmeshpool");
 			wilog("D3D12 runtime: %s; tight alignment: %s%s", gg_runtime,
 				gg_tight_alignment_tier < 0 ? "unknown to this runtime" : gg_tight_alignment_tier == 0 ? "not supported by the runtime or the driver" : "supported",
 				gg_tight_alignment_tier >= 1 && !gg_tight_alignment_use ? " (not used: notightalign)" : "");
@@ -4843,6 +4847,49 @@ std::mutex queue_locker;
 		internal_state->dummyTexture.desc.height = desc->height;
 		return true;
 	}
+	// GG: a buffer placed in another buffer's memory with tight alignment: the same resource description CreateBuffer2 makes
+	// for it, asked of the device. The alignment is held at 256 at least, as the allocator holds every tight buffer's
+	bool GraphicsDevice_DX12::GG_GetTightPlacedBufferInfo(const GPUBufferDesc* desc, uint64_t* size, uint64_t* alignment) const
+	{
+		if (desc == nullptr || gg_tight_alignment_tier < 1 || !gg_tight_alignment_use || !gg_tight_alignment_meshpool ||
+			desc->usage != Usage::DEFAULT ||
+			has_flag(desc->bind_flags, BindFlag::CONSTANT_BUFFER) ||
+			has_flag(desc->misc_flags, ResourceMiscFlag::SPARSE) ||
+			has_flag(desc->misc_flags, ResourceMiscFlag::ALIASING_BUFFER) || has_flag(desc->misc_flags, ResourceMiscFlag::ALIASING_TEXTURE_NON_RT_DS) ||
+			has_flag(desc->misc_flags, ResourceMiscFlag::ALIASING_TEXTURE_RT_DS) || has_flag(desc->misc_flags, ResourceMiscFlag::SHARED))
+		{
+			return false;
+		}
+		D3D12_RESOURCE_DESC resourceDesc = {};
+		resourceDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		resourceDesc.Format = DXGI_FORMAT_UNKNOWN;
+		resourceDesc.Width = desc->size;
+		resourceDesc.Height = 1;
+		resourceDesc.MipLevels = 1;
+		resourceDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		resourceDesc.DepthOrArraySize = 1;
+		resourceDesc.Alignment = 0;
+		resourceDesc.Flags = (D3D12_RESOURCE_FLAGS)0x400;
+		if (has_flag(desc->bind_flags, BindFlag::UNORDERED_ACCESS))
+		{
+			resourceDesc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+		}
+		if (!has_flag(desc->bind_flags, BindFlag::SHADER_RESOURCE) && !has_flag(desc->misc_flags, ResourceMiscFlag::RAY_TRACING))
+		{
+			resourceDesc.Flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+		}
+		resourceDesc.SampleDesc.Count = 1;
+		resourceDesc.SampleDesc.Quality = 0;
+		const D3D12_RESOURCE_ALLOCATION_INFO info = device->GetResourceAllocationInfo(0, 1, &resourceDesc);
+		if (info.SizeInBytes == 0 || info.SizeInBytes == UINT64_MAX || info.Alignment == 0 || (info.Alignment & (info.Alignment - 1)) != 0)
+		{
+			return false;
+		}
+		if (size != nullptr) *size = info.SizeInBytes;
+		if (alignment != nullptr) *alignment = std::max(info.Alignment, (UINT64)256);
+		return true;
+	}
+
 	bool GraphicsDevice_DX12::CreateBuffer2(const GPUBufferDesc* desc, const std::function<void(void*)>& init_callback, GPUBuffer* buffer, const GPUResource* alias, uint64_t alias_offset) const
 	{
 		WickedDeviceCallTimer callTimer(0, "CreateBuffer");
@@ -4889,12 +4936,14 @@ std::mutex queue_locker;
 		// reports it): a GPU-only buffer takes its own size in its heap, up to 256 bytes of alignment, where every buffer took
 		// 64 KB at least (an emitter's buffer, a terrain chunk's, a wet map). Its Width, its views and every copy into it are
 		// as before; only where it sits changes. Not for mapped buffers (upload, readback: a CPU write past a buffer's end
-		// would land in a neighbour, not in padding), sparse buffers (the flag isn't allowed), aliasing memory, a buffer
-		// placed in another's memory, or constant buffers: a root constant buffer's address must be a multiple of 256 and a
-		// tight buffer's may be one of 128 (the device was removed at the first frame, DXGI_ERROR_INVALID_CALL; the allocator
-		// now holds every tight buffer at 256 as well). Acceleration structures are made elsewhere; ResourceMiscFlag::RAY_TRACING
-		// here marks a buffer one may be built from (every emitter's and every skinned mesh's), and those are tight too
-		if (gg_tight_alignment_tier >= 1 && gg_tight_alignment_use && desc->usage == Usage::DEFAULT && alias == nullptr &&
+		// would land in a neighbour, not in padding), sparse buffers (the flag isn't allowed), aliasing memory, or constant
+		// buffers: a root constant buffer's address must be a multiple of 256 and a tight buffer's may be one of 128 (the
+		// device was removed at the first frame, DXGI_ERROR_INVALID_CALL; the allocator now holds every tight buffer at 256 as
+		// well). Acceleration structures are made elsewhere; ResourceMiscFlag::RAY_TRACING here marks a buffer one may be
+		// built from (every emitter's and every skinned mesh's), and those are tight too. A buffer placed in another's
+		// memory (a mesh in the mesh pool, 2026-12-12) is tight where gg_tight_alignment_meshpool: the pool then gives it an
+		// offset in 4 KB pages, not 64 KB ones (GG_GetTightPlacedBufferInfo is what the pool asks first)
+		if (gg_tight_alignment_tier >= 1 && gg_tight_alignment_use && desc->usage == Usage::DEFAULT && (alias == nullptr || gg_tight_alignment_meshpool) &&
 			!has_flag(desc->bind_flags, BindFlag::CONSTANT_BUFFER) &&
 			!has_flag(desc->misc_flags, ResourceMiscFlag::SPARSE) &&
 			!has_flag(desc->misc_flags, ResourceMiscFlag::ALIASING_BUFFER) && !has_flag(desc->misc_flags, ResourceMiscFlag::ALIASING_TEXTURE_NON_RT_DS) &&
@@ -4999,6 +5048,20 @@ std::mutex queue_locker;
 			{
 				// Aliasing: https://gpuopen-librariesandsdks.github.io/D3D12MemoryAllocator/html/resource_aliasing.html
 				auto alias_internal = to_internal(alias);
+				if ((resourceDesc.Flags & (D3D12_RESOURCE_FLAGS)0x400) != 0)
+				{
+					// GG: a tight buffer's place is checked here: the allocator's refusal below would be taken for a lost
+					// device. Refused, the caller makes a buffer of its own
+					const D3D12_RESOURCE_ALLOCATION_INFO gg_info = device->GetResourceAllocationInfo(0, 1, &resourceDesc);
+					const UINT64 gg_align = std::max(gg_info.Alignment, (UINT64)256);
+					if (alias_internal == nullptr || alias_internal->allocation == nullptr ||
+						gg_info.SizeInBytes == 0 || gg_info.SizeInBytes == UINT64_MAX ||
+						(alias_internal->allocation->GetOffset() + alias_offset) % gg_align != 0 ||
+						alias_offset + gg_info.SizeInBytes > alias_internal->allocation->GetSize())
+					{
+						return false;
+					}
+				}
 				hr = dx12_check(allocationhandler->allocator->CreateAliasingResource(
 					alias_internal->allocation.Get(),
 					alias_offset,

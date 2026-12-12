@@ -1581,17 +1581,27 @@ namespace wi::scene
 		// The suballocation strategy is used to have all mesh buffers reside in a global buffer
 		//	With this we can avoid rebinding the index buffer for every mesh and can work with purely offsets
 		//	Though the index buffer will still need to be rebound if the index format changes, but that happens less frequently
-		wi::renderer::BufferSuballocation suballoc = wi::renderer::SuballocateGPUBuffer(bd.size);
+		wi::renderer::BufferSuballocation suballoc = wi::renderer::SuballocateGPUBuffer(bd.size, &bd);
 		gg_rd_lap(3);
+		// GG: a place the device refuses (CreateBuffer2 checks a tight buffer's before it asks) is given back, and the mesh
+		// gets a buffer of its own
+		bool gg_placed = false;
 		if (suballoc.IsValid())
 		{
-			bool success = device->CreateBuffer2(&bd, init_callback, &generalBuffer, &suballoc.alias, suballoc.allocation.byte_offset);
-			assert(success);
-			device->SetName(&generalBuffer, "MeshComponent::generalBuffer (suballocated)");
-			generalBufferOffsetAllocation = std::move(suballoc.allocation);
-			generalBufferOffsetAllocationAlias = std::move(suballoc.alias);
+			gg_placed = device->CreateBuffer2(&bd, init_callback, &generalBuffer, &suballoc.alias, suballoc.allocation.byte_offset);
+			assert(gg_placed);
+			if (gg_placed)
+			{
+				device->SetName(&generalBuffer, "MeshComponent::generalBuffer (suballocated)");
+				generalBufferOffsetAllocation = std::move(suballoc.allocation);
+				generalBufferOffsetAllocationAlias = std::move(suballoc.alias);
+			}
+			else
+			{
+				suballoc = {};
+			}
 		}
-		else
+		if (!gg_placed)
 		{
 			// If suballocation was not successful, a standalone buffer can be created instead:
 			bool success = device->CreateBuffer2(&bd, init_callback, &generalBuffer);
