@@ -1220,6 +1220,7 @@ namespace wi
 		std::mutex streaming_replacement_mutex;
 		wi::vector<StreamingTextureReplace> streaming_texture_replacements;
 		float streaming_threshold = 0.8f;
+		uint32_t gg_stream_shortage_hold = 60; // GG: updates an off screen texture keeps its mips past the threshold (4 before; harness SET_STREAMHOLD)
 		float streaming_fade_speed = 4;
 
 		void SetStreamingMemoryThreshold(float value)
@@ -1505,7 +1506,12 @@ namespace wi
 					gg_dbg_stream_mem_permille.store((uint32_t)(memory_percent * 1000.0f), std::memory_order_relaxed); // GGMAX 1.69
 					const bool memory_shortage = memory_percent > streaming_threshold;
 					const bool stream_in = requested_resolution >= std::min(desc.width, desc.height);
-					const uint32_t target_unload_delay = memory_shortage ? 4 : 255;
+					// GG: under a shortage a texture off screen kept its mips 4 updates only (a tenth of a second), so a quick
+					// look round dropped every texture behind and turning back streamed them in again from low (the user's
+					// run 2575 at 81% of the budget, 2026-12-12; Outdoors_dx12 starts at 89%, where 4 re-read 7,963 mips in 5 s standing
+					// still and 437 MB on a half second look round). Past the threshold it holds gg_stream_shortage_hold updates (60:
+					// none standing, 10 MB a look round, as with no shortage); past 95% it drops them at once as before
+					const uint32_t target_unload_delay = memory_percent > 0.95f ? 4u : (memory_shortage ? gg_stream_shortage_hold : 255u);
 
 					int mip_offset = int(resource->streaming_texture.mip_count - desc.mip_levels);
 					const int prev_mip_offset = mip_offset; // GG: Janos 64677ac7, the replaced texture's first mip

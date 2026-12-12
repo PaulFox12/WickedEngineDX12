@@ -124,6 +124,9 @@ namespace wi
 		//	If memory usage is below threshold, streaming will work regularly
 		//	If memory usage is above threshold, streaming will try to reduce usage
 		void SetStreamingMemoryThreshold(float value);
+		// GG: how many streaming updates a texture off screen keeps its mips once the video memory is past the threshold (60;
+		// 4 was Wicked's, which dropped everything behind the camera on a quick turn); past 95% they go at once
+		extern uint32_t gg_stream_shortage_hold;
 		float GetStreamingMemoryThreshold();
 
 		// Update all streaming resources, call it once per frame on the main thread
