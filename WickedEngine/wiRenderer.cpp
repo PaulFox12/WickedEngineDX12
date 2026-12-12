@@ -22114,6 +22114,12 @@ bool gg_volumetric_before_fsr_reactive = true;
 bool gg_volumetric_after_upscale_depth = true;
 bool gg_volumetric_after_upscale_temporal = true;
 bool gg_volumetric_extra = false;
+// GG: with the beams added after FSR's opaque-only copy (gg_volumetric_before_fsr_reactive), GameGuru's draw (the city's
+// glow in the fog) goes to a target of its own and is added before that copy: it is the far fog's lighting, not a
+// transparent, and marked reactive with the beams the whole lit mist lost its history, so a thin wire in front of it
+// flickered with the camera still (2026-12-12: 35 pixels of a far cable span at the night street, 0 with the mask off;
+// harness SET_GLOWOWNTARGET 0 draws it with the beams as before)
+bool gg_volumetric_extra_own_target = true;
 bool gg_volumetric_cone_fit = true;
 bool gg_dots_after_upscale = true;
 int gg_dots_route_this_frame = 0;

@@ -2894,12 +2894,30 @@ namespace wi
 
 			wi::renderer::DrawVolumeLights(visibility_main, cmd);
 
-			if (wi::renderer::gg_volumetric_extra && customDraw_Volumetrics != nullptr && camera != nullptr)
+			// GG: GameGuru's draw (the city's glow in the fog) with the beams, or in its own target below when the beams are
+			// added after FSR's opaque-only copy (gg_volumetric_extra_own_target): there it is added before the copy
+			const bool gg_extra = wi::renderer::gg_volumetric_extra && customDraw_Volumetrics != nullptr && camera != nullptr;
+			const bool gg_extra_own = gg_extra && wi::renderer::gg_volumetric_extra_own_target && wi::renderer::gg_volumetric_before_fsr_reactive
+				&& getFSR2Enabled() && fsr2Resources.IsValid()
+				&& (wi::renderer::gg_fsr_prealpha_after_meshes || wi::renderer::gg_fsr_prealpha_after_shafts)
+				&& rtVolumetricExtra.IsValid() && rtVolumetricExtraTemporal[0].IsValid() && rtVolumetricExtraTemporal[1].IsValid();
+			if (gg_extra && !gg_extra_own)
 			{
 				customDraw_Volumetrics(*camera, &depthBuffer_Copy, rtVolumetricLights.GetDesc().width, rtVolumetricLights.GetDesc().height, cmd);
 			}
 
 			device->RenderPassEnd(cmd);
+
+			if (gg_extra_own)
+			{
+				RenderPassImage rpExtra[] = {
+					RenderPassImage::RenderTarget(&rtVolumetricExtra, RenderPassImage::LoadOp::CLEAR),
+				};
+				device->RenderPassBegin(rpExtra, arraysize(rpExtra), cmd);
+				device->BindViewports(1, &vp, cmd);
+				customDraw_Volumetrics(*camera, &depthBuffer_Copy, rtVolumetricExtra.GetDesc().width, rtVolumetricExtra.GetDesc().height, cmd);
+				device->RenderPassEnd(cmd);
+			}
 
 			// GG: averaged over frames into this frame's temporal target, which the contribute pass reads; only on a jittered
 			// frame (FSR, TAA), where the shimmer comes from: unjittered they're drawn as before
@@ -2925,12 +2943,27 @@ namespace wi
 			{
 				gg_volumetricHistoryValid = false;
 			}
+			// GG: the own target averaged the same way
+			if (gg_extra_own && wi::renderer::gg_volumetric_temporal && gg_jittered)
+			{
+				gg_volumetricExtraTemporalIndex = 1 - gg_volumetricExtraTemporalIndex;
+				wi::renderer::GG_VolumetricTemporal(rtVolumetricExtra, rtVolumetricExtraTemporal[1 - gg_volumetricExtraTemporalIndex],
+					rtVolumetricExtraTemporal[gg_volumetricExtraTemporalIndex], gg_volumetricExtraHistoryValid, cmd);
+				gg_volumetricExtraHistoryValid = true;
+			}
+			else
+			{
+				gg_volumetricExtraHistoryValid = false;
+			}
+			gg_volumetricExtraDrawn = gg_extra_own;
 
 			wi::profiler::EndRange(range);
 		}
 		else
 		{
 			gg_volumetricHistoryValid = false; // none drawn: the history is stale when they come back
+			gg_volumetricExtraHistoryValid = false;
+			gg_volumetricExtraDrawn = false;
 		}
 	}
 	void RenderPath3D::RenderSceneMIPChain(CommandList cmd) const
@@ -3171,6 +3204,21 @@ namespace wi
 			device->EventEnd(cmd);
 		};
 		const bool gg_beams_wanted = getVolumeLightsEnabled() && visibility_main.IsRequestedVolumetricLights();
+		// GG: GameGuru's draw from its own target (the city's glow in the fog), here before FSR's opaque-only copy: the far
+		// fog's lighting, not a transparent (gg_volumetric_extra_own_target)
+		if (gg_beams_wanted && gg_volumetricExtraDrawn)
+		{
+			device->EventBegin("Contribute Volumetric Extra", cmd);
+			wi::renderer::Postprocess_Upsample_Bilateral(
+				gg_volumetricExtraHistoryValid ? rtVolumetricExtraTemporal[gg_volumetricExtraTemporalIndex] : rtVolumetricExtra,
+				rtLinearDepth,
+				rtMain,
+				cmd,
+				true,
+				wi::renderer::gg_volumetric_upsample_share > 0 ? -1.0f / wi::renderer::gg_volumetric_upsample_share : 1.5f
+			);
+			device->EventEnd(cmd);
+		}
 		if (gg_beams_wanted && (gg_beams_reactive ? !gg_prealpha_after_shafts && !gg_prealpha_after_meshes : !gg_shafts_after_upscale))
 		{
 			gg_contribute_beams();
@@ -4624,6 +4672,16 @@ namespace wi
 				device->SetName(&rtVolumetricLightsTemporal[i], i == 0 ? "rtVolumetricLightsTemporal[0]" : "rtVolumetricLightsTemporal[1]");
 			}
 			gg_volumetricHistoryValid = false;
+			// GG: GameGuru's draw's own target and its averaged frames (gg_volumetric_extra_own_target)
+			device->CreateTexture(&desc, nullptr, &rtVolumetricExtra);
+			device->SetName(&rtVolumetricExtra, "rtVolumetricExtra");
+			for (int i = 0; i < 2; i++)
+			{
+				device->CreateTexture(&desc, nullptr, &rtVolumetricExtraTemporal[i]);
+				device->SetName(&rtVolumetricExtraTemporal[i], i == 0 ? "rtVolumetricExtraTemporal[0]" : "rtVolumetricExtraTemporal[1]");
+			}
+			gg_volumetricExtraHistoryValid = false;
+			gg_volumetricExtraDrawn = false;
 		}
 		else
 		{
@@ -4631,6 +4689,11 @@ namespace wi
 			rtVolumetricLightsTemporal[0] = {};
 			rtVolumetricLightsTemporal[1] = {};
 			gg_volumetricHistoryValid = false;
+			rtVolumetricExtra = {};
+			rtVolumetricExtraTemporal[0] = {};
+			rtVolumetricExtraTemporal[1] = {};
+			gg_volumetricExtraHistoryValid = false;
+			gg_volumetricExtraDrawn = false;
 		}
 	}
 	void RenderPath3D::setLightShaftsEnabled(bool value)

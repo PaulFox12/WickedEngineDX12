@@ -176,6 +176,14 @@ namespace wi
 		wi::graphics::Texture rtVolumetricLightsTemporal[2];
 		mutable int gg_volumetricTemporalIndex = 0;
 		mutable bool gg_volumetricHistoryValid = false;
+		// GG: GameGuru's draw into the volumetric pass in a target of its own (wi::renderer::gg_volumetric_extra_own_target)
+		// and its two averaged frames; the index of this frame's, whether the other holds a frame yet, and whether it was
+		// drawn this frame
+		wi::graphics::Texture rtVolumetricExtra;
+		wi::graphics::Texture rtVolumetricExtraTemporal[2];
+		mutable int gg_volumetricExtraTemporalIndex = 0;
+		mutable bool gg_volumetricExtraHistoryValid = false;
+		mutable bool gg_volumetricExtraDrawn = false;
 		// GG: with the volumetric lights drawn after FSR, their glow on the upscaled picture weighted by depth this frame [2]
 		// and averaged over frames [0], [1] in turn; the index of this frame's and whether the other holds a frame yet
 		mutable wi::graphics::Texture gg_rtShaftsDisplay[3];
