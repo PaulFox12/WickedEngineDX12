@@ -1359,6 +1359,10 @@ enum FRAME_OPTIONS
 	// GG: the height fog also hazes the sky and the volumetric clouds (Wicked's own blocks in skyHF and the cloud render). Off,
 	// a script's height fog (Lua SetHeightFog) shapes only the fog on surfaces, and the sky stays as the day's scripts set it
 	OPTION_BIT_GG_HEIGHT_FOG_SKY = 1 << 24,
+	// GG: the half resolution particles and their composite take each 2x2 block of the scene at its NEAREST depth, not its
+	// farthest: at the farthest a wire or pole one pixel across was missing from the block, so smoke behind it was drawn and
+	// laid over it (gg_particle_half_nearest)
+	OPTION_BIT_GG_PARTICLE_HALF_NEAREST = 1 << 23,
 };
 
 // ---------- Common Constant buffers: -----------------

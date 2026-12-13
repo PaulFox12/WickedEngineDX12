@@ -7368,6 +7368,10 @@ void UpdatePerFrameData(
 	{
 		frameCB.options |= OPTION_BIT_GG_WEAPON_SHADOW; // GGMAX 2.14
 	}
+	if (gg_particle_half_nearest)
+	{
+		frameCB.options |= OPTION_BIT_GG_PARTICLE_HALF_NEAREST;
+	}
 	if (GetTemporalAAEnabled())
 	{
 		frameCB.options |= OPTION_BIT_TEMPORALAA_ENABLED;
@@ -22120,6 +22124,10 @@ bool gg_volumetric_extra = false;
 // flickered with the camera still (2026-12-12: 35 pixels of a far cable span at the night street, 0 with the mask off;
 // harness SET_GLOWOWNTARGET 0 draws it with the beams as before)
 bool gg_volumetric_extra_own_target = true;
+// GG: the half resolution particles tested against each 2x2 block's nearest depth (and composited by it): at the farthest, the
+// default before, a telephone wire a pixel across in front of a smoke marker's smoke was missing from the block and the smoke
+// was laid over it (the user's run 2671); the cost is smoke missing in a gap a pixel or two wide between near things
+bool gg_particle_half_nearest = true;
 bool gg_volumetric_cone_fit = true;
 bool gg_dots_after_upscale = true;
 int gg_dots_route_this_frame = 0;

@@ -2,7 +2,7 @@
 
 // GG: the emitters drawn at half resolution (wi::renderer::DrawSoftParticles_Half) laid over the scene. Each texel holds their
 // colour premultiplied and in alpha how much of the scene shows through; its depth is the farthest of the 2x2 pixels it
-// covers, which the particles' depth fade read. A pixel takes the four texels around it bilinear where all are at its own
+// covers (its nearest with OPTION_BIT_GG_PARTICLE_HALF_NEAREST), which the particles' depth fade read. A pixel takes the four texels around it bilinear where all are at its own
 // depth, else the one nearest its depth, so smoke stops at a building's edge with no halo round it. Blended as
 // scene * alpha + colour
 Texture2D<float4> texture_particlehalf : register(t0);
@@ -24,13 +24,15 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 	float4 nearest = float4(0, 0, 0, 1);
 	float bestDiff = 1e30;
 	float maxDiff = 0;
+	const bool nearestDepth = (GetFrame().options & OPTION_BIT_GG_PARTICLE_HALF_NEAREST) != 0;
 	[unroll]
 	for (int k = 0; k < 4; ++k)
 	{
 		const int2 texel = clamp(base + offsets[k], int2(0, 0), int2(halfDim) - 1);
 		const float4 color = texture_particlehalf[texel];
 		const float4 block = texture_lineardepth.GatherRed(sampler_point_clamp, (float2(texel) * 2 + 1) * GetCamera().internal_resolution_rcp);
-		const float diff = abs(max(max(block.x, block.y), max(block.z, block.w)) - depth);
+		const float blockDepth = nearestDepth ? min(min(block.x, block.y), min(block.z, block.w)) : max(max(block.x, block.y), max(block.z, block.w));
+		const float diff = abs(blockDepth - depth);
 		bilinear += color * weights[k];
 		maxDiff = max(maxDiff, diff);
 		if (diff < bestDiff)

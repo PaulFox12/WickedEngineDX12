@@ -25,8 +25,9 @@ float4 main(VertextoPixel input) : SV_TARGET
 	}
 
 	float2 ScreenCoord = input.pos.xy * GetCamera().internal_resolution_rcp; // use pixel center!
-	// GG: drawn at half resolution, so the scene's depth (full resolution) is at twice the pixel: its gather the farthest of
-	// the 2x2 pixels this one covers, which the half resolution composite matches
+	// GG: drawn at half resolution, so the scene's depth (full resolution) is at twice the pixel: its gather the nearest of the
+	// 2x2 pixels this one covers (OPTION_BIT_GG_PARTICLE_HALF_NEAREST; the farthest without it), which the half resolution
+	// composite matches
 	if (xParticleLocalOptions & 32) ScreenCoord *= 2;
 	min16uint2 pixel = input.pos.xy; // no longer pixel center!
 	
@@ -40,7 +41,10 @@ float4 main(VertextoPixel input) : SV_TARGET
 	{
 		float4 depthScene = texture_lineardepth.GatherRed(sampler_linear_clamp, ScreenCoord) * GetCamera().z_far;
 		float depthFragment = input.pos.w;
-		ggDepthFade = saturate(1.0 / input.size * (max(max(depthScene.x, depthScene.y), max(depthScene.z, depthScene.w)) - depthFragment));
+		const bool ggNearest = (xParticleLocalOptions & 32) && (GetFrame().options & OPTION_BIT_GG_PARTICLE_HALF_NEAREST);
+		const float ggSceneDepth = ggNearest ? min(min(depthScene.x, depthScene.y), min(depthScene.z, depthScene.w)) :
+			max(max(depthScene.x, depthScene.y), max(depthScene.z, depthScene.w));
+		ggDepthFade = saturate(1.0 / input.size * (ggSceneDepth - depthFragment));
 	}
 	if (ggCanSkip && ggDepthFade <= 0)
 		return 0;

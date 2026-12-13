@@ -46,13 +46,15 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		float4 nearest = float4(0, 0, 0, 1);
 		float bestDiff = 1e30;
 		float maxDiff = 0;
+		const bool nearestDepth = (GetFrame().options & OPTION_BIT_GG_PARTICLE_HALF_NEAREST) != 0;
 		[unroll]
 		for (int k = 0; k < 4; ++k)
 		{
 			const int2 texel = clamp(base + offsets[k], int2(0, 0), int2(halfDim) - 1);
 			const float4 c = input_half[texel];
 			const float4 block = texture_lineardepth.GatherRed(sampler_point_clamp, (float2(texel) * 2 + 1) * GetCamera().internal_resolution_rcp);
-			const float diff = abs(max(max(block.x, block.y), max(block.z, block.w)) - depth);
+			const float blockDepth = nearestDepth ? min(min(block.x, block.y), min(block.z, block.w)) : max(max(block.x, block.y), max(block.z, block.w));
+			const float diff = abs(blockDepth - depth);
 			bilinear += c * weights[k];
 			maxDiff = max(maxDiff, diff);
 			if (diff < bestDiff)
