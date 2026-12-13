@@ -4890,6 +4890,28 @@ std::mutex queue_locker;
 		return true;
 	}
 
+	// GG: a texture or buffer whose memory couldn't be had (E_OUTOFMEMORY, 2026-12-12: the engine read the null resource and
+	// crashed) is left invalid and its creation answers false; the log gets the video memory's budget and use and the
+	// system's commit, so what ran the allocator out can be seen
+	static void GG_LogAllocationFailure(D3D12MA::Allocator* allocator, const char* what, HRESULT hr, uint64_t a, uint64_t b, uint32_t format)
+	{
+		D3D12MA::Budget local = {};
+		D3D12MA::Budget shared = {};
+		if (allocator != nullptr)
+			allocator->GetBudget(&local, &shared);
+		MEMORYSTATUSEX mem = {};
+		mem.dwLength = sizeof(mem);
+		GlobalMemoryStatusEx(&mem);
+		const double mb = 1.0 / (1024.0 * 1024.0);
+		char text[512];
+		snprintf(text, sizeof(text), "GG DX12 %s failed (0x%08x): %llu x %llu, format %u; video memory used %.0f of a budget of %.0f MB, "
+			"shared %.0f of %.0f MB; system commit %.0f of %.0f MB, RAM free %.0f MB; the resource is left invalid",
+			what, (unsigned)hr, (unsigned long long)a, (unsigned long long)b, format, local.UsageBytes * mb, local.BudgetBytes * mb,
+			shared.UsageBytes * mb, shared.BudgetBytes * mb, (mem.ullTotalPageFile - mem.ullAvailPageFile) * mb, mem.ullTotalPageFile * mb,
+			mem.ullAvailPhys * mb);
+		wi::backlog::post(text, wi::backlog::LogLevel::Error);
+	}
+
 	bool GraphicsDevice_DX12::CreateBuffer2(const GPUBufferDesc* desc, const std::function<void(void*)>& init_callback, GPUBuffer* buffer, const GPUResource* alias, uint64_t alias_offset) const
 	{
 		WickedDeviceCallTimer callTimer(0, "CreateBuffer");
@@ -5074,8 +5096,12 @@ std::mutex queue_locker;
 
 		}
 
-		if (!SUCCEEDED(hr))
+		if (!SUCCEEDED(hr) || internal_state->resource == nullptr)
+		{
+			GG_LogAllocationFailure(allocationhandler->allocator.Get(), "CreateBuffer", hr, desc->size, 0, 0);
+			buffer->internal_state.reset();
 			return false;
+		}
 
 		if (internal_state->resource != nullptr)
 		{
@@ -5470,6 +5496,13 @@ std::mutex queue_locker;
 					PPV_ARGS(internal_state->resource)
 				));
 			}
+		}
+
+		if (FAILED(hr) || internal_state->resource == nullptr)
+		{
+			GG_LogAllocationFailure(allocationhandler->allocator.Get(), "CreateTexture", hr, desc->width, desc->height, (uint32_t)desc->format);
+			texture->internal_state.reset();
+			return false;
 		}
 
 		if (texture->desc.usage == Usage::READBACK)
