@@ -2177,6 +2177,12 @@ static Shader ggSkyVisibilityPointCS; // GG: the share seen where the camera sta
 static float4x4 gg_sunCascadeVP[8];
 static uint32_t gg_sunCascadeCount = 0, gg_sunCascadeDedicated = 0;
 static XMFLOAT3 gg_sunL = XMFLOAT3(0, 1, 0);
+// GG: the object SUNSHADOW_AT last found between a point and the sun, and what the sun's caster gather did with it the next
+// time it ran: the cascades it went into, or why none (0 cast, 1 too small, 2 far-cascade cull, 3 outside every cascade, 4
+// past its draw distance; -1 not gathered yet)
+static wi::ecs::Entity gg_probeEntity = wi::ecs::INVALID_ENTITY;
+static uint32_t gg_probeMask = 0;
+static int gg_probeFate = -1;
 // GG: the sky map's rectangles made again (GG_SkyMap_UpdateRegion), copied in at the next sky visibility pass; the map is
 // left in an explicit shader resource state after its first copy (made with data, it starts common and is promoted)
 struct GGSkyMapCopy { Texture src; uint32_t mip = 0, x = 0, y = 0; };
@@ -10988,6 +10994,7 @@ void DrawShadowmaps(
 						if (distanceSq > sqr(object.draw_distance + object.radius)) // Note: here I use draw_distance instead of fadeDeistance because this doesn't account for impostor switch fade
 						{
 							if (ggCensus) gg_ShadowCensusAdd(object, distanceSq, GG_CENSUS_BEYONDDRAW);
+							if (gg_probeEntity != wi::ecs::INVALID_ENTITY && vis.scene->objects.GetEntity(i) == gg_probeEntity) { gg_probeMask = 0; gg_probeFate = 4; }
 							continue;
 						}
 
@@ -11060,6 +11067,11 @@ void DrawShadowmaps(
 									shadow_lod = std::min(shadow_lod, candidate_lod);
 								}
 							}
+						}
+						if (gg_probeEntity != wi::ecs::INVALID_ENTITY && vis.scene->objects.GetEntity(i) == gg_probeEntity)
+						{
+							gg_probeMask = camera_mask;
+							gg_probeFate = camera_mask != 0 ? 0 : (ggFarCulled ? 2 : (ggSmall ? 1 : 3));
 						}
 						if (camera_mask == 0)
 						{
@@ -22314,6 +22326,48 @@ void GG_SunShadowAt(float x, float y, float z, char* out, size_t size)
 	}
 	const XMFLOAT3 eye = wi::scene::GetCamera().Eye;
 	add(" occluder=%llu at=%.0f pos=(%.0f,%.0f,%.0f)", (unsigned long long)hit.entity, hit.distance, hit.position.x, hit.position.y, hit.position.z);
+	// what the caster gather did with it the last time (asked again a frame later for an object it hadn't been asked about)
+	if (gg_probeEntity == hit.entity)
+		add(" gathered=%d mask=0x%x", gg_probeFate, gg_probeMask);
+	else
+		add(" gathered=asknext");
+	if (gg_probeEntity != hit.entity) { gg_probeFate = -1; gg_probeMask = 0; }
+	gg_probeEntity = hit.entity;
+	// the occluder's point in each cascade (a caster outside a cascade's depth range is clipped out of its map)
+	add(" occ:");
+	for (uint32_t c = 0; c < gg_sunCascadeCount; ++c)
+	{
+		XMFLOAT3 s;
+		XMStoreFloat3(&s, XMVector3Transform(XMLoadFloat3(&hit.position), XMLoadFloat4x4(&gg_sunCascadeVP[c])));
+		add(" c%u=(%.3f,%.3f,%.4f)", c, s.x * 0.5f + 0.5f, s.y * -0.5f + 0.5f, s.z);
+	}
+	// the surface the camera sees there: the first object on the line from the eye to the point, and whether it takes shadows
+	{
+		const XMVECTOR E = XMLoadFloat3(&eye);
+		const XMVECTOR D = XMVectorSubtract(P, E);
+		const float len = XMVectorGetX(XMVector3Length(D));
+		if (len > 1.0f)
+		{
+			const wi::primitive::Ray seen(E, XMVectorScale(D, 1.0f / len), 0, len + 50.0f);
+			const wi::scene::PickResult sh = wi::scene::Pick(seen, wi::enums::FILTER_OPAQUE, ~0u, scene);
+			const size_t si = sh.entity != wi::ecs::INVALID_ENTITY ? scene.objects.GetIndex(sh.entity) : ~0ull;
+			int recv = -1;
+			if (si < scene.objects.GetCount())
+			{
+				const wi::scene::MeshComponent* m = scene.meshes.GetComponent(scene.objects[si].meshID);
+				if (m != nullptr)
+				{
+					recv = 1;
+					for (const auto& subset : m->subsets)
+					{
+						const wi::scene::MaterialComponent* mat = scene.materials.GetComponent(subset.materialID);
+						if (mat != nullptr && !mat->IsReceiveShadow()) recv = 0;
+					}
+				}
+			}
+			add(" seen=%llu seenat=%.0f of %.0f receive=%d", (unsigned long long)sh.entity, sh.distance, len, recv);
+		}
+	}
 	const size_t oi = scene.objects.GetIndex(hit.entity);
 	if (oi < scene.objects.GetCount())
 	{
