@@ -1270,6 +1270,7 @@ namespace wi::scene
 			APPARENT_CULL_DISABLED = 1 << 26,	// GGMAX: never culled for its apparent size (a small lamp head kept in view while its light shines)
 			SHADOW_DISTANCE_FADE = 1 << 27,		// GGMAX 3.108: its sun shadow dissolves with its distance fade instead of cutting off (tree pool)
 			GG_COLLISION_OFF = 1 << 29,		// GG: a placement GameGuru turned collision off for in a game (mode 11): picks that ask leave it out
+			GG_CHARACTER = 1 << 30,				// GG: 30 here, where Lee has 26 (APPARENT_CULL_DISABLED here). GGMAX BR-0063: part of a GG character entity (ischaracter) - DX11's -4 slope in spot / rect shadows
 		};
 		uint32_t _flags = RENDERABLE | CAST_SHADOW;
 		constexpr void SetGGCollisionOff(bool value) { if (value) { _flags |= GG_COLLISION_OFF; } else { _flags &= ~GG_COLLISION_OFF; } }
@@ -1362,6 +1363,10 @@ namespace wi::scene
 		// tree's mesh shadow vanished in one frame at the end of the tree pool (tester report #5).
 		constexpr void SetShadowDistanceFade(bool value) { if (value) { _flags |= SHADOW_DISTANCE_FADE; } else { _flags &= ~SHADOW_DISTANCE_FADE; } }
 		constexpr bool IsShadowDistanceFade() const { return _flags & SHADOW_DISTANCE_FADE; }
+		// GGMAX BR-0063: GG sets this on every object of a character entity (entity profile ischaracter = 1, in entity_prepareobj);
+		// RenderMeshes then draws it into SPOT / RECT opaque shadow maps with DX11's -4 slope whatever the light's Spotlight Bias.
+		constexpr void SetGGCharacter(bool value) { if (value) { _flags |= GG_CHARACTER; } else { _flags &= ~GG_CHARACTER; } }
+		constexpr bool IsGGCharacter() const { return _flags & GG_CHARACTER; }
 
 		constexpr bool IsRenderable() const { return (_flags & RENDERABLE) && (GetTransparency() < 0.99f); }
 		constexpr bool IsCastingShadow() const { return _flags & CAST_SHADOW; }

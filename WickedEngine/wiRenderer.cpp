@@ -5225,7 +5225,8 @@ static thread_local uint32_t gg_sun_shadow_bias_level = 0;
 // GGMAX BR-0063 (OldFlak, RAISA droid in Galaxy Network): the 12-09 spot leak fixes (Spotlight Bias Default = slope -0.5, near
 // plane min(range/100, 4) - the latter narrows the receiver feather that used to hide acne) put acne contour rings on a curved
 // CHARACTER lit at a grazing angle (measured: either knob back to DX11 alone clears them). Characters never make the thin
-// walls the leak fixes were for, so a SKINNED mesh casts into a SPOT / RECT map with DX11's -4 again. Set by DrawShadowmaps
+// walls the leak fixes were for, so a GG CHARACTER object (ObjectComponent::IsGGCharacter, set by GG for ischaracter entities;
+// round 2 - round 1 used "skinned", which also caught rigged doors) casts into a SPOT / RECT map with DX11's -4 again. Set by DrawShadowmaps
 // around the spot / rect OPAQUE RenderMeshes only (same thread); A/B switch: harness SET_SHADOW_RES charbias 0|1.
 static thread_local bool gg_local_opaque_shadow_pass = false;
 bool gg_character_shadow_dx11_bias = true;
@@ -5411,7 +5412,7 @@ void RenderMeshes(
 		uint8_t userStencilRefOverride = 0;
 		bool forceAlphatestForDithering = false;
 		uint8_t lod = 0;
-		bool gg_character = false; // GGMAX BR-0063: a skinned mesh (a character) - DX11's slope bias in spot / rect shadows
+		bool gg_character = false; // GGMAX BR-0063: a GG character object in a spot / rect opaque shadow pass - DX11's slope bias
 		AABB aabb;
 	} instancedBatch = {};
 
@@ -6016,10 +6017,15 @@ void RenderMeshes(
 		const uint8_t gg_lod_fade_flags = batch.lod_override == 0xFF ? 0 : (batch.lod_override & 0x60);
 		const uint8_t lod = batch.lod_override == 0xFF ? (uint8_t)instance.lod : (uint8_t)(batch.lod_override & 0x1F);
 
+		// GGMAX BR-0063 round 2 (Lee: "characters only"): GG character objects only, not every skinned mesh (rigged doors and
+		// machinery keep the 12-09 contact-leak fixes); always false outside a spot / rect opaque shadow pass.
+		const bool gg_character_here = gg_local_opaque_shadow_pass && gg_character_shadow_dx11_bias && instance.IsGGCharacter();
+
 		// When we encounter a new mesh inside the global instance array, we begin a new RenderBatch:
 		if (meshIndex != instancedBatch.meshIndex ||
 			userStencilRefOverride != instancedBatch.userStencilRefOverride ||
-			lod != instancedBatch.lod
+			lod != instancedBatch.lod ||
+			gg_character_here != instancedBatch.gg_character // GGMAX BR-0063: a character never shares a batch with a non-character
 			)
 		{
 			batch_flush();
@@ -6033,8 +6039,7 @@ void RenderMeshes(
 			instancedBatch.forceAlphatestForDithering = 0;
 			instancedBatch.aabb = AABB();
 			instancedBatch.lod = lod;
-			instancedBatch.gg_character = gg_local_opaque_shadow_pass && gg_character_shadow_dx11_bias
-				&& meshIndex < vis.scene->meshes.GetCount() && vis.scene->meshes[meshIndex].IsSkinned(); // GGMAX BR-0063
+			instancedBatch.gg_character = gg_character_here; // GGMAX BR-0063
 		}
 
 		float dither = gg_no_fade ? instance.GetTransparency() : std::max(instance.GetTransparency(), std::max(0.0f, batch.GetDistance() - instance.fadeDistance) / instance.radius);
@@ -11722,7 +11727,7 @@ void DrawShadowmaps(
 						gg_dbg_ds_shadow_passes.fetch_add(1, std::memory_order_relaxed);
 					// the SPOT slope level (see the single-map draw below): the light's own Spotlight Bias, else the legacy rule
 					gg_sun_shadow_bias_level = gg_LocalOpaqueShadowBiasLevel(light, gg_shadow_force_doublesided);
-					gg_local_opaque_shadow_pass = true; // BR-0063: skinned casters keep DX11's -4
+					gg_local_opaque_shadow_pass = true; // BR-0063: GG character casters keep DX11's -4
 					RenderMeshes(vis, renderQueue, RENDERPASS_SHADOW, FILTER_OPAQUE, cmd, 0, camera_count);
 					gg_local_opaque_shadow_pass = false;
 					gg_shadow_force_doublesided = false;
@@ -11881,7 +11886,7 @@ void DrawShadowmaps(
 				// the Double-Sided flag then only means cull NONE), else the legacy rule: Double-Sided raises the A/B level to
 				// gg_ds_shadow_bias_level (3 = -0.5). Transparent casters keep the A/B level (0 = stock -4, DX11).
 				gg_sun_shadow_bias_level = gg_LocalOpaqueShadowBiasLevel(light, gg_shadow_force_doublesided);
-				gg_local_opaque_shadow_pass = true; // BR-0063: skinned casters keep DX11's -4
+				gg_local_opaque_shadow_pass = true; // BR-0063: GG character casters keep DX11's -4
 				RenderMeshes(vis, renderQueue, RENDERPASS_SHADOW, FILTER_OPAQUE, cmd, gg_tess_shadows ? DRAWSCENE_TESSELLATION : 0); // GGMAX
 				gg_local_opaque_shadow_pass = false;
 				gg_shadow_force_doublesided = false;
