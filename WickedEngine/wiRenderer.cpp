@@ -2164,6 +2164,12 @@ static Texture ggSkyMap; // GG: GameGuru's height map of the level's tops, with 
 static Texture ggSkyVisHalf; // GG: the share of the sky seen at half resolution
 static Texture ggSkyVisTemp; // GG: the blur's own half resolution texture
 static Shader ggSkyVisibilityPointCS; // GG: the share seen where the camera stands, for the gun in hand (gg_weapon_skyvis)
+// GG: the sky map's rectangles made again (GG_SkyMap_UpdateRegion), copied in at the next sky visibility pass; the map is
+// left in an explicit shader resource state after its first copy (made with data, it starts common and is promoted)
+struct GGSkyMapCopy { Texture src; uint32_t mip = 0, x = 0, y = 0; };
+static wi::vector<GGSkyMapCopy> ggSkyMapCopies;
+static std::mutex ggSkyMapCopyLock;
+static bool ggSkyMapExplicit = false;
 static Texture ggSkyVisPoint; // GG: its 1x1 answer, read by the weapon's pixels
 static uint64_t ggSkyVisPointFrame = 0; // the frame it was last written, so a frame without the pass reads none
 static XMFLOAT4 ggSkyMapAt; // x0, z0, 1 / width, mips
@@ -22183,6 +22189,11 @@ void GG_TemporalFilter(const Texture& current, const Texture& history, const Tex
 void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, float x0, float z0, float texel, float hmin, float hrange, uint32_t channels)
 {
 	ggSkyMap = {};
+	{
+		std::scoped_lock lock(ggSkyMapCopyLock);
+		ggSkyMapCopies.clear();
+		ggSkyMapExplicit = false;
+	}
 	if (levels == nullptr || size == 0 || mips == 0 || texel <= 0)
 		return;
 	TextureDesc desc;
@@ -22210,9 +22221,45 @@ void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, 
 	ggSkyMapHeight = XMFLOAT4(hmin, hrange, texel, 0);
 	ggSkyMapTrees = channels == 2;
 }
+void GG_SkyMap_UpdateRegion(const uint16_t* const* levels, uint32_t mips, uint32_t x0, uint32_t z0, uint32_t x1, uint32_t z1)
+{
+	if (levels == nullptr || !ggSkyMap.IsValid() || mips != ggSkyMap.desc.mip_levels)
+		return;
+	const uint32_t size = ggSkyMap.desc.width;
+	const uint32_t channels = ggSkyMapTrees ? 2 : 1;
+	std::scoped_lock lock(ggSkyMapCopyLock);
+	for (uint32_t m = 0; m < mips; m++)
+	{
+		const uint32_t w = std::max(1u, size >> m);
+		const uint32_t rx0 = std::min(w - 1, x0 >> m), rx1 = std::min(w - 1, x1 >> m);
+		const uint32_t rz0 = std::min(w - 1, z0 >> m), rz1 = std::min(w - 1, z1 >> m);
+		TextureDesc desc;
+		desc.width = rx1 - rx0 + 1;
+		desc.height = rz1 - rz0 + 1;
+		desc.format = ggSkyMap.desc.format;
+		desc.bind_flags = BindFlag::SHADER_RESOURCE;
+		desc.layout = ResourceState::COPY_SRC;
+		SubresourceData data;
+		data.data_ptr = levels[m] + ((size_t)rz0 * w + rx0) * channels;
+		data.row_pitch = w * sizeof(uint16_t) * channels;
+		data.slice_pitch = data.row_pitch * desc.height;
+		GGSkyMapCopy copy;
+		if (!device->CreateTexture(&desc, &data, &copy.src))
+			continue;
+		copy.mip = m;
+		copy.x = rx0;
+		copy.y = rz0;
+		ggSkyMapCopies.push_back(copy);
+	}
+}
 void GG_SkyMap_Clear()
 {
 	ggSkyMap = {};
+	{
+		std::scoped_lock lock(ggSkyMapCopyLock);
+		ggSkyMapCopies.clear();
+		ggSkyMapExplicit = false;
+	}
 	ggSkyVisHalf = {};
 	ggSkyVisTemp = {};
 	gg_skyvis_ms = 0;
@@ -22254,6 +22301,20 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 	}
 	auto range = wi::profiler::BeginRangeGPU("Sky Visibility", cmd);
 	device->EventBegin("GG_SkyVisibility", cmd);
+	{
+		// the map's rectangles made again since the last pass (a building brought down)
+		std::scoped_lock lock(ggSkyMapCopyLock);
+		if (!ggSkyMapCopies.empty())
+		{
+			if (ggSkyMapExplicit)
+				device->Barrier(GPUBarrier::Image(&ggSkyMap, ResourceState::SHADER_RESOURCE, ResourceState::COPY_DST), cmd);
+			for (const GGSkyMapCopy& copy : ggSkyMapCopies)
+				device->CopyTexture(&ggSkyMap, copy.x, copy.y, 0, copy.mip, 0, &copy.src, 0, 0, cmd);
+			device->Barrier(GPUBarrier::Image(&ggSkyMap, ResourceState::COPY_DST, ResourceState::SHADER_RESOURCE), cmd);
+			ggSkyMapExplicit = true;
+			ggSkyMapCopies.clear(); // the sources go when the GPU is done with them (the device defers their release)
+		}
+	}
 	GGSkyVisCB cb = {};
 	cb.ggsky_map = ggSkyMapAt;
 	cb.ggsky_height = ggSkyMapHeight;

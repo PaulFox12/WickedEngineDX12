@@ -1318,6 +1318,9 @@ namespace wi::renderer
 	// GG: the height map of the level's tops (#284) from GameGuru: mips levels of size >> mip squared, 16-bit, a texel's height
 	// hmin + value / 65535 * hrange, the map's corner at x0, z0, each level 0 texel texel units wide; Clear lets it go
 	void GG_SkyMap_Set(const uint16_t* const* levels, uint32_t size, uint32_t mips, float x0, float z0, float texel, float hmin, float hrange, uint32_t channels = 1);
+	// GG: a rectangle of the sky map made again (#284, a building brought down): levels as GG_SkyMap_Set's (the whole arrays), the
+	// level 0 texels x0..x1, z0..z1 inclusive; each mip's rectangle over them is copied in at the next sky visibility pass
+	void GG_SkyMap_UpdateRegion(const uint16_t* const* levels, uint32_t mips, uint32_t x0, uint32_t z0, uint32_t x1, uint32_t z1);
 	void GG_SkyMap_Clear();
 	bool GG_SkyMap_Ready();
 	// GG: the share of the sky seen worked out at half resolution and multiplied into the AO (after it, before its temporal pass)
