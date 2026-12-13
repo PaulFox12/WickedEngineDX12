@@ -3560,6 +3560,47 @@ std::mutex queue_locker;
 		commandlist.binder.flush(false, cmd);
 	}
 
+	// GG: the debug layer's errors with the call that made them (#277): the stored messages carry no stack, but the layer calls
+	// a registered callback on the thread making the call, so a record-time error (a binding in the wrong state, a barrier in a
+	// render pass, a call on a closed list) is named by its caller. Each error id's first 6 distinct stacks go to
+	// d3d12_stacks.txt beside the exe as module+offset; docs/scripts/d3d12_stacks.py names them by the build's PDB
+	static void __stdcall gg_ValidationStackCallback(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR description, void* context)
+	{
+		if (severity > D3D12_MESSAGE_SEVERITY_ERROR)
+			return;
+		void* frames[40];
+		const USHORT count = RtlCaptureStackBackTrace(1, 40, frames, nullptr);
+		uint64_t hash = 1469598103934665603ull;
+		for (USHORT i = 0; i < count; ++i)
+		{
+			hash ^= (uint64_t)(uintptr_t)frames[i];
+			hash *= 1099511628211ull;
+		}
+		static std::mutex locker;
+		static std::unordered_map<int, wi::vector<uint64_t>> seen;
+		static bool started = false;
+		std::scoped_lock lock(locker);
+		wi::vector<uint64_t>& stacks = seen[(int)id];
+		if (stacks.size() >= 6 || std::find(stacks.begin(), stacks.end(), hash) != stacks.end())
+			return;
+		stacks.push_back(hash);
+		FILE* file = nullptr;
+		if (fopen_s(&file, wi::helper::GetDiagnosticPath("d3d12_stacks.txt").c_str(), started ? "ab" : "wb") != 0 || file == nullptr)
+			return;
+		started = true;
+		fprintf(file, "id %d sev %d thread %lu: %s\n", (int)id, (int)severity, GetCurrentThreadId(), description ? description : "");
+		for (USHORT i = 0; i < count; ++i)
+		{
+			HMODULE module = nullptr;
+			char name[MAX_PATH] = "";
+			if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)frames[i], &module) && module != nullptr)
+				GetModuleFileNameA(module, name, MAX_PATH);
+			const char* leaf = strrchr(name, '\\');
+			fprintf(file, "  %s+0x%llx\n", leaf ? leaf + 1 : name, (unsigned long long)((uintptr_t)frames[i] - (uintptr_t)module));
+		}
+		fprintf(file, "\n");
+		fclose(file);
+	}
 
 	// Engine functions
 	GraphicsDevice_DX12::GraphicsDevice_DX12(ValidationMode validationMode_, GPUPreference preference)
@@ -3881,6 +3922,12 @@ std::mutex queue_locker;
 			{
 				// GGMAX 3.26a: keep it, so gg_DrainValidationMessages can read the layer in Release.
 				gg_infoQueue = d3dInfoQueue;
+				ComPtr<ID3D12InfoQueue1> gg_infoQueue1;
+				if (SUCCEEDED(device.As(&gg_infoQueue1)))
+				{
+					DWORD gg_cookie = 0;
+					gg_infoQueue1->RegisterMessageCallback(gg_ValidationStackCallback, D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr, &gg_cookie);
+				}
 #ifdef _DEBUG
 				d3dInfoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, TRUE);
 				d3dInfoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, TRUE);
