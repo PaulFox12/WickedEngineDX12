@@ -2164,6 +2164,10 @@ static Texture ggSkyMap; // GG: GameGuru's height map of the level's tops, with 
 static Texture ggSkyVisHalf; // GG: the share of the sky seen at half resolution
 static Texture ggSkyVisTemp; // GG: the blur's own half resolution texture
 static Shader ggSkyVisibilityPointCS; // GG: the share seen where the camera stands, for the gun in hand (gg_weapon_skyvis)
+// GG: the sun's cascades as last drawn and its direction, for GG_SunShadowAt
+static float4x4 gg_sunCascadeVP[8];
+static uint32_t gg_sunCascadeCount = 0, gg_sunCascadeDedicated = 0;
+static XMFLOAT3 gg_sunL = XMFLOAT3(0, 1, 0);
 // GG: the sky map's rectangles made again (GG_SkyMap_UpdateRegion), copied in at the next sky visibility pass; the map is
 // left in an explicit shader resource state after its first copy (made with data, it starts common and is promoted)
 struct GGSkyMapCopy { Texture src; uint32_t mip = 0, x = 0, y = 0; };
@@ -7974,6 +7978,12 @@ void UpdatePerFrameData(
 						XMStoreFloat4x4(&matrixArray[matrixCounter++], shcams[cascade].view_projection);
 					}
 				}
+				// GG: the sun's cascades as drawn this frame (GG_SunShadowAt)
+				gg_sunCascadeCount = std::min(cascade_count, 8u);
+				for (uint32_t c = 0; c < gg_sunCascadeCount; ++c)
+					gg_sunCascadeVP[c] = matrixArray[matrixCounter - cascade_count + c];
+				gg_sunCascadeDedicated = (uint32_t)vis.scene->character_dedicated_shadows.size();
+				gg_sunL = light.direction;
 			}
 
 			if (light.IsCastingShadow() && (!GG_LocalShadowBudgetActive() || shadow_rect.w > 0))
@@ -22250,6 +22260,69 @@ void GG_SkyMap_UpdateRegion(const uint16_t* const* levels, uint32_t mips, uint32
 		copy.x = rx0;
 		copy.y = rz0;
 		ggSkyMapCopies.push_back(copy);
+	}
+}
+// GG: where a world point falls in the sun's cascades as last drawn, and what stands between it and the sun (the harness's
+// SUNSHADOW_AT): each cascade's shadow map position (the shader takes the first one holding the point), the first object a
+// ray toward the sun meets, its distance from the camera, its draw distance, whether it casts and its size
+void GG_SunShadowAt(float x, float y, float z, char* out, size_t size)
+{
+	if (out == nullptr || size == 0) return;
+	out[0] = 0;
+	size_t used = 0;
+	auto add = [&](const char* fmt, auto... args)
+	{
+		if (used + 1 >= size) return;
+		const int n = _snprintf_s(out + used, size - used, _TRUNCATE, fmt, args...);
+		if (n > 0) used += (size_t)n; else used = size;
+	};
+	const XMVECTOR P = XMVectorSet(x, y, z, 1);
+	add("cascades=%u dedicated=%u", gg_sunCascadeCount, gg_sunCascadeDedicated);
+	int first = -1;
+	for (uint32_t c = 0; c < gg_sunCascadeCount; ++c)
+	{
+		XMFLOAT3 s;
+		XMStoreFloat3(&s, XMVector3Transform(P, XMLoadFloat4x4(&gg_sunCascadeVP[c])));
+		const float u = s.x * 0.5f + 0.5f, v = s.y * -0.5f + 0.5f;
+		const bool bIn = u >= 0 && u <= 1 && v >= 0 && v <= 1 && s.z >= 0 && s.z <= 1;
+		if (bIn && first < 0) first = (int)c;
+		add(" c%u=%s(%.3f,%.3f,%.4f)", c, bIn ? "in" : "out", u, v, s.z);
+	}
+	add(" used=%d L=(%.3f,%.3f,%.3f)", first, gg_sunL.x, gg_sunL.y, gg_sunL.z);
+	const wi::scene::Scene& scene = wi::scene::GetScene();
+	const XMVECTOR L = XMVector3Normalize(XMLoadFloat3(&gg_sunL));
+	const wi::primitive::Ray ray(XMVectorAdd(P, XMVectorScale(L, 5.0f)), L, 0, 200000.0f);
+	const wi::scene::PickResult hit = wi::scene::Pick(ray, wi::enums::FILTER_OPAQUE, ~0u, scene);
+	if (hit.entity == wi::ecs::INVALID_ENTITY)
+	{
+		add(" occluder=none");
+		return;
+	}
+	const XMFLOAT3 eye = wi::scene::GetCamera().Eye;
+	add(" occluder=%llu at=%.0f pos=(%.0f,%.0f,%.0f)", (unsigned long long)hit.entity, hit.distance, hit.position.x, hit.position.y, hit.position.z);
+	const size_t oi = scene.objects.GetIndex(hit.entity);
+	if (oi < scene.objects.GetCount())
+	{
+		const wi::scene::ObjectComponent& o = scene.objects[oi];
+		const float dEye = std::sqrt(wi::math::DistanceSquared(eye, o.center));
+		add(" eyedist=%.0f drawdist=%.0f radius=%.0f cast=%d shown=%d cascademask=%u", dEye, o.draw_distance, o.radius, o.IsCastingShadow() ? 1 : 0, o.IsRenderable() ? 1 : 0, (unsigned)o.cascadeMask);
+		if (oi < scene.aabb_objects.size())
+		{
+			const wi::primitive::AABB& b = scene.aabb_objects[oi];
+			add(" size=(%.0f,%.0f,%.0f)", b._max.x - b._min.x, b._max.y - b._min.y, b._max.z - b._min.z);
+		}
+	}
+	wi::ecs::Entity e = hit.entity;
+	for (int depth = 0; depth < 8 && e != wi::ecs::INVALID_ENTITY; depth++)
+	{
+		const wi::scene::NameComponent* name = scene.names.GetComponent(e);
+		if (name != nullptr && !name->name.empty())
+		{
+			add(" name=%s", name->name.c_str());
+			break;
+		}
+		const wi::scene::HierarchyComponent* h = scene.hierarchy.GetComponent(e);
+		e = h != nullptr ? h->parentID : wi::ecs::INVALID_ENTITY;
 	}
 }
 void GG_SkyMap_Clear()
