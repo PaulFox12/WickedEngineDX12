@@ -52,6 +52,7 @@ namespace wi
 		float bloomRadius = 0.0f; // wider halos from the bloom's two widest mips, 0 none
 		float bloomCap = 10.0f; // the brightest a pixel counts for in the bloom
 		bool bloomBeforeExposure = false; // the bloom's threshold and cap taken before the exposure, as GameGuru MAX's DX11 build
+		float gg_bloomScreenCap = 0.0f; // GG: the most a pixel adds to the bloom after the exposure and strength, 0 none (Lua SetBloom)
 		// the screen-space lens flare from the image's bright spots, off as before
 		bool screenLensFlareEnabled = false;
 		float screenLensFlareThreshold = 4.0f;
@@ -326,6 +327,7 @@ namespace wi
 		constexpr float getBloomStrength() const { return bloomStrength; }
 		constexpr float getBloomRadius() const { return bloomRadius; }
 		constexpr float getBloomCap() const { return bloomCap; }
+		constexpr float GG_getBloomScreenCap() const { return gg_bloomScreenCap; }
 		constexpr bool getBloomBeforeExposure() const { return bloomBeforeExposure; }
 		constexpr bool getScreenLensFlareEnabled() const { return screenLensFlareEnabled; }
 		constexpr float getScreenLensFlareThreshold() const { return screenLensFlareThreshold; }
@@ -411,6 +413,7 @@ namespace wi
 		constexpr void setBloomStrength(float value) { bloomStrength = value; }
 		constexpr void setBloomRadius(float value) { bloomRadius = value; }
 		constexpr void setBloomCap(float value) { bloomCap = value; }
+		constexpr void GG_setBloomScreenCap(float value) { gg_bloomScreenCap = value; }
 		constexpr void setBloomBeforeExposure(bool value) { bloomBeforeExposure = value; }
 		constexpr void setScreenLensFlareThreshold(float value) { screenLensFlareThreshold = value; }
 		constexpr void setScreenLensFlareIntensity(float value) { screenLensFlareIntensity = value; }

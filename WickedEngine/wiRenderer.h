@@ -746,7 +746,8 @@ namespace wi::renderer
 		const wi::graphics::GPUBuffer* buffer_luminance = nullptr,
 		float cap = 10.0f, // the brightest a pixel counts for
 		bool before_exposure = false, // the threshold and cap taken on the scene's own values, the exposure applied after
-		float strength = 1.0f // how strongly the bloom is added, applied here as the blur and the tonemap's taps are linear
+		float strength = 1.0f, // how strongly the bloom is added, applied here as the blur and the tonemap's taps are linear
+		float screen_cap = 0.0f // GG: the most a pixel adds after the exposure and strength (0 none)
 	);
 	// the screen-space lens flare from the image's own bright spots (missiles, explosions, fire): ghosts mirrored through
 	// the centre and a halo ring, from a bright pass with its own threshold and cap at a quarter of the resolution, taken

@@ -16183,9 +16183,11 @@ void ComputeBloom(
 	const GPUBuffer* buffer_luminance,
 	float cap,
 	bool before_exposure,
-	float strength
+	float strength,
+	float screen_cap
 )
 {
+	static_assert(sizeof(Bloom) <= 12 * sizeof(uint32_t), "the bloom's push constants past the root signature's 12");
 	device->EventBegin("Bloom", cmd);
 	auto range = wi::profiler::BeginRangeGPU("Bloom", cmd);
 
@@ -16227,6 +16229,7 @@ void ComputeBloom(
 		bloom.cap = cap;
 		bloom.before_exposure = before_exposure ? 1 : 0;
 		bloom.strength = strength;
+		bloom.screen_cap = screen_cap;
 		device->PushConstants(&bloom, sizeof(bloom), cmd);
 
 		device->Dispatch(

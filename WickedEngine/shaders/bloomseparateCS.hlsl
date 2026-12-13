@@ -55,5 +55,10 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	// the bloom's strength: the blur and the tonemap's taps are linear, so this scales what the tonemap adds
 	color *= bloom.strength;
 
+	// GG: a ceiling on what a pixel adds after the exposure and strength, so a surface lit many times over the threshold (a
+	// white wall in a car's headlamps) glows no more on screen at any exposure, while dimmer glows keep theirs
+	if (bloom.screen_cap > 0)
+		color = min(color, (half)bloom.screen_cap);
+
 	bindless_rwtextures[descriptor_index(bloom.texture_output)][DTid.xy] = float4(color, 1);
 }

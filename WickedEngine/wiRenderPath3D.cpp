@@ -3826,7 +3826,8 @@ namespace wi
 					getEyeAdaptionEnabled() ? &luminanceResources.luminance : nullptr,
 					getBloomCap(),
 					getBloomBeforeExposure(),
-					getBloomStrength()
+					getBloomStrength(),
+					GG_getBloomScreenCap()
 				);
 				wi::renderer::GG_HdrProbe_Texture(bloomResources.texture_bloom, 2, cmd);
 			}

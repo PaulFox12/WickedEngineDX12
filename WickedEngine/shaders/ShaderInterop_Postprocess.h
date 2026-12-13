@@ -39,6 +39,7 @@ struct Bloom
 	float cap;
 	uint before_exposure;
 	float strength;
+	float screen_cap; // GG: the most a pixel adds to the bloom after the exposure and strength (0 none)
 };
 
 // the screen flare's bright pass: the bloom texture (as the tonemap takes it) and the exposure it was scaled by, so the
