@@ -1517,6 +1517,7 @@ namespace wi::scene
 		float gg_volumetric_cut = 0.0f; // GG: a spot light's beam ends this far from its tip along its aim, at what it shines on (a bridge's deck under a lamp on it); 0 none
 		float gg_shadow_strength = 1.0f; // GG: the share of a point or spot light's shadow drawn (1 full, 0 unshadowed), eased by GameGuru so a shadow switched off fades out
 		bool gg_shadow_leaving = false; // GG: the shadow is fading out: ranked last for the local shadow budget's slots, so a cap cuts it before a light still wanted
+		bool gg_ceiling_exempt = false; // GG: left out of the local light ceiling (gg_local_light_ceiling), as a blast's flash or a fire
 
 		wi::vector<wi::Resource> lensFlareRimTextures;
 

@@ -951,6 +951,7 @@ enum SHADER_ENTITY_FLAGS
 	ENTITY_FLAG_CAPSULE_SHADOW_COLLIDER = 1 << 4,
 	ENTITY_FLAG_DECAL_GG_FACING = 1 << 5, // GG: a GameGuru decal's facing cutoff (GGDecalHF.hlsli)
 	ENTITY_FLAG_DECAL_GG_BLAST = 1 << 6, // GG: a GameGuru blast decal (GGDecalHF.hlsli)
+	ENTITY_FLAG_LIGHT_GG_CEILING_EXEMPT = 1 << 7, // GG: a point or spot light left out of the local light ceiling (gg_local_light_ceiling)
 };
 
 struct alignas(16) ShaderEntity

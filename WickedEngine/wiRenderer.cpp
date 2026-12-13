@@ -8113,6 +8113,11 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_VOLUMETRICCLOUDS);
 			}
 
+			if (light.gg_ceiling_exempt)
+			{
+				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_GG_CEILING_EXEMPT);
+			}
+
 			gg_record_light_slot(lightIndex);
 			std::memcpy(entityArray + entityCounter, &shaderentity, sizeof(ShaderEntity));
 			entityCounter++;
@@ -8194,6 +8199,11 @@ void UpdatePerFrameData(
 			if (light.IsVolumetricCloudsEnabled())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_VOLUMETRICCLOUDS);
+			}
+
+			if (light.gg_ceiling_exempt)
+			{
+				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_GG_CEILING_EXEMPT);
 			}
 
 			gg_record_light_slot(lightIndex);

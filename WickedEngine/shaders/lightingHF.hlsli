@@ -300,12 +300,13 @@ inline half attenuation_pointlight(in float dist2, in float range, in float rang
 // GG: the most one point or spot light adds to a surface's diffuse colour, in scene units after the albedo (Lua
 // SetLocalLightCeiling, 0 none): a white wall in a car's headlamps read 12.9, over a street lamp's bulb and three times the
 // day bloom's threshold, at any distance inside a third of the lamp's range (GameGuru's falloff has no inverse square), and
-// bloomed into a veil; a dark road under the same lamp keeps its light, as does every emissive surface
-inline void gg_local_light_ceiling(in Surface surface, inout half3 add)
+// bloomed into a veil; a dark road under the same lamp keeps its light, as does every emissive surface; a light flagged
+// exempt (Lua SetLightCeilingExempt: a blast's flash, a fire) is left whole
+inline void gg_local_light_ceiling(in ShaderEntity light, in Surface surface, inout half3 add)
 {
 	const float ceiling = GetFrame().gg_local_light_ceiling;
 	[branch]
-	if (ceiling > 0)
+	if (ceiling > 0 && (light.GetFlags() & ENTITY_FLAG_LIGHT_GG_CEILING_EXEMPT) == 0)
 	{
 		const float lit = max(max(surface.albedo.r * add.r, surface.albedo.g * add.g), surface.albedo.b * add.b) / PI;
 		if (lit > ceiling)
@@ -383,7 +384,7 @@ inline void light_point(in ShaderEntity light, in Surface surface, inout Lightin
 	light_color *= attenuation_pointlight(dist2, range, range2);
 
 	half3 gg_add = light_color * BRDF_GetDiffuse(surface, surface_to_light);
-	gg_local_light_ceiling(surface, gg_add);
+	gg_local_light_ceiling(light, surface, gg_add);
 	lighting.direct.diffuse += gg_add;
 
 #ifndef DISABLE_AREA_LIGHTS
@@ -528,7 +529,7 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 	light_color *= attenuation_spotlight(dist2, range, range2, spot_factor, light.GetAngleScale(), light.GetAngleOffset());
 		
 	half3 gg_add = light_color * BRDF_GetDiffuse(surface, surface_to_light);
-	gg_local_light_ceiling(surface, gg_add);
+	gg_local_light_ceiling(light, surface, gg_add);
 	lighting.direct.diffuse += gg_add;
 
 #ifndef DISABLE_AREA_LIGHTS
