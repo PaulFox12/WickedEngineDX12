@@ -7336,10 +7336,7 @@ std::mutex queue_locker;
 		dx12_check(commandlist.GetCommandAllocator()->Reset());
 		commandlist.gg_dred_name.clear();
 		commandlist.gg_event_depth = 0;
-		if (gg_aftermath::armed && commandlist.gg_aftermath_ctx == nullptr && queue != QUEUE_VIDEO_DECODE)
-		{
-			gg_aftermath::fnCreateContext(commandlist.GetGraphicsCommandList(), &commandlist.gg_aftermath_ctx);
-		}
+		commandlist.gg_in_renderpass = false;
 
 		if (queue == QUEUE_VIDEO_DECODE)
 		{
@@ -7348,6 +7345,11 @@ std::mutex queue_locker;
 		else
 		{
 			dx12_check(commandlist.GetGraphicsCommandList()->Reset(commandlist.GetCommandAllocator(), nullptr));
+		}
+		// GGMAX: the Aftermath context once the list is open (made on the closed list, the debug layer's id 547 at each new list)
+		if (gg_aftermath::armed && commandlist.gg_aftermath_ctx == nullptr && queue != QUEUE_VIDEO_DECODE)
+		{
+			gg_aftermath::fnCreateContext(commandlist.GetGraphicsCommandList(), &commandlist.gg_aftermath_ctx);
 		}
 
 		if (queue == QUEUE_GRAPHICS || queue == QUEUE_COMPUTE)
@@ -8852,6 +8854,7 @@ std::mutex queue_locker;
 #endif // DISABLE_RENDERPASS
 
 		commandlist.renderpass_info = RenderPassInfo::from(swapchain->desc);
+		commandlist.gg_in_renderpass = true;
 	}
 	void GraphicsDevice_DX12::RenderPassBegin(const RenderPassImage* images, uint32_t image_count, CommandList cmd, RenderPassFlags flags)
 	{
@@ -9231,6 +9234,7 @@ std::mutex queue_locker;
 #endif // DISABLE_RENDERPASS
 
 		commandlist.renderpass_info = RenderPassInfo::from(images, image_count);
+		commandlist.gg_in_renderpass = true;
 	}
 	void GraphicsDevice_DX12::RenderPassEnd(CommandList cmd)
 	{
@@ -9324,6 +9328,7 @@ std::mutex queue_locker;
 		}
 
 		commandlist.renderpass_info = {};
+		commandlist.gg_in_renderpass = false;
 	}
 	void GraphicsDevice_DX12::BindScissorRects(uint32_t numRects, const Rect* rects, CommandList cmd)
 	{
@@ -10616,7 +10621,9 @@ std::mutex queue_locker;
 		CommandList_DX12& commandlist = GetCommandList(cmd);
 		if (commandlist.queue == QUEUE_VIDEO_DECODE)
 			return;
-		if (gg_aftermath::armed && commandlist.gg_aftermath_ctx != nullptr)
+		// GGMAX: not inside a render pass, where Aftermath's marker is an aliasing barrier (the debug layer's id 1202); the
+		// pass's own marker, set before its render pass begins, still names it
+		if (gg_aftermath::armed && commandlist.gg_aftermath_ctx != nullptr && !commandlist.gg_in_renderpass)
 		{
 			// GGMAX: the pass's name as an Aftermath marker (copied by Aftermath), so a dump names where the GPU stopped
 			gg_aftermath::fnSetMarker(commandlist.gg_aftermath_ctx, name, (uint32_t)strlen(name) + 1);

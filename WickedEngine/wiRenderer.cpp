@@ -8409,6 +8409,11 @@ static uint64_t GG_UploadChanged(GPUBuffer& dst, GPUBuffer& upload, wi::scene::S
 	// 2 s (GG_UPLOAD_FULL_FRAMES) against a writer left out
 	const bool gg_tracked = wi::scene::gg_upload_tracked != 0 && arr.dirty.size() >= blocks && !fresh &&
 		(device->GetFrameCount() % 120) != 0;
+	// GG: the caller's pushed barriers (the frame constants and entity arrays, UpdateRenderData) into its own list before the
+	// wait: the barrier stack is the thread's, and a job this thread takes up while it waits (RenderTransparents on another
+	// list) flushed them there, leaving the frame constants in the copy state for this list's dispatches (the debug
+	// layer's ids 538 and 527)
+	FlushBarriers(cmd);
 	wi::jobsystem::context ctx;
 	wi::jobsystem::Dispatch(ctx, (uint32_t)blocks, 64, [&](wi::jobsystem::JobArgs args) {
 		const size_t from = args.jobIndex * block;

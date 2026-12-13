@@ -199,6 +199,7 @@ namespace wi::graphics
 			std::wstring gg_dred_name;
 			void* gg_aftermath_ctx = nullptr; // GGMAX: Nsight Aftermath context handle (aftermath.txt)
 			int gg_event_depth = 0;
+			bool gg_in_renderpass = false; // GGMAX: between RenderPassBegin and RenderPassEnd (no Aftermath marker there)
 			wi::vector<Semaphore> waits;
 			wi::vector<Semaphore> signals;
 
