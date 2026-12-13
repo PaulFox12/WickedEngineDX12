@@ -698,7 +698,10 @@ namespace wi
 		// GG: its slot of the shared counter and argument pages
 		cb.xEmitterCounterOffset = gg_slot != nullptr ? gg_slot->index * PARTICLECOUNTER_STRIDE : 0;
 		cb.xEmitterArgsOffset = gg_slot != nullptr ? gg_slot->index * ARGUMENTBUFFER_STRIDE : 0;
-		cb.xEmitterPadding0 = 0;
+		// GG: the sky's light held back by the buildings and decks round the emitter (#284's map), for a lit layer's ambient:
+		// smoke and dust under a bridge or in a narrow street are no longer lit by the whole sky
+		cb.xParticleSkySeen = (wi::renderer::gg_particle_skyvis && wi::renderer::gg_skyvis_on && wi::renderer::gg_particle_skyseen != nullptr) ?
+			wi::renderer::gg_particle_skyseen(center.x, center.y, center.z) : 1.0f;
 		cb.xEmitterPadding1 = 0;
 
 		cb.xEmitterOptions = 0;

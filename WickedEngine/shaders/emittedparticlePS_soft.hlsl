@@ -161,7 +161,7 @@ float4 main(VertextoPixel input) : SV_TARGET
 		V /= dist;
 
 		Lighting lighting;
-		lighting.create(0, 0, GetAmbient(N), 0);
+		lighting.create(0, 0, GetAmbient(N) * xParticleSkySeen, 0); // GG: the sky seen at the emitter (#284)
 
 		Surface surface;
 		surface.init();

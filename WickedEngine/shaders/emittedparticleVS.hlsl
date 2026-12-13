@@ -20,7 +20,7 @@ float3 ParticleLight(float3 P, float3 N)
 {
 	ShaderMaterial material = EmitterGetMaterial();
 	Lighting lighting;
-	lighting.create(0, 0, GetAmbient(N), 0);
+	lighting.create(0, 0, GetAmbient(N) * xParticleSkySeen, 0); // GG: the sky seen at the emitter (#284)
 
 	Surface surface;
 	surface.init();

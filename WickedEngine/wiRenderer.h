@@ -71,6 +71,10 @@ namespace wi::renderer
 	// strength scales the hidden share, bounce is the share of the hidden sky's light the facades give back, reach in world
 	// units, debug 1 writes the share in place of the AO
 	extern int gg_skyvis_on;
+	// GG: the share of the sky seen at a point, for each lit particle layer's ambient (gg_particle_skyvis, on by default):
+	// GameGuru's sky map marched on the CPU at the emitter (GGSkyMap.cpp), 1 where there is no map
+	extern float (*gg_particle_skyseen)(float x, float y, float z);
+	extern bool gg_particle_skyvis;
 	// GG: a NaN or infinite screen-space reflection is written as none (1, the default; 0 as before): one lit the scene
 	// past the half float's top and bloomed white
 	extern int gg_ssr_nanguard;

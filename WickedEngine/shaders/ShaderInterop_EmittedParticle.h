@@ -145,7 +145,7 @@ CBUFFER(EmittedParticleCB, CBSLOT_OTHER_EMITTEDPARTICLE)
 	// took 64 KB for a few bytes); a sorted emitter's distances are a section of its general buffer
 	uint		xEmitterCounterOffset;		// this emitter's ParticleCounters in the counter page, in bytes
 	uint		xEmitterArgsOffset;			// its indirect arguments in the argument page, in bytes
-	uint		xEmitterPadding0;
+	float		xParticleSkySeen;			// GG: the share of the sky seen at the emitter, times a lit layer's ambient (1 open)
 	uint		xEmitterPadding1;
 
 	float4		xEmitterKillBoxMin[EMITTER_KILLBOX_COUNT];
