@@ -310,6 +310,9 @@ namespace wi::renderer
 	extern std::atomic<uint32_t> gg_dbg_watch_nopso[wi::enums::RENDERPASS_COUNT];
 	extern std::atomic<uint32_t> gg_dbg_watch_draws[wi::enums::RENDERPASS_COUNT];
 	uint64_t GG_GetForceDepthDrawCount();
+	// GG: a custom pixel shader material asking for no depth drawn without it (the editor's floor grid, #279), and its draws
+	extern bool gg_customps_nodepth;
+	extern std::atomic<uint64_t> gg_dbg_customps_draws, gg_dbg_customps_nopso;
 
 	constexpr uint8_t raytracing_inclusion_mask_shadow = 1 << 0;
 	constexpr uint8_t raytracing_inclusion_mask_reflection = 1 << 1;

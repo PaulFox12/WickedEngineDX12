@@ -1134,17 +1134,24 @@ static struct GGDrawNameHook { GGDrawNameHook() { g_pfnWickedDrawName = gg_draw_
 // so an entry keyed by the old id must not outlive it.
 static std::mutex gg_customps_locker;
 static std::unordered_map<uint64_t, PipelineState> gg_customps_psos;
-static const PipelineState* GG_GetCustomPSPipeline(int customShaderID, const CustomShader& customShader, const PipelineState* stock, uint32_t variantValue)
+// GG: a custom pixel shader's material that asked for no depth (DisableObjectZDepth: the material's force depth flag, the
+// editor's floor grid) drawn with depth off, as DX11's ALPHA pipeline drew it over everything; false = the stock
+// transparent depth test, which hid the grid wherever the ground stood over its floor (#279)
+bool gg_customps_nodepth = true;
+std::atomic<uint64_t> gg_dbg_customps_draws{ 0 }, gg_dbg_customps_nopso{ 0 };
+static const PipelineState* GG_GetCustomPSPipeline(int customShaderID, const CustomShader& customShader, const PipelineState* stock, uint32_t variantValue, bool noDepth = false)
 {
 	if (stock == nullptr || !stock->IsValid() || customShader.ggStockPS == nullptr || !customShader.ggStockPS->IsValid())
 		return nullptr;
-	const uint64_t key = (uint64_t(uint32_t(customShaderID)) << 32) | uint64_t(variantValue);
+	const uint64_t key = (uint64_t(uint32_t(customShaderID)) << 32) | uint64_t(variantValue) | (noDepth ? (1ull << 63) : 0ull);
 	std::scoped_lock lock(gg_customps_locker);
 	auto it = gg_customps_psos.find(key);
 	if (it != gg_customps_psos.end())
 		return it->second.IsValid() ? &it->second : nullptr;
 	PipelineStateDesc desc = stock->desc;
 	desc.ps = customShader.ggStockPS;
+	if (noDepth)
+		desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 	PipelineState& pso = gg_customps_psos[key];
 	if (!GetDevice()->CreatePipelineState(&desc, &pso))
 	{
@@ -5345,7 +5352,12 @@ void RenderMeshes(
 								variant.bits.blendmode = BLENDMODE_ALPHA;
 								variant.bits.cullmode = (uint32_t)CullMode::BACK;
 								variant.bits.sample_count = renderpass_info.sample_count;
-								pso = GG_GetCustomPSPipeline(material.customShaderID, customShader, GetObjectPSO(variant), variant.value);
+								pso = GG_GetCustomPSPipeline(material.customShaderID, customShader, GetObjectPSO(variant), variant.value,
+									gg_customps_nodepth && material.IsForceDepth());
+								if (pso != nullptr)
+									gg_dbg_customps_draws.fetch_add(1, std::memory_order_relaxed);
+								else
+									gg_dbg_customps_nopso.fetch_add(1, std::memory_order_relaxed);
 							}
 						}
 						else
