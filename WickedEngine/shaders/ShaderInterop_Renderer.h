@@ -1457,6 +1457,13 @@ struct alignas(16) FrameCB
 	// it, 1 the plain fog), y and z the sun's soft shadows (#292), w the geometric specular anti-aliasing's strength (#275);
 	// last, so nothing before moves
 	float4 gg_fog_height_extra;
+	// GG: the gun in hand's share of the sky seen where the camera stands (#284's map marched once a frame by
+	// ggSkyVisibilityCS_point into a 1x1 texture, its descriptor here, -1 none): the weapon's sky and probe light take it in
+	// place of the AO its transparent pass can't read (gg_weapon_skyvis); and the most one point or spot light adds to a
+	// surface's diffuse colour, in scene units after the albedo (Lua SetLocalLightCeiling, 0 none); last, so nothing before moves
+	int gg_weapon_skyvis_index;
+	float gg_local_light_ceiling;
+	float2 gg_padding_extra2;
 };
 
 enum SHADERCAMERA_OPTIONS

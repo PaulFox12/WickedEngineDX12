@@ -1292,6 +1292,17 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	surface.occlusion *= ggSkySeen;
 #endif // !PREPASS && !ENVMAPRENDERING && !TRANSPARENT && !CARTOON && !GG_SUPERQUICK
 
+#if defined(TRANSPARENT) && !defined(PREPASS) && !defined(ENVMAPRENDERING)
+	// GG: the gun in hand is drawn in the transparent pass, which reads no AO: its sky and probe light take the share of the sky
+	// seen where the camera stands instead (#284's map, gg_weapon_skyvis), so under a bridge deck at night it darkens as the
+	// deck does (the user's run 2671)
+	[branch]
+	if (GetFrame().gg_weapon_skyvis_index >= 0 && material.IsWeaponShadow())
+	{
+		surface.occlusion *= bindless_textures_float[descriptor_index(GetFrame().gg_weapon_skyvis_index)][uint2(0, 0)];
+	}
+#endif // TRANSPARENT && !PREPASS && !ENVMAPRENDERING
+
 #ifndef PREPASS
 	// GGMAX 1.62b tangent-vis: derived surface parameters (post surface.create)
 	[branch]

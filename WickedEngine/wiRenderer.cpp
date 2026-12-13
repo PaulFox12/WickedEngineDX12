@@ -750,6 +750,9 @@ float gg_skyvis_strength = 1.0f;
 float gg_skyvis_bounce = 0.25f;
 float gg_skyvis_reach = 10000.0f; // 256 m
 float gg_skyvis_trees = 0.0f;
+bool gg_weapon_skyvis = true;
+float gg_weapon_skyvis_drop = 20.0f;
+float gg_local_light_ceiling = 0.0f;
 int gg_skyvis_debug = 0;
 int gg_lightview = 0;
 float gg_skyvis_ms = 0;
@@ -2160,6 +2163,9 @@ static Shader ggLightViewCS; // GG: #293's screen views, a lighting source's own
 static Texture ggSkyMap; // GG: GameGuru's height map of the level's tops, with max mips (GG_SkyMap_Set)
 static Texture ggSkyVisHalf; // GG: the share of the sky seen at half resolution
 static Texture ggSkyVisTemp; // GG: the blur's own half resolution texture
+static Shader ggSkyVisibilityPointCS; // GG: the share seen where the camera stands, for the gun in hand (gg_weapon_skyvis)
+static Texture ggSkyVisPoint; // GG: its 1x1 answer, read by the weapon's pixels
+static uint64_t ggSkyVisPointFrame = 0; // the frame it was last written, so a frame without the pass reads none
 static XMFLOAT4 ggSkyMapAt; // x0, z0, 1 / width, mips
 static XMFLOAT4 ggSkyMapHeight; // hmin, hrange, texel, 0
 static bool ggSkyMapTrees = false; // the map holds the tree crowns' channel (#291)
@@ -2390,6 +2396,7 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggVolumetricTemporalCS, "ggVolumetricTemporalCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityCS, "ggSkyVisibilityCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityApplyCS, "ggSkyVisibilityCS_apply.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityPointCS, "ggSkyVisibilityCS_point.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggLightViewCS, "ggLightViewCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_AERIALPERSPECTIVE], "aerialPerspectiveCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_AERIALPERSPECTIVE_CAPTURE], "aerialPerspectiveCS_capture.cso"); });
@@ -7399,6 +7406,12 @@ void UpdatePerFrameData(
 	// GG: the share of the fog's density kept above a height fog's layer (0: thinning to nothing above it)
 	frameCB.gg_fog_height_extra = XMFLOAT4(wi::math::saturate(vis.scene->weather.gg_fog_height_above), std::max(0.0f, gg_sun_pcss),
 		std::max(1.0f, std::min(32.0f, gg_sun_pcss_cap)), std::max(0.0f, gg_spec_aa));
+	// GG: the gun's share of the sky, when the pass wrote it last frame or this one (AO or sky visibility off: none)
+	frameCB.gg_weapon_skyvis_index = -1;
+	if (gg_weapon_skyvis && ggSkyVisPoint.IsValid() && ggSkyVisPointFrame + 1 >= device->GetFrameCount())
+		frameCB.gg_weapon_skyvis_index = device->GetDescriptorIndex(&ggSkyVisPoint, SubresourceType::SRV);
+	frameCB.gg_local_light_ceiling = std::max(0.0f, gg_local_light_ceiling);
+	frameCB.gg_padding_extra2 = XMFLOAT2(0, 0);
 	if (vis.scene->weather.IsHeightFog())
 	{
 		frameCB.options |= OPTION_BIT_HEIGHT_FOG;
@@ -22272,6 +22285,35 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 	device->BindUAV(&ao, 0, cmd);
 	device->Dispatch((ao.desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, (ao.desc.height + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, 1, cmd);
 	device->Barrier(GPUBarrier::Image(&ao, ResourceState::UNORDERED_ACCESS, ao.desc.layout), cmd);
+
+	// the gun in hand's share, at the camera (its pass is transparent and reads no AO): one thread
+	if (gg_weapon_skyvis && ggSkyVisibilityPointCS.IsValid())
+	{
+		if (!ggSkyVisPoint.IsValid())
+		{
+			TextureDesc desc;
+			desc.width = 1;
+			desc.height = 1;
+			desc.format = Format::R8_UNORM;
+			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+			desc.layout = ResourceState::SHADER_RESOURCE;
+			if (device->CreateTexture(&desc, nullptr, &ggSkyVisPoint))
+				device->SetName(&ggSkyVisPoint, "ggSkyVisPoint");
+			else
+				ggSkyVisPoint = {};
+		}
+		if (ggSkyVisPoint.IsValid())
+		{
+			cb.ggsky_look.z = gg_weapon_skyvis_drop;
+			device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGSkyVisCB), cmd);
+			device->BindComputeShader(&ggSkyVisibilityPointCS, cmd);
+			device->Barrier(GPUBarrier::Image(&ggSkyVisPoint, ggSkyVisPoint.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+			device->BindUAV(&ggSkyVisPoint, 0, cmd);
+			device->Dispatch(1, 1, 1, cmd);
+			device->Barrier(GPUBarrier::Image(&ggSkyVisPoint, ResourceState::UNORDERED_ACCESS, ggSkyVisPoint.desc.layout), cmd);
+			ggSkyVisPointFrame = device->GetFrameCount();
+		}
+	}
 	device->EventEnd(cmd);
 	wi::profiler::EndRange(range);
 }

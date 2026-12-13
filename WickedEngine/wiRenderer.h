@@ -81,6 +81,13 @@ namespace wi::renderer
 	// takes a second channel with every standing tree's crown as a disc at its top, and the share of the sky seen is blended
 	// that far toward the share past the crowns too (leaves let the rest through); read at the map's build
 	extern float gg_skyvis_trees;
+	// GG: the gun in hand's sky and probe light darkened by the share of the sky seen where the camera stands (on by default;
+	// it follows #284, so nothing changes while the sky visibility is off); drop how far under the eye the point is, in units
+	extern bool gg_weapon_skyvis;
+	extern float gg_weapon_skyvis_drop;
+	// GG: the most one point or spot light adds to a surface's diffuse colour, scene units after the albedo, 0 none (Lua
+	// SetLocalLightCeiling, the game's end puts it back to 0)
+	extern float gg_local_light_ceiling;
 	extern int gg_skyvis_debug;
 	// GG: the lighting broken down by its sources (#293, harness LIGHT_VIEW): 0 the frame as it is; 1-6 one source alone through the
 	// frame's post-process (the sun and lamps, the sky and probes, the same after the AO, SSGI's bounce, the reflections, the glow);

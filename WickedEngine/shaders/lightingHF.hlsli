@@ -297,6 +297,22 @@ inline half attenuation_pointlight(in float dist2, in float range, in float rang
 	dist_per_range *= dist_per_range; // pow4
 	return (half)(saturate(1 - dist_per_range) / max(0.0001, dist2));
 }
+// GG: the most one point or spot light adds to a surface's diffuse colour, in scene units after the albedo (Lua
+// SetLocalLightCeiling, 0 none): a white wall in a car's headlamps read 12.9, over a street lamp's bulb and three times the
+// day bloom's threshold, at any distance inside a third of the lamp's range (GameGuru's falloff has no inverse square), and
+// bloomed into a veil; a dark road under the same lamp keeps its light, as does every emissive surface
+inline void gg_local_light_ceiling(in Surface surface, inout half3 add)
+{
+	const float ceiling = GetFrame().gg_local_light_ceiling;
+	[branch]
+	if (ceiling > 0)
+	{
+		const float lit = max(max(surface.albedo.r * add.r, surface.albedo.g * add.g), surface.albedo.b * add.b) / PI;
+		if (lit > ceiling)
+			add *= (half)(ceiling / lit);
+	}
+}
+
 inline void light_point(in ShaderEntity light, in Surface surface, inout Lighting lighting, in half shadow_mask = 1)
 {
 	if (shadow_mask <= 0.001)
@@ -366,7 +382,9 @@ inline void light_point(in ShaderEntity light, in Surface surface, inout Lightin
 		
 	light_color *= attenuation_pointlight(dist2, range, range2);
 
-	lighting.direct.diffuse = mad(light_color, BRDF_GetDiffuse(surface, surface_to_light), lighting.direct.diffuse);
+	half3 gg_add = light_color * BRDF_GetDiffuse(surface, surface_to_light);
+	gg_local_light_ceiling(surface, gg_add);
+	lighting.direct.diffuse += gg_add;
 
 #ifndef DISABLE_AREA_LIGHTS
 	if (light.GetLength() > 0)
@@ -509,7 +527,9 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 	
 	light_color *= attenuation_spotlight(dist2, range, range2, spot_factor, light.GetAngleScale(), light.GetAngleOffset());
 		
-	lighting.direct.diffuse = mad(light_color, BRDF_GetDiffuse(surface, surface_to_light), lighting.direct.diffuse);
+	half3 gg_add = light_color * BRDF_GetDiffuse(surface, surface_to_light);
+	gg_local_light_ceiling(surface, gg_add);
+	lighting.direct.diffuse += gg_add;
 
 #ifndef DISABLE_AREA_LIGHTS
 	if (light.GetRadius() > 0)

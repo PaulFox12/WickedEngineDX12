@@ -46,6 +46,8 @@ float gg_sky_slice(float a, float b, float lo, float hi)
 	return a * 0.5 * (shi * shi - slo * slo) + b * (0.5 * (hi - lo) + 0.25 * (sin(2 * hi) - sin(2 * lo)));
 }
 
+#ifndef GG_SKYVIS_POINT
+
 [numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
@@ -196,6 +198,78 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	}
 	output[DTid.xy] = lerp(1, seen, faces);
 }
+
+#else // GG_SKYVIS_POINT
+
+// GG: the share of the sky seen where the camera stands, for the gun in hand (gg_weapon_skyvis): the weapon is drawn in the
+// transparent pass, which reads no AO, so under a bridge deck at night it kept the whole sky's light while the deck went
+// dark (the user's run 2671). One thread: the same march from a point ggsky_look.z under the eye (the tree crowns left out),
+// the share taken for an upward face and the four level ones and averaged half and half (a gun's faces point every way), with
+// the strength and bounce the apply pass gives the AO
+static const uint GG_SKY_FACES = 5;
+
+[numthreads(1, 1, 1)]
+void main(uint3 DTid : SV_DispatchThreadID)
+{
+	const float texel = ggsky_height.z;
+	const float3 S = GetCamera().position + float3(0, texel * 0.25 - ggsky_look.z, 0);
+	const float coverLow = min(min(gg_sky_height(S.xz + float2(-texel, -texel), 0), gg_sky_height(S.xz + float2(texel, -texel), 0)),
+		min(gg_sky_height(S.xz + float2(-texel, texel), 0), gg_sky_height(S.xz + float2(texel, texel), 0)));
+	const float coverEdge = coverLow - ggsky_height.w * 0.5;
+	const float covered = saturate((coverLow - S.y - ggsky_height.w) / ggsky_height.w);
+
+	const float3 normals[GG_SKY_FACES] = { float3(0, 1, 0), float3(1, 0, 0), float3(-1, 0, 0), float3(0, 0, 1), float3(0, 0, -1) };
+	float open[GG_SKY_FACES] = { 0, 0, 0, 0, 0 };
+	float seenOpen[GG_SKY_FACES] = { 0, 0, 0, 0, 0 };
+	float seenCovered[GG_SKY_FACES] = { 0, 0, 0, 0, 0 };
+	[loop]
+	for (uint i = 0; i < GG_SKY_DIRECTIONS; i++)
+	{
+		float2 d;
+		sincos((i + 0.5) * (2 * PI / GG_SKY_DIRECTIONS), d.y, d.x);
+		float slope = 0;
+		float slopePast = 0;
+		bool under = true;
+		float edgeRise = 0;
+		float r = ggsky_march.x;
+		[loop]
+		while (r < ggsky_march.y)
+		{
+			const float level = clamp(log2(max(r * (ggsky_march.z - 1) / texel, 1)), 0, ggsky_map.w - 1);
+			const float h = gg_sky_height(S.xz + d * r, level);
+			const float rise = (h - S.y) / r;
+			slope = max(slope, rise);
+			if (under && h >= coverEdge)
+				edgeRise = rise;
+			else
+			{
+				under = false;
+				slopePast = max(slopePast, rise);
+			}
+			r *= ggsky_march.z;
+		}
+		[unroll]
+		for (uint f = 0; f < GG_SKY_FACES; f++)
+		{
+			const float a = normals[f].y;
+			const float b = dot(normals[f].xz, d);
+			open[f] += gg_sky_slice(a, b, 0, PI * 0.5);
+			seenOpen[f] += gg_sky_slice(a, b, atan(slope), PI * 0.5);
+			if (!under)
+				seenCovered[f] += gg_sky_slice(a, b, atan(slopePast), atan(max(edgeRise, slopePast)));
+		}
+	}
+	float seen = 0;
+	[unroll]
+	for (uint f = 0; f < GG_SKY_FACES; f++)
+	{
+		const float s = open[f] > 1e-5 ? saturate(lerp(seenOpen[f], seenCovered[f], covered) / open[f]) : 1;
+		seen += s * (f == 0 ? 0.5 : 0.125);
+	}
+	output[uint2(0, 0)] = pow(saturate(seen + (1 - seen) * ggsky_look.y), max(ggsky_look.x, 0));
+}
+
+#endif // GG_SKYVIS_POINT
 
 #else // GG_SKYVIS_APPLY
 
