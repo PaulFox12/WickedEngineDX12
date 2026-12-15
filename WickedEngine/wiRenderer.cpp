@@ -812,6 +812,11 @@ int gg_dbg_refl_transparent_capture = 0;
 wi::vector<std::pair<uint32_t, float>> gg_dbg_refl_transparent_list;
 int gg_dbg_refl_small_capture = 0;
 wi::vector<std::pair<uint32_t, float>> gg_dbg_refl_small_list;
+// GG: a cached point or rim shadow is drawn complete: every face, not only those the main camera sees, and no occlusion
+// predication (Lee's BR-0034 round 7 rule, which his rim maps assume): the cache serves the map for many frames, and a face
+// left cleared because the camera didn't see it then lights through walls when the camera turns to it. 0 = faces as seen
+// (harness SET_SHADOWLEVER fill)
+int gg_shadow_cache_fill = 1;
 static bool localShadowInvalidate = true;           // settings/level change -> next decision forces a full clear
 static uint64_t localShadowDecisionFrame = ~0ull;   // frame the Phase 2 decision was produced
 // GGMAX 2.07c: dir + cone are part of the key — the spot shadow's content depends on the
@@ -11610,6 +11615,7 @@ void DrawShadowmaps(
 			// stopped spot shadow RENDERING while the rect still packed (sampled as empty = lit).
 			if (max_shadow_resolution_spot == 0 && light.forced_shadow_resolution < 0)
 				break;
+			const bool ggFillThis = localCachingActive && gg_shadow_cache_fill != 0; // GG: a cached rim map holds all five (see gg_shadow_cache_fill)
 
 			if (gg_SpotRimRect(light, shadow_rect))
 			{
@@ -11962,6 +11968,7 @@ void DrawShadowmaps(
 		break;
 		case LightComponent::POINT:
 		{
+			const bool ggFillThis = localCachingActive && gg_shadow_cache_fill != 0; // GG: a cached cube holds every face (see gg_shadow_cache_fill)
 			if (max_shadow_resolution_cube == 0 && light.forced_shadow_resolution < 0)
 				break;
 
@@ -11986,7 +11993,7 @@ void DrawShadowmaps(
 				scissors[shcam].from_viewport(vp[shcam]);
 
 				// Check if cubemap face frustum is visible from main camera, otherwise, it will be skipped:
-				if (cam_frustum.Intersects(cameras[shcam].boundingfrustum))
+				if (ggFillThis || cam_frustum.Intersects(cameras[shcam].boundingfrustum))
 				{
 					XMStoreFloat4x4(&cb.cameras[camera_count].view_projection, cameras[shcam].view_projection);
 					// We no longer have a straight mapping from camera to viewport:
@@ -12062,7 +12069,7 @@ void DrawShadowmaps(
 				}
 			}
 
-			if (predicationRequest && light.occlusionquery >= 0)
+			if (predicationRequest && !ggFillThis && light.occlusionquery >= 0)
 			{
 				device->PredicationBegin(
 					&vis.scene->queryPredicationBuffer,
@@ -12119,7 +12126,7 @@ void DrawShadowmaps(
 					// COMPACTED visible faces with an output_index remap, while this loop indexes the raw
 					// SHCAM array and derives its viewport from shcam directly. It has to be the same
 					// frustum TEST, not the same bound.
-					if (!cam_frustum.Intersects(cameras[shcam].boundingfrustum))
+					if (!ggFillThis && !cam_frustum.Intersects(cameras[shcam].boundingfrustum))
 						continue;
 
 					XMStoreFloat4x4(&cb.cameras[0].view_projection, cameras[shcam].view_projection);
@@ -12156,7 +12163,7 @@ void DrawShadowmaps(
 			{
 				for (uint32_t shcam = 0; shcam < arraysize(cameras); ++shcam)
 				{
-					if (!cam_frustum.Intersects(cameras[shcam].boundingfrustum))
+					if (!ggFillThis && !cam_frustum.Intersects(cameras[shcam].boundingfrustum))
 						continue;
 
 					XMStoreFloat4x4(&cb.cameras[0].view_projection, cameras[shcam].view_projection);
@@ -12183,7 +12190,7 @@ void DrawShadowmaps(
 				}
 			}
 
-			if (predicationRequest && light.occlusionquery >= 0)
+			if (predicationRequest && !ggFillThis && light.occlusionquery >= 0)
 			{
 				device->PredicationEnd(cmd);
 			}

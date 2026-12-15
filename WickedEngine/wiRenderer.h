@@ -308,6 +308,7 @@ namespace wi::renderer
 	// packed in one 3N x N strip, instead of ONE perspective map whose FOV = the cone. 0 = off = stock single map (DX11).
 	// A/B: harness SET_SHADOW_RES spotrim <deg> / spotrimface <scale>.
 	extern float gg_spot_rim_shadow_deg;
+	extern int gg_shadow_cache_fill; // GG: a cached point or rim shadow drawn with every face, no predication (1)
 	// Centre face size N = spot setting x this x the distance downscale (default 0.577 = 1/sqrt(3): the 3N x N strip costs the
 	// same atlas area as today's square map).
 	extern float gg_spot_rim_face_scale;
