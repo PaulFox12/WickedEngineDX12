@@ -753,6 +753,7 @@ float gg_skyvis_trees = 0.0f;
 float (*gg_particle_skyseen)(float x, float y, float z) = nullptr;
 bool gg_particle_skyvis = true;
 bool gg_weapon_skyvis = true;
+bool gg_tree_skyvis = false;
 float gg_weapon_skyvis_drop = 20.0f;
 float gg_local_light_ceiling = 0.0f;
 int gg_skyvis_debug = 0;
@@ -2191,6 +2192,7 @@ static std::mutex ggSkyMapCopyLock;
 static bool ggSkyMapExplicit = false;
 static Texture ggSkyVisPoint; // GG: its 1x1 answer, read by the weapon's pixels
 static uint64_t ggSkyVisPointFrame = 0; // the frame it was last written, so a frame without the pass reads none
+static uint64_t ggSkyVisHalfFrame = 0; // GG: the same for the half resolution share, which GameGuru's tree shaders read
 static XMFLOAT4 ggSkyMapAt; // x0, z0, 1 / width, mips
 static XMFLOAT4 ggSkyMapHeight; // hmin, hrange, texel, 0
 static bool ggSkyMapTrees = false; // the map holds the tree crowns' channel (#291)
@@ -7457,7 +7459,12 @@ void UpdatePerFrameData(
 	if (gg_weapon_skyvis && ggSkyVisPoint.IsValid() && ggSkyVisPointFrame + 1 >= device->GetFrameCount())
 		frameCB.gg_weapon_skyvis_index = device->GetDescriptorIndex(&ggSkyVisPoint, SubresourceType::SRV);
 	frameCB.gg_local_light_ceiling = std::max(0.0f, gg_local_light_ceiling);
-	frameCB.gg_padding_extra2 = XMFLOAT2(0, 0);
+	// GG: GameGuru's tree shaders read no AO: with their switch on they take the share of the sky seen as the AO does
+	frameCB.gg_tree_skyvis_index = -1;
+	frameCB.gg_tree_skyvis_look = uint32_t(XMConvertFloatToHalf(std::max(0.0f, gg_skyvis_strength))) |
+		(uint32_t(XMConvertFloatToHalf(wi::math::saturate(gg_skyvis_bounce))) << 16u);
+	if (gg_tree_skyvis && ggSkyVisHalf.IsValid() && ggSkyVisHalfFrame + 1 >= device->GetFrameCount())
+		frameCB.gg_tree_skyvis_index = device->GetDescriptorIndex(&ggSkyVisHalf, SubresourceType::SRV);
 	if (vis.scene->weather.IsHeightFog())
 	{
 		frameCB.options |= OPTION_BIT_HEIGHT_FOG;
@@ -22478,7 +22485,7 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 		desc.height = halfHeight;
 		desc.format = Format::R8_UNORM;
 		desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-		desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
+		desc.layout = ResourceState::SHADER_RESOURCE; // the tree shaders read it in their pixel shaders (gg_tree_skyvis)
 		if (!device->CreateTexture(&desc, nullptr, &ggSkyVisHalf))
 		{
 			ggSkyVisHalf = {};
@@ -22531,6 +22538,7 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 		Postprocess_Blur_Bilateral(ggSkyVisHalf, lineardepth, ggSkyVisTemp, ggSkyVisHalf, cmd, 1.2f, -1, -1, true);
 		device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGSkyVisCB), cmd);
 	}
+	ggSkyVisHalfFrame = device->GetFrameCount();
 
 	device->BindComputeShader(&ggSkyVisibilityApplyCS, cmd);
 	device->Barrier(GPUBarrier::Image(&ao, ao.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);

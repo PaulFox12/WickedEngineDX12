@@ -88,6 +88,9 @@ namespace wi::renderer
 	// GG: the gun in hand's sky and probe light darkened by the share of the sky seen where the camera stands (on by default;
 	// it follows #284, so nothing changes while the sky visibility is off); drop how far under the eye the point is, in units
 	extern bool gg_weapon_skyvis;
+	// GG: GameGuru's tree shaders take #284's share of the sky seen, as everything reading the AO does (off by default,
+	// harness SET_TREESKYVIS; they read no AO, so without it a tree under a bridge deck keeps the open sky's light)
+	extern bool gg_tree_skyvis;
 	extern float gg_weapon_skyvis_drop;
 	// GG: the most one point or spot light adds to a surface's diffuse colour, scene units after the albedo, 0 none (Lua
 	// SetLocalLightCeiling, the game's end puts it back to 0)

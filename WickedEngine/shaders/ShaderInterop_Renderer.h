@@ -1464,7 +1464,11 @@ struct alignas(16) FrameCB
 	// surface's diffuse colour, in scene units after the albedo (Lua SetLocalLightCeiling, 0 none); last, so nothing before moves
 	int gg_weapon_skyvis_index;
 	float gg_local_light_ceiling;
-	float2 gg_padding_extra2;
+	// GG (was gg_padding_extra2): #284's share of the sky seen at half resolution for GameGuru's own tree shaders, which read no
+	// AO (its descriptor, -1 none: sky visibility off, the trees' switch off, or no pass last frame), and the strength and the
+	// bounce the AO takes it with, two halves (f32tof16); nothing moves
+	int gg_tree_skyvis_index;
+	uint gg_tree_skyvis_look;
 };
 
 enum SHADERCAMERA_OPTIONS
