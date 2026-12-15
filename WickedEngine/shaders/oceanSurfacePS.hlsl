@@ -71,7 +71,39 @@ GGOceanOut main(PSIn input)
 	Lighting lighting;
 	lighting.create(0, 0, GetAmbient(surface.N), 0);
 
+	// GG: water under cover (a bridge deck, a pier) loses the sky's light as the ground round it does (#284's sky map: the map
+	// standing over the water by more than the margin at all four corners of its texel, full at twice it; wi::gg_ocean_cover)
+	[branch]
+	if (xOceanSkyMapIndex >= 0)
+	{
+		const float texel = xOceanSkyHeight.z;
+		float coverLow = 1e30;
+		[unroll]
+		for (uint k = 0; k < 4; k++)
+		{
+			const float2 xz = surface.P.xz + float2((k & 1) ? texel : -texel, (k & 2) ? texel : -texel);
+			const float2 uv = (xz - xOceanSkyMap.xy) * xOceanSkyMap.z;
+			coverLow = min(coverLow, bindless_textures_float[descriptor_index(xOceanSkyMapIndex)].SampleLevel(sampler_point_clamp, uv, 0) * xOceanSkyHeight.y + xOceanSkyHeight.x);
+		}
+		const half covered = (half)saturate((coverLow - surface.P.y - xOceanSkyHeight.w) / xOceanSkyHeight.w);
+		lighting.indirect.diffuse *= lerp((half)1, (half)xOceanSkyCoverKeep, covered);
+	}
+
 	TiledLighting(surface, lighting, GetFlatTileIndex(pixel));
+
+	// GG: the Water Base Color's see-through tint lit by the light on the water: its diffuse light (the sun with its shadows, the
+	// sky, lamps) over wi::gg_ocean_tintlight, at most 1, so a clear day's water looks as chosen and night, shade and the water
+	// under a deck darken with the ground round them (the user's run 2688); 0 unlit, as before
+	const half3 gg_light_sky = lighting.indirect.diffuse;
+	const half3 gg_light_direct = lighting.direct.diffuse;
+	const half3 gg_lum = half3(0.2126, 0.7152, 0.0722);
+	half gg_tint_light = 1;
+	[branch]
+	if (xOceanTintLight > 0)
+	{
+		gg_tint_light = (half)saturate(dot(gg_light_sky + gg_light_direct, gg_lum) / xOceanTintLight);
+	}
+	const half3 gg_tint = color.rgb * gg_tint_light;
 
 	const float bump_strength = 0.1;
 	
@@ -95,7 +127,7 @@ GGOceanOut main(PSIn input)
 			float3 reflectivePosition = reconstruct_position(reflectionUV, reflectiveDepth, GetCamera().reflection_inverse_view_projection);
 			float water_depth = -dot(float4(reflectivePosition, 1), water_plane);
 			water_depth += texture_ocean_displacementmap.SampleLevel(sampler_linear_wrap, reflectivePosition.xz * xOceanPatchSizeRecip, 0).z * OCEAN_M_TO_UNITS; // texture contains xzy!
-			reflectiveColor.rgb = lerp(color.rgb, reflectiveColor.rgb, saturate(exp(-water_depth * gg_extinction_a)));
+			reflectiveColor.rgb = lerp(gg_tint, reflectiveColor.rgb, saturate(exp(-water_depth * gg_extinction_a)));
 		}
 		lighting.indirect.specular = reflectiveColor.rgb * surface.F * saturate(dist * 0.1 / OCEAN_M_TO_UNITS); // fade out very close to camera, doesn't look good (GG: 10 m, the distance in inches)
 	}
@@ -147,7 +179,7 @@ GGOceanOut main(PSIn input)
 		// GG delta 1.24: tint the see-through (refraction) toward the Water Base Color with depth,
 		// so a chosen colour is visible even on fully-transparent water (color.a == 0) — clear
 		// shallows, coloured depths. xOceanWaterColorDepth 0 = off (stock).
-		surface.refraction.rgb = lerp(surface.refraction.rgb, color.rgb, saturate(abs(water_depth) * xOceanWaterColorDepth));
+		surface.refraction.rgb = lerp(surface.refraction.rgb, gg_tint, saturate(abs(water_depth) * xOceanWaterColorDepth));
 		// GG BR-0039: DX11's water fog (DX11 oceanSurfacePS "apply water fog"). The see-through fades
 		// toward the LIT water colour - ApplyLighting's lerp(albedo * diffuse, refraction, refraction.a)
 		// - by the thickness of water along the view ray: the linear-depth gap from the surface to the
@@ -257,6 +289,14 @@ GGOceanOut main(PSIn input)
 			}
 			gg_velocity = clamp(gg_v, -1, 1);
 		}
+	}
+
+	// GG: tests (wi::gg_ocean_tintprobe): magenta where the water's light is over the probe's luminance, green under
+	[branch]
+	if (xOceanTintProbe > 0)
+	{
+		const half3 probed = xOceanTintProbeMode > 1.5 ? gg_light_direct : (xOceanTintProbeMode > 0.5 ? gg_light_sky : gg_light_sky + gg_light_direct);
+		color = dot(probed, gg_lum) > xOceanTintProbe ? float4(3, 0, 3, 1) : float4(0, 3, 0, 1);
 	}
 
 	GGOceanOut gg_out;

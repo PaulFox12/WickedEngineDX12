@@ -14,6 +14,20 @@ namespace wi
 	// GG: the waves' own motion in the velocity buffer, for FSR and the TAA (#283): last frame's displacement kept and each point's
 	// move since then added to the camera's; 0 as before (the waves read as standing still)
 	extern int gg_ocean_wavemotion;
+	// GG: the Water Base Color's see-through tint lit by the light on the water (the user's run 2688: the water stayed as blue at
+	// midnight and under the Long Bien deck as at noon, the tint drawn at full strength whatever the light): its colour times the
+	// water's diffuse light (sun with its shadows, sky, lamps) over this luminance, at most 1; 0 as before (unlit). 2 the default:
+	// overcast noon's light on open water (clear noon 3.35, dusk 0.33, night 0.31), so any day keeps the tint whole
+	extern float gg_ocean_tintlight;
+	// GG: water under cover in #284's sky map (the map standing over it by more than the margin, world units) keeps this share of
+	// the sky's light; gg_ocean_cover 0 as before (no sky map read), 1 the default
+	extern int gg_ocean_cover;
+	extern float gg_ocean_coverkeep;
+	extern float gg_ocean_covermargin;
+	// GG: tests: above 0 the water drawn magenta where its light (gg_ocean_tintprobemode: 0 all, 1 the sky's, 2 the sun's and
+	// lamps') is over this luminance, green under
+	extern float gg_ocean_tintprobe;
+	extern int gg_ocean_tintprobemode;
 
 	class Ocean
 	{

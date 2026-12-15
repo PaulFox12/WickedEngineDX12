@@ -19,6 +19,12 @@ namespace wi
 {
 	float gg_ocean_geomlod = 0.5f;
 	int gg_ocean_wavemotion = 1;
+	float gg_ocean_tintlight = 2.0f;
+	int gg_ocean_cover = 1;
+	float gg_ocean_coverkeep = 0.25f;
+	float gg_ocean_covermargin = 125.0f;
+	float gg_ocean_tintprobe = 0.0f;
+	int gg_ocean_tintprobemode = 0;
 
 	namespace ocean_internal
 	{
@@ -374,6 +380,23 @@ namespace wi
 		cb.xOceanFoamAmount = std::max(0.0f, params.foam_amount);
 		cb.xOceanShoreMap = (shoreHeightMap != nullptr && shoreHeightMap->IsValid()) ? shoreMapParams : XMFLOAT4(0, 0, 0, 0);
 		cb.xOceanGeomLodBias = gg_ocean_geomlod;
+		cb.xOceanTintLight = std::max(0.0f, gg_ocean_tintlight);
+		cb.xOceanSkyCoverKeep = std::min(1.0f, std::max(0.0f, gg_ocean_coverkeep));
+		cb.xOceanTintProbe = gg_ocean_tintprobe;
+		cb.xOceanTintProbeMode = (float)gg_ocean_tintprobemode;
+		cb.xOceanSkyMapIndex = -1;
+		if (gg_ocean_cover != 0)
+		{
+			XMFLOAT4 at, height;
+			const int index = wi::renderer::GG_SkyMap_Descriptor(&at, &height);
+			if (index >= 0)
+			{
+				cb.xOceanSkyMapIndex = index;
+				cb.xOceanSkyMap = at;
+				cb.xOceanSkyHeight = height;
+				cb.xOceanSkyHeight.w = std::max(1.0f, gg_ocean_covermargin);
+			}
+		}
 
 		return cb;
 	}

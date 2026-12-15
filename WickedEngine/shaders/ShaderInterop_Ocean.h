@@ -38,7 +38,15 @@ CBUFFER(OceanCB, CBSLOT_OTHER_OCEAN)
 	float4 xOceanShoreMap;	// GG: terrain height map under the water (Ocean::SetShoreHeightMap): xy world x/z where it starts, z its world size (0 = none), w the water depth at which waves are full
 
 	float xOceanGeomLodBias;	// GG: wi::gg_ocean_geomlod: the surface grid's wave heights read at the mip of its spacing plus this; below 0 the finest everywhere (stock)
-	float xOceanGGPad0;
+	float xOceanTintLight;		// GG: wi::gg_ocean_tintlight: the light on the water (its diffuse light's luminance) at which the Water Base Color's see-through tint shows as chosen; less light darkens it in step; 0 = unlit (as before)
+	int xOceanSkyMapIndex;		// GG: #284's sky map (wi::gg_ocean_cover), -1 none: water under cover (a bridge deck) loses the sky's light
+	float xOceanSkyCoverKeep;	// GG: wi::gg_ocean_coverkeep: the share of the sky's light kept under full cover
+
+	float4 xOceanSkyMap;		// GG: the sky map's x0, z0, 1 / width, mips
+	float4 xOceanSkyHeight;		// GG: the sky map's lowest height, height range, texel, and the cover margin (wi::gg_ocean_covermargin)
+
+	float xOceanTintProbe;		// GG: wi::gg_ocean_tintprobe (tests): above 0 the water drawn magenta where its light's luminance is over this, green under
+	float xOceanTintProbeMode;	// GG: the light the probe reads: 0 all the diffuse light, 1 the sky's alone, 2 the sun's and lamps' alone
 	float xOceanGGPad1;
 	float xOceanGGPad2;
 };

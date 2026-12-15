@@ -22424,6 +22424,16 @@ bool GG_SkyMap_Ready()
 {
 	return ggSkyMap.IsValid();
 }
+int GG_SkyMap_Descriptor(XMFLOAT4* at, XMFLOAT4* height)
+{
+	if (!ggSkyMap.IsValid())
+		return -1;
+	if (at != nullptr)
+		*at = ggSkyMapAt;
+	if (height != nullptr)
+		*height = ggSkyMapHeight;
+	return GetDevice()->GetDescriptorIndex(&ggSkyMap, SubresourceType::SRV);
+}
 // GG: the share of the sky each pixel sees past the buildings and hills round it (#284, ggSkyVisibilityCS): worked out at half
 // resolution over GameGuru's height map, smoothed by the depth-aware blur the SSAO takes (the normals rebuilt from the depth are
 // noisy on leaves and grass right at the camera and drew stripes there, 2026-12-10), then the AO multiplied by it, so

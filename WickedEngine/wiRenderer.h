@@ -1332,6 +1332,9 @@ namespace wi::renderer
 	void GG_SkyMap_UpdateRegion(const uint16_t* const* levels, uint32_t mips, uint32_t x0, uint32_t z0, uint32_t x1, uint32_t z1);
 	void GG_SkyMap_Clear();
 	bool GG_SkyMap_Ready();
+	// GG: the sky map's descriptor (-1 none) and its placing (GG_SkyMap_Set's x0, z0, 1 / width, mips; lowest height, range, texel),
+	// for the water's cover (gg_ocean_cover)
+	int GG_SkyMap_Descriptor(XMFLOAT4* at, XMFLOAT4* height);
 	// GG: the share of the sky seen worked out at half resolution and multiplied into the AO (after it, before its temporal pass)
 	void GG_SkyVisibility(const wi::graphics::Texture& ao, const wi::graphics::Texture& lineardepth, wi::graphics::CommandList cmd);
 	void GG_LightView_Screen(const wi::graphics::Texture& output, const wi::graphics::Texture* ao, const wi::graphics::Texture* ssgi, const wi::graphics::Texture* ssr, wi::graphics::CommandList cmd);
