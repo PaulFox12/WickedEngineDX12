@@ -1390,6 +1390,7 @@ namespace wi::renderer
 	// level 0 texels x0..x1, z0..z1 inclusive; each mip's rectangle over them is copied in at the next sky visibility pass
 	// GG: where a world point falls in the sun's cascades as last drawn and what stands between it and the sun (SUNSHADOW_AT)
 	void GG_SunShadowAt(float x, float y, float z, char* out, size_t size);
+	bool GG_SaveShadowAtlas(const char* path);
 	void GG_SkyMap_UpdateRegion(const uint16_t* const* levels, uint32_t mips, uint32_t x0, uint32_t z0, uint32_t x1, uint32_t z1);
 	void GG_SkyMap_Clear();
 	bool GG_SkyMap_Ready();

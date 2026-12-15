@@ -2197,6 +2197,7 @@ static Shader ggSkyVisibilityPointCS; // GG: the share seen where the camera sta
 // GG: the sun's cascades as last drawn and its direction, for GG_SunShadowAt
 static float4x4 gg_sunCascadeVP[8];
 static uint32_t gg_sunCascadeCount = 0, gg_sunCascadeDedicated = 0;
+static int gg_sunRect[4] = {}; // GG: the sun's strip in the shadow atlas as last drawn (x, y, w, h; a cascade a w / count slice)
 static XMFLOAT3 gg_sunL = XMFLOAT3(0, 1, 0);
 // GG: the object SUNSHADOW_AT last found between a point and the sun, and what the sun's caster gather did with it the next
 // time it ran: the cascades it went into, or why none (0 cast, 1 too small, 2 far-cascade cull, 3 outside every cascade, 4
@@ -8312,6 +8313,7 @@ void UpdatePerFrameData(
 					gg_sunCascadeVP[c] = matrixArray[matrixCounter - cascade_count + c];
 				gg_sunCascadeDedicated = (uint32_t)vis.scene->character_dedicated_shadows.size();
 				gg_sunL = light.direction;
+				gg_sunRect[0] = shadow_rect.x; gg_sunRect[1] = shadow_rect.y; gg_sunRect[2] = shadow_rect.w; gg_sunRect[3] = shadow_rect.h;
 			}
 
 			if (light.IsCastingShadow() && (!GG_LocalShadowBudgetActive() || shadow_rect.w > 0))
@@ -22908,6 +22910,11 @@ void GG_SkyMap_UpdateRegion(const uint16_t* const* levels, uint32_t mips, uint32
 // GG: where a world point falls in the sun's cascades as last drawn, and what stands between it and the sun (the harness's
 // SUNSHADOW_AT): each cascade's shadow map position (the shader takes the first one holding the point), the first object a
 // ray toward the sun meets, its distance from the camera, its draw distance, whether it casts and its size
+// GG: the shadow atlas (depth) saved as last drawn, for a look at what a cascade holds (harness SUNSHADOW_DUMP)
+bool GG_SaveShadowAtlas(const char* path)
+{
+	return path != nullptr && shadowMapAtlas.IsValid() && wi::helper::saveTextureToFile(shadowMapAtlas, path);
+}
 void GG_SunShadowAt(float x, float y, float z, char* out, size_t size)
 {
 	if (out == nullptr || size == 0) return;
@@ -22929,9 +22936,12 @@ void GG_SunShadowAt(float x, float y, float z, char* out, size_t size)
 		const float u = s.x * 0.5f + 0.5f, v = s.y * -0.5f + 0.5f;
 		const bool bIn = u >= 0 && u <= 1 && v >= 0 && v <= 1 && s.z >= 0 && s.z <= 1;
 		if (bIn && first < 0) first = (int)c;
-		add(" c%u=%s(%.3f,%.3f,%.4f)", c, bIn ? "in" : "out", u, v, s.z);
+		// the share the lighting takes from the next cascade instead (its edge fade: the outer tenth of the box each side)
+		const float fade = std::max(std::max(wi::math::saturate(std::abs(s.x) - 0.8f), wi::math::saturate(std::abs(s.y) - 0.8f)),
+			wi::math::saturate(std::abs(s.z * 2 - 1) - 0.8f)) * 5.0f;
+		add(" c%u=%s(%.3f,%.3f,%.4f fade=%.2f)", c, bIn ? "in" : "out", u, v, s.z, std::min(fade, 1.0f));
 	}
-	add(" used=%d L=(%.3f,%.3f,%.3f)", first, gg_sunL.x, gg_sunL.y, gg_sunL.z);
+	add(" used=%d L=(%.3f,%.3f,%.3f) rect=%d,%d,%d,%d", first, gg_sunL.x, gg_sunL.y, gg_sunL.z, gg_sunRect[0], gg_sunRect[1], gg_sunRect[2], gg_sunRect[3]);
 	const wi::scene::Scene& scene = wi::scene::GetScene();
 	const XMVECTOR L = XMVector3Normalize(XMLoadFloat3(&gg_sunL));
 	const wi::primitive::Ray ray(XMVectorAdd(P, XMVectorScale(L, 5.0f)), L, 0, 200000.0f);
