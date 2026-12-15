@@ -6255,6 +6255,22 @@ void UpdateVisibility(Visibility& vis)
 						{
 							occlusion_result.occlusionQueries[vis.scene->queryheap_idx] = vis.scene->queryAllocator.fetch_add(1); // allocate new occlusion query from heap
 							occlusion_result.gg_culled_at_query[vis.scene->queryheap_idx] = occluded; // GGMAX BR-0046 instrument
+							// GG: gg_occlusion_sc_min_px (wiScene.h): the box's bounding sphere at its nearest point, in pixels of
+							// the internal resolution; too small, an occluded object takes no second chance this frame
+							bool gg_small = false;
+							if (wi::scene::gg_occlusion_sc_min_px > 0)
+							{
+								const XMFLOAT3& gg_eye = vis.camera->Eye;
+								const float gg_dx = std::max({ aabb._min.x - gg_eye.x, gg_eye.x - aabb._max.x, 0.0f });
+								const float gg_dy = std::max({ aabb._min.y - gg_eye.y, gg_eye.y - aabb._max.y, 0.0f });
+								const float gg_dz = std::max({ aabb._min.z - gg_eye.z, gg_eye.z - aabb._max.z, 0.0f });
+								const float gg_dist = std::sqrt(gg_dx * gg_dx + gg_dy * gg_dy + gg_dz * gg_dz);
+								const float gg_height = vis.camera->height > 0 ? vis.camera->height : 1080.0f;
+								const float gg_px = aabb.getRadius() / std::max(gg_dist, 0.001f) * 0.5f * gg_height / std::tan(0.5f * vis.camera->fov);
+								gg_small = gg_px < wi::scene::gg_occlusion_sc_min_px;
+							}
+							occlusion_result.gg_sc_small = gg_small;
+							occlusion_result.gg_small_at_query[vis.scene->queryheap_idx] = occluded && gg_small; // GG instrument
 						}
 					}
 				}
@@ -11808,6 +11824,15 @@ void DrawScene(
 				const Scene::OcclusionResult& gg_occ = vis.scene->occlusion_results_objects[instanceIndex];
 				if (!gg_occ.IsOccluded() || gg_occ.occlusionQueries[vis.scene->queryheap_idx] < 0)
 					continue;
+				if (gg_occ.gg_sc_small)
+				{
+					// GG: too small on screen for a second chance (gg_occlusion_sc_min_px, wiScene.h; set with its query)
+					if (wi::scene::gg_occlusion_instrument)
+					{
+						wi::scene::gg_occlusion_sc_small.fetch_add(1, std::memory_order_relaxed);
+					}
+					continue;
+				}
 			}
 			else if (occlusion && vis.scene->occlusion_results_objects[instanceIndex].IsOccluded())
 			{

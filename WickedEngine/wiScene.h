@@ -116,12 +116,19 @@ namespace wi::scene
 	// GGMAX BR-0056: No-Occlusion Radius (world units, 0 = off). An object whose bounding box comes within this
 	// distance of the camera is never occlusion culled (and asks for no query).
 	extern float gg_occlusion_near_radius;
+	// GG: Second Chance only for an object whose bounding sphere, at its box's nearest point, spans at least this
+	// many pixels of the internal resolution on screen (0 = every object, as Lee's). A far small object culled a
+	// frame late pops in by a few pixels for that frame, and the predicated draws are what Second Chance costs: at
+	// Hanoi's street 8,400 a frame, 2.9 ms of GPU skipped or not (2026-12-15); harness SET_OCCLUSIONSC
+	extern float gg_occlusion_sc_min_px;
 	// GGMAX BR-0056 instruments: objects queued for a second-chance draw (per pass, CPU side), objects kept by
 	// the near radius - counted only while gg_occlusion_instrument is on. gg_occlusion_force_all = test only:
 	// every object that takes an occlusion query reads occluded (the positive control - with Second Chance the frame
 	// must still be complete; set in the visibility job, wiRenderer.cpp).
 	extern std::atomic<uint32_t> gg_occlusion_second_chance_draws;
 	extern std::atomic<uint32_t> gg_occlusion_near_kept;
+	extern std::atomic<uint32_t> gg_occlusion_sc_small; // GG: objects gg_occlusion_sc_min_px left out (per pass, CPU side)
+	extern std::atomic<uint32_t> gg_occlusion_pops_small; // GG: the pops among them (culled, too small, its own query visible)
 	extern bool gg_occlusion_force_all;
 	// GGMAX BR-0056 test only: second-chance draws predicated the WRONG way round (drawn when the query found nothing) -
 	// proves the GPU honours each object's predicate (a visible object must then vanish).
@@ -435,6 +442,10 @@ namespace wi::scene
 			uint32_t occlusionHistory = ~0u;
 			// GGMAX BR-0046 instrument: was the object culled in the frame this query slot was issued?
 			bool gg_culled_at_query[wi::graphics::GraphicsDevice::GetBufferCount()] = {};
+			// GG: too small on screen for Second Chance this frame (gg_occlusion_sc_min_px; read only with this frame's query),
+			// and the instrument's: culled and too small in the frame this query slot was issued
+			bool gg_sc_small = false;
+			bool gg_small_at_query[wi::graphics::GraphicsDevice::GetBufferCount()] = {};
 
 			bool IsOccluded() const
 			{

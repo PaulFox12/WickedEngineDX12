@@ -276,6 +276,9 @@ namespace wi::scene
 	bool gg_occlusion_instrument = false;              // GGMAX BR-0046: set by the harness (OCCLUSION_POPS)
 	bool gg_occlusion_second_chance = true;            // GGMAX BR-0056, see wiScene.h (Lee's game pushes a per-level value; ours on, the user 2026-11-30)
 	float gg_occlusion_near_radius = 0.0f;             // GGMAX BR-0056, see wiScene.h
+	float gg_occlusion_sc_min_px = 0.0f;               // GG, see wiScene.h
+	std::atomic<uint32_t> gg_occlusion_sc_small{ 0 };  // GG instrument, see wiScene.h
+	std::atomic<uint32_t> gg_occlusion_pops_small{ 0 }; // GG instrument, see wiScene.h
 	std::atomic<uint32_t> gg_occlusion_second_chance_draws{ 0 }; // GGMAX BR-0056 instrument
 	std::atomic<uint32_t> gg_occlusion_near_kept{ 0 };           // GGMAX BR-0056 instrument
 	bool gg_occlusion_force_all = false;               // GGMAX BR-0056: harness positive control only
@@ -6364,6 +6367,10 @@ namespace wi::scene
 						if (gg_occlusion_instrument && occlusion_result.gg_culled_at_query[queryheap_idx])
 						{
 							gg_occlusion_pops.fetch_add(1, std::memory_order_relaxed); // GGMAX BR-0046 instrument
+							if (occlusion_result.gg_small_at_query[queryheap_idx])
+							{
+								gg_occlusion_pops_small.fetch_add(1, std::memory_order_relaxed); // GG: left to pop by gg_occlusion_sc_min_px
+							}
 						}
 					}
 				}
@@ -6374,6 +6381,7 @@ namespace wi::scene
 			}
 			occlusion_result.occlusionQueries[queryheap_idx] = -1; // invalidate query
 			occlusion_result.gg_culled_at_query[queryheap_idx] = false; // GGMAX BR-0046 instrument
+			occlusion_result.gg_small_at_query[queryheap_idx] = false; // GG instrument
 
 			const LayerComponent* layer = layers.GetComponent(entity);
 			uint32_t layerMask;
