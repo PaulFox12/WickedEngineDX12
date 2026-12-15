@@ -10696,6 +10696,8 @@ void DrawVolumeLights(
 
 			if (!light.IsVolumetricsEnabled())
 				continue;
+			if (gg_volumelights_skip & (1u << type))
+				continue; // GG: drawn into another target (gg_sun_volumetric_own)
 
 			switch (type)
 			{
@@ -22790,6 +22792,13 @@ bool gg_volumetric_extra = false;
 // flickered with the camera still (2026-12-12: 35 pixels of a far cable span at the night street, 0 with the mask off;
 // harness SET_GLOWOWNTARGET 0 draws it with the beams as before)
 bool gg_volumetric_extra_own_target = true;
+// GG: the sun's volumetric light (the shafts, Lua SetSunVolumetrics) drawn into the own target with GameGuru's draw and added
+// before FSR's opaque-only copy, so FSR averages it, the lamps' beams staying reactive after it (#263: the shafts flickered along
+// the tree crowns under FSR, shown unaveraged with the beams); off as before. DrawVolumeLights leaves out the light types whose
+// bit is set in gg_volumelights_skip (1 << LightComponent::type)
+// (on since 2026-12-15: 3,799 and 5,743 flickering pixels as before, 2 and 3 in the own target, hazy at 17:00 facing the sun)
+bool gg_sun_volumetric_own = true;
+uint32_t gg_volumelights_skip = 0;
 // GG: the half resolution particles tested against each 2x2 block's nearest depth (and composited by it): at the farthest, the
 // default before, a telephone wire a pixel across in front of a smoke marker's smoke was missing from the block and the smoke
 // was laid over it (the user's run 2671); the cost is smoke missing in a gap a pixel or two wide between near things

@@ -2892,15 +2892,21 @@ namespace wi
 			vp.height = (float)rtVolumetricLights.GetDesc().height;
 			device->BindViewports(1, &vp, cmd);
 
+			// GG: the own target below is added before FSR's opaque-only copy, when the beams are added after it
+			const bool gg_own_target_ok = wi::renderer::gg_volumetric_before_fsr_reactive
+				&& getFSR2Enabled() && fsr2Resources.IsValid()
+				&& (wi::renderer::gg_fsr_prealpha_after_meshes || wi::renderer::gg_fsr_prealpha_after_shafts)
+				&& rtVolumetricExtra.IsValid() && rtVolumetricExtraTemporal[0].IsValid() && rtVolumetricExtraTemporal[1].IsValid();
+			// GG: the sun's volumetric light drawn there too (gg_sun_volumetric_own, #263), left out of the beams' target
+			const bool gg_sun_own = wi::renderer::gg_sun_volumetric_own && gg_own_target_ok;
+			wi::renderer::gg_volumelights_skip = gg_sun_own ? (1u << LightComponent::DIRECTIONAL) : 0u;
 			wi::renderer::DrawVolumeLights(visibility_main, cmd);
+			wi::renderer::gg_volumelights_skip = 0u;
 
 			// GG: GameGuru's draw (the city's glow in the fog) with the beams, or in its own target below when the beams are
 			// added after FSR's opaque-only copy (gg_volumetric_extra_own_target): there it is added before the copy
 			const bool gg_extra = wi::renderer::gg_volumetric_extra && customDraw_Volumetrics != nullptr && camera != nullptr;
-			const bool gg_extra_own = gg_extra && wi::renderer::gg_volumetric_extra_own_target && wi::renderer::gg_volumetric_before_fsr_reactive
-				&& getFSR2Enabled() && fsr2Resources.IsValid()
-				&& (wi::renderer::gg_fsr_prealpha_after_meshes || wi::renderer::gg_fsr_prealpha_after_shafts)
-				&& rtVolumetricExtra.IsValid() && rtVolumetricExtraTemporal[0].IsValid() && rtVolumetricExtraTemporal[1].IsValid();
+			const bool gg_extra_own = gg_extra && wi::renderer::gg_volumetric_extra_own_target && gg_own_target_ok;
 			if (gg_extra && !gg_extra_own)
 			{
 				customDraw_Volumetrics(*camera, &depthBuffer_Copy, rtVolumetricLights.GetDesc().width, rtVolumetricLights.GetDesc().height, cmd);
@@ -2908,14 +2914,21 @@ namespace wi
 
 			device->RenderPassEnd(cmd);
 
-			if (gg_extra_own)
+			if (gg_extra_own || gg_sun_own)
 			{
 				RenderPassImage rpExtra[] = {
 					RenderPassImage::RenderTarget(&rtVolumetricExtra, RenderPassImage::LoadOp::CLEAR),
 				};
 				device->RenderPassBegin(rpExtra, arraysize(rpExtra), cmd);
 				device->BindViewports(1, &vp, cmd);
-				customDraw_Volumetrics(*camera, &depthBuffer_Copy, rtVolumetricExtra.GetDesc().width, rtVolumetricExtra.GetDesc().height, cmd);
+				if (gg_sun_own)
+				{
+					wi::renderer::gg_volumelights_skip = ~(1u << LightComponent::DIRECTIONAL);
+					wi::renderer::DrawVolumeLights(visibility_main, cmd);
+					wi::renderer::gg_volumelights_skip = 0u;
+				}
+				if (gg_extra_own)
+					customDraw_Volumetrics(*camera, &depthBuffer_Copy, rtVolumetricExtra.GetDesc().width, rtVolumetricExtra.GetDesc().height, cmd);
 				device->RenderPassEnd(cmd);
 			}
 
@@ -2944,7 +2957,7 @@ namespace wi
 				gg_volumetricHistoryValid = false;
 			}
 			// GG: the own target averaged the same way
-			if (gg_extra_own && wi::renderer::gg_volumetric_temporal && gg_jittered)
+			if ((gg_extra_own || gg_sun_own) && wi::renderer::gg_volumetric_temporal && gg_jittered)
 			{
 				gg_volumetricExtraTemporalIndex = 1 - gg_volumetricExtraTemporalIndex;
 				wi::renderer::GG_VolumetricTemporal(rtVolumetricExtra, rtVolumetricExtraTemporal[1 - gg_volumetricExtraTemporalIndex],
@@ -2955,7 +2968,7 @@ namespace wi
 			{
 				gg_volumetricExtraHistoryValid = false;
 			}
-			gg_volumetricExtraDrawn = gg_extra_own;
+			gg_volumetricExtraDrawn = gg_extra_own || gg_sun_own;
 
 			wi::profiler::EndRange(range);
 		}

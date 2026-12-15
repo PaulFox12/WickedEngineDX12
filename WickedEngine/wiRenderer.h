@@ -1362,6 +1362,10 @@ namespace wi::renderer
 	extern bool gg_volumetric_extra;
 	// GG: that draw in a target of its own, added before FSR's opaque-only copy, when the beams are added after it
 	extern bool gg_volumetric_extra_own_target;
+	// GG: the sun's volumetric light in the own target, added before FSR's opaque-only copy (#263); the light types
+	// DrawVolumeLights leaves out (1 << type)
+	extern bool gg_sun_volumetric_own;
+	extern uint32_t gg_volumelights_skip;
 	// GG: the half resolution particles tested against each 2x2 block's nearest depth, so a thin wire in front keeps them behind it
 	extern bool gg_particle_half_nearest;
 	// GG: a spot light's beam drawn into a cone mesh wide enough for its angle (on by default): Wicked's scale covers half
