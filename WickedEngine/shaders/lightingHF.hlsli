@@ -494,7 +494,7 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 		{
 			// GGMAX 2026-12-09: a wide spot drawn as a light-aligned centre map + 4 rim maps (wiRenderer.cpp
 			// gg_spot_rim_shadow_deg) - same feathered compare, on the map that covers this direction.
-			light_color *= shadow_spot_rim_feathered(light, surface.P);
+			light_color *= lerp((half3)1, (half3)shadow_spot_rim_feathered(light, surface.P), light.GetColor().a); // GG: with the shadow's fade, as below
 		}
 		else
 		{

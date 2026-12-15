@@ -302,6 +302,7 @@ namespace wi::renderer
 	// The far plane is already the light range. A/B: harness SET_SHADOW_RES spotnear <value>. Default -0.01 (range / 100) since
 	// 2026-12-09 for Lee's manual test; stock / DX11 = 0.1.
 	extern float gg_spot_shadow_near;
+	extern float gg_spot_shadow_near_cap; // GG: the fraction mode's cap in units (harness SET_SHADOWLEVER nearcap)
 	// GGMAX 2026-12-09 (Lee: "I love the RIM idea"): a SPOT whose FULL cone is wider than this many degrees draws its shadow
 	// into a light-aligned centre map (90 deg, on the light's axis) + 4 rim maps (the forward halves of the 4 side faces),
 	// packed in one 3N x N strip, instead of ONE perspective map whose FOV = the cone. 0 = off = stock single map (DX11).
