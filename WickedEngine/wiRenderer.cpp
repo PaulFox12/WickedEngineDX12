@@ -23327,6 +23327,7 @@ namespace gg_ffx
 	static std::string status = "not used yet";
 	static uint64_t frames = 0;
 	static int last_path = 0; // the temporal FSR's last frame: 0 none yet, 1 AMD's DLL, 2 the FSR 2.1 shaders
+	static const char* range_name = "FSR 3.1"; // the profiler's name for the DLL's frame, by the upscaler it gave
 
 	static bool Load()
 	{
@@ -23409,6 +23410,7 @@ namespace gg_ffx
 		query.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
 		fnQuery(&context, &query.header);
 		const char* version_name = query.versionName;
+		range_name = (version_name && version_name[0] == '4') ? "FSR 4" : "FSR 3.1";
 		status = std::string("AMD FidelityFX upscaler ") + (version_name ? version_name : "(version unknown)") + ", " +
 			std::to_string(render.x) + "x" + std::to_string(render.y) + " to " + std::to_string(display.x) + "x" + std::to_string(display.y);
 		wi::backlog::post("GGMAX FSR: " + status);
@@ -23514,7 +23516,7 @@ static bool GG_Postprocess_FSR_SDK(
 	gg_ffx::last_path = 1;
 
 	device->EventBegin("Postprocess_FSR_SDK", cmd);
-	auto range = wi::profiler::BeginRangeGPU("Postprocess_FSR2", cmd);
+	auto range = wi::profiler::BeginRangeGPU(gg_ffx::range_name, cmd);
 
 	// the reactive mask from the scene before and after its transparents, as the FSR 2.1 shaders made it
 	const bool gg_reactive = gg_fsr_reactive_scale > 0;
@@ -23636,7 +23638,7 @@ void Postprocess_FSR2(
 		return;
 	using namespace fsr2;
 	device->EventBegin("Postprocess_FSR2", cmd);
-	auto range = wi::profiler::BeginRangeGPU("Postprocess_FSR2", cmd);
+	auto range = wi::profiler::BeginRangeGPU("FSR 2.1 (fallback)", cmd); // GGMAX: named apart from AMD's DLL (FSR 3.1)
 
 	struct Fsr2SpdConstants
 	{
