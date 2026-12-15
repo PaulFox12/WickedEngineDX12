@@ -502,6 +502,16 @@ float gg_shadow_fade_band = 1300.0f;
 // once where that cascade starts (950 units); it fades out over this many world units past the start instead, dithered
 // (1600 at first, gone at 65 m; 0 the old cut; Lua SetSunShadowFade, harness SET_SUNSHADOWFADE)
 float gg_sun_small_fade_band = 1600.0f;
+// GG: the sun's far cascades (the fourth and fifth, 7,500 to 30,000 and on, the sun's cascade_distances) take no object
+// at all with the far-cascade cull: on DX11 GameGuru's terrain drew itself into them, on DX12 the terrain is Wicked chunk
+// objects and the cull left them out too, so every surface past 7,500 units went unshadowed and a building's shade popped in
+// as it crossed into the third cascade (the user's run 2639: "a skyscraper gained AO"). 0 as that; 1 the terrain's chunks
+// cast into them (DX11's far terrain shadows); 2 also objects at least gg_sun_far_caster_size across in two directions (the
+// buildings) in the fourth, dissolving over the last gg_sun_far_fade_band of it (harness SET_SUNFARCASTERS)
+int gg_sun_far_casters = 0;
+float gg_sun_far_caster_size = 600.0f;
+float gg_sun_far_fade_band = 6000.0f;
+std::atomic<unsigned int> gg_dbg_sun_far_casters{ 0 }; // the casters the far cascades took last frame (terrain and objects)
 std::atomic<unsigned int> gg_dbg_shadow_fading{ 0 };
 std::atomic<unsigned long long> gg_dbg_transparent_shadow_frames{ 0 };
 
@@ -11318,6 +11328,7 @@ void DrawShadowmaps(
 			// GGMAX 2.28: per-frame caster count — the executed-check for gg_shadow_caster_extrude.
 			gg_dbg_shadow_casters.store(0, std::memory_order_relaxed);
 			gg_dbg_shadow_fading.store(0, std::memory_order_relaxed);   // GGMAX 3.108
+			gg_dbg_sun_far_casters.store(0, std::memory_order_relaxed);
 			gg_dbg_sun_lowres_bias_draws.store(0, std::memory_order_relaxed);   // GGMAX BR-0040
 			gg_shadow_texel_skipped = 0;
 
@@ -11384,8 +11395,34 @@ void DrawShadowmaps(
 								const uint32_t sun_cascade = cascade - ggDedicatedCount;
 								if (sun_cascade >= 3)
 								{
-									ggFarCulled = ggFarCulled || (ggCensus && !gg_terrain_chunk && shcams[cascade].frustum.CheckBoxFast(aabb));
-									continue; // far cascades -> terrain-only shadows
+									// GG: the terrain (and with 2 the large objects, the fourth cascade only) cast here (gg_sun_far_casters)
+									bool ggFarKeep = gg_sun_far_casters >= 1 && gg_terrain_chunk;
+									if (!ggFarKeep && gg_sun_far_casters >= 2 && sun_cascade == 3 && !gg_terrain_chunk)
+									{
+										const float sx = aabb._max.x - aabb._min.x;
+										const float sy = aabb._max.y - aabb._min.y;
+										const float sz = aabb._max.z - aabb._min.z;
+										const float s = gg_sun_far_caster_size;
+										if ((sx >= s ? 1 : 0) + (sy >= s ? 1 : 0) + (sz >= s ? 1 : 0) >= 2)
+										{
+											ggFarKeep = true;
+											if (gg_sun_far_fade_band > 0 && light.cascade_distances.size() > 3)
+											{
+												const float t = (std::sqrt(distanceSq) - (light.cascade_distances[3] - gg_sun_far_fade_band)) / gg_sun_far_fade_band;
+												if (t >= 1.0f)
+													ggFarKeep = false;
+												else if (t > 0.0f)
+													ggSmallFade = std::max(ggSmallFade, t * t * (3.0f - 2.0f * t));
+											}
+										}
+									}
+									if (!ggFarKeep)
+									{
+										ggFarCulled = ggFarCulled || (ggCensus && !gg_terrain_chunk && shcams[cascade].frustum.CheckBoxFast(aabb));
+										continue; // far cascades -> terrain-only shadows
+									}
+									if (shcams[cascade].frustum.CheckBoxFast(aabb))
+										gg_dbg_sun_far_casters.fetch_add(1, std::memory_order_relaxed);
 								}
 								if (sun_cascade == 2)
 								{

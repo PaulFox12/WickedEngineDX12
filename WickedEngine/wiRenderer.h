@@ -342,6 +342,10 @@ namespace wi::renderer
 	extern float gg_shadow_fade_band;
 	// GG: the world units a small sun caster's shadow fades out over past the sun's third cascade's start (0 the old cut)
 	extern float gg_sun_small_fade_band;
+	extern int gg_sun_far_casters; // GG: 0 the sun's far cascades empty, 1 the terrain, 2 and the large objects in the fourth
+	extern float gg_sun_far_caster_size;
+	extern float gg_sun_far_fade_band;
+	extern std::atomic<unsigned int> gg_dbg_sun_far_casters;
 	// GG: the sun's shadow caster census (off until asked: harness SHADOW_CENSUS) and its last gather as text
 	extern bool gg_shadow_census;
 	void GetSunShadowCensus(std::string& out);
