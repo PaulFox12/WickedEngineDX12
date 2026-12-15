@@ -274,7 +274,7 @@ namespace wi::scene
 	std::atomic<uint32_t> gg_occlusion_pops{ 0 };      // GGMAX BR-0046 instrument
 	std::atomic<uint32_t> gg_occlusion_culls{ 0 };     // GGMAX BR-0046 instrument
 	bool gg_occlusion_instrument = false;              // GGMAX BR-0046: set by the harness (OCCLUSION_POPS)
-	bool gg_occlusion_second_chance = true;            // GGMAX BR-0056, see wiScene.h (Lee's game pushes a per-level value; ours on, the user 2026-11-30)
+	bool gg_occlusion_second_chance = false;           // GGMAX BR-0056, see wiScene.h (Lee's game pushes a per-level value; ours off, the user 2026-12-15: on from 2026-11-30, it cost 2.2-2.9 ms of GPU at Hanoi's street; looked at again before shipping if the GPU has room, with gg_occlusion_sc_min_px 16)
 	float gg_occlusion_near_radius = 0.0f;             // GGMAX BR-0056, see wiScene.h
 	float gg_occlusion_sc_min_px = 0.0f;               // GG, see wiScene.h
 	std::atomic<uint32_t> gg_occlusion_sc_small{ 0 };  // GG instrument, see wiScene.h
