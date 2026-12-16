@@ -1254,6 +1254,7 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 				// water fills its pores, darker by its own amount; the coat is set after the material's own, below
 				gg_wetcoat = gg_wetresp;
 				surface.roughness = lerp(surface.roughness, surface.roughness * 0.7, gg_wetresp.x);
+				surface.N = normalize(lerp(surface.N, normalize(input.nor), 0.8 * gg_puddle));	// #257: a puddle's water fills the ground's bumps
 			}
 			else
 #endif // CLEARCOAT
@@ -1269,7 +1270,7 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 				}
 			}
 			surface.albedo *= 1 - gg_wetresp.y;
-			surface.albedo *= 1 - 0.3 * gg_puddle;	// #257: the water's depth darkens the ground under it
+			surface.albedo *= 1 - 0.55 * gg_puddle;	// #257: the water's depth darkens the ground under it
 		}
 	}
 #endif // OBJECTSHADER_USE_NORMAL && !PREPASS
