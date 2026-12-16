@@ -777,6 +777,11 @@ float (*gg_particle_skyseen)(float x, float y, float z) = nullptr;
 bool gg_particle_skyvis = true;
 bool gg_weapon_skyvis = true;
 bool gg_tree_skyvis = true; // on by default since the user's look (2026-12-15)
+// GG: #284's half resolution share taken up to full resolution by depth, for the trees and the AO (1), or plain bilinear (0,
+// as before). Made for a leaf's share mixed with the sky's behind it along every edge (the forest turning at overcast noon,
+// 2026-12-15: 22-25% more change left after the line-up with the trees' share on); it took none of that away (17.40 against
+// 17.36) and cost 0.13 ms (night5, 2026-12-16), so off until a look says otherwise (harness SET_SKYVISUPSAMPLE)
+int gg_skyvis_upsample = 0;
 float gg_weapon_skyvis_drop = 20.0f;
 float gg_local_light_ceiling = 0.0f;
 int gg_skyvis_debug = 0;
@@ -7757,7 +7762,9 @@ void UpdatePerFrameData(
 	frameCB.gg_local_light_ceiling = std::max(0.0f, gg_local_light_ceiling);
 	// GG: GameGuru's tree shaders read no AO: with their switch on they take the share of the sky seen as the AO does
 	frameCB.gg_tree_skyvis_index = -1;
-	frameCB.gg_tree_skyvis_look = uint32_t(XMConvertFloatToHalf(std::max(0.0f, gg_skyvis_strength))) |
+	// the strength's sign bit (never set: it is 0 or more) asks for the plain bilinear fetch as before (gg_skyvis_upsample 0)
+	frameCB.gg_tree_skyvis_look = (uint32_t(XMConvertFloatToHalf(std::max(0.0f, gg_skyvis_strength))) & 0x7FFFu) |
+		(gg_skyvis_upsample != 0 ? 0u : 0x8000u) |
 		(uint32_t(XMConvertFloatToHalf(wi::math::saturate(gg_skyvis_bounce))) << 16u);
 	if (gg_tree_skyvis && ggSkyVisHalf.IsValid() && ggSkyVisHalfFrame + 1 >= device->GetFrameCount())
 		frameCB.gg_tree_skyvis_index = device->GetDescriptorIndex(&ggSkyVisHalf, SubresourceType::SRV);
@@ -23136,7 +23143,7 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 	cb.ggsky_height.w = 250.0f; // a point is under cover where the map stands over it by more than this (about 6 m)
 	// from 4 m out, each step 35% farther, pushed a texel and a half out of the pixel's own building
 	cb.ggsky_march = XMFLOAT4(157.0f, std::max(gg_skyvis_reach, 200.0f), 1.35f, ggSkyMapHeight.z * 1.5f);
-	cb.ggsky_look = XMFLOAT4(gg_skyvis_strength, gg_skyvis_bounce, 0, 0);
+	cb.ggsky_look = XMFLOAT4(gg_skyvis_strength, gg_skyvis_bounce, 0, gg_skyvis_upsample != 0 ? 1.0f : 0.0f);
 	cb.ggsky_resolution = XMUINT2(halfWidth, halfHeight);
 	cb.ggsky_resolution_rcp = XMFLOAT2(1.0f / (float)halfWidth, 1.0f / (float)halfHeight);
 	cb.ggsky_map_index = device->GetDescriptorIndex(&ggSkyMap, SubresourceType::SRV);

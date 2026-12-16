@@ -283,7 +283,34 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	if (DTid.x >= dim.x || DTid.y >= dim.y)
 		return;
 	const float2 uv = (DTid.xy + 0.5) / float2(dim);
-	const float seen = bindless_textures_float[descriptor_index(ggsky_half_index)].SampleLevel(sampler_linear_clamp, uv, 0);
+	float seen = bindless_textures_float[descriptor_index(ggsky_half_index)].SampleLevel(sampler_linear_clamp, uv, 0);
+	[branch]
+	if (ggsky_look.w > 0 && GetCamera().texture_lineardepth_index >= 0)
+	{
+		// the four nearest half resolution texels, each weighted by how near the depth it was made at (its full resolution pixel
+		// in the middle) is to this pixel's: a share is never taken across an edge, from the sky or a wall behind
+		uint2 hdim;
+		bindless_textures_float[descriptor_index(ggsky_half_index)].GetDimensions(hdim.x, hdim.y);
+		const float2 hpos = uv * hdim - 0.5;
+		const float2 base = floor(hpos);
+		const float2 f = hpos - base;
+		const float d0 = texture_lineardepth.SampleLevel(sampler_point_clamp, uv, 0);
+		float sum = 0, wsum = 0, best = 1, bestd = 1e9;
+		[unroll]
+		for (uint k = 0; k < 4; ++k)
+		{
+			const float2 o = float2(k & 1, k >> 1);
+			const float2 tuv = (clamp(base + o, 0, float2(hdim) - 1) + 0.5) / float2(hdim);
+			const float s = bindless_textures_float[descriptor_index(ggsky_half_index)].SampleLevel(sampler_point_clamp, tuv, 0);
+			const float dd = abs(texture_lineardepth.SampleLevel(sampler_point_clamp, tuv, 0) - d0);
+			const float bw = (o.x > 0 ? f.x : 1 - f.x) * (o.y > 0 ? f.y : 1 - f.y);
+			const float w = bw * saturate(1 - dd / max(d0 * 0.02, 1e-6));
+			sum += s * w;
+			wsum += w;
+			if (dd < bestd) { bestd = dd; best = s; }
+		}
+		seen = wsum > 1e-4 ? sum / wsum : best;
+	}
 	// the strength as a power, so above 1 it darkens further without going below black (a lerp past 1 did, 2026-12-10)
 	const float kept = pow(saturate(seen + (1 - seen) * ggsky_look.y), max(ggsky_look.x, 0));
 	ao[DTid.xy] = ggsky_debug == 1 ? kept : ao[DTid.xy] * kept;
