@@ -28,6 +28,59 @@ StructuredBuffer<float4> hairGGShapes : register(t5);
 Texture2D<uint> texHairGrassEdge : register(t6);
 
 // true when p lies inside one of count shapes from shape first on
+// GG: 1 when p is inside one of the shapes' boxes, 2 inside only a circle, 0 in none
+uint GGInKillShape(float3 p, uint first, uint count)
+{
+	uint kind = 0;
+	for (uint i = 0; i < count; ++i)
+	{
+		const float4 c = hairGGShapes[(first + i) * GG_HAIR_SHAPE_FLOAT4S];
+		const float4 h = hairGGShapes[(first + i) * GG_HAIR_SHAPE_FLOAT4S + 1];
+		const float3 d = p - c.xyz;
+		if (h.x < 0)
+		{
+			// a circle kills within half.z when it has a flattened ring round it (GGBendRing), else within its radius
+			const float gg_kr = h.z > 0 ? h.z : -h.x;
+			if (dot(d.xz, d.xz) <= gg_kr * gg_kr && abs(d.y) <= h.y)
+				kind = 2;
+			continue;
+		}
+		const float3 local = float3(d.x * c.w - d.z * h.w, d.y, d.x * h.w + d.z * c.w);
+		if (all(abs(local) <= h.xyz))
+			return 1;
+	}
+	return kind;
+}
+
+// GG: the flattened ring round a kill circle (SetProjectedDecalGrass's bend): between its kill radius (half.z) and its radius
+// a strand lies along the ground, pointing out from the centre, flat over the ring's inner half and rising to standing at its
+// edge. Answers how far it leans (0 not in a ring, 1 flat) and the way out on x and z in dir
+float GGBendRing(float3 p, uint first, uint count, out float2 dir)
+{
+	float lean = 0;
+	dir = float2(1, 0);
+	for (uint i = 0; i < count; ++i)
+	{
+		const float4 c = hairGGShapes[(first + i) * GG_HAIR_SHAPE_FLOAT4S];
+		const float4 h = hairGGShapes[(first + i) * GG_HAIR_SHAPE_FLOAT4S + 1];
+		if (h.x >= 0 || h.z <= 0)
+			continue;
+		const float3 d = p - c.xyz;
+		const float r = -h.x;
+		const float dd = dot(d.xz, d.xz);
+		if (dd > r * r || dd <= h.z * h.z || abs(d.y) > h.y)
+			continue;
+		const float dist = sqrt(dd);
+		const float l = saturate((r - dist) / max((r - h.z) * 0.5, 0.001));
+		if (l > lean)
+		{
+			lean = l;
+			dir = d.xz / max(dist, 0.001);
+		}
+	}
+	return lean;
+}
+
 bool GGInShape(float3 p, uint first, uint count)
 {
 	for (uint i = 0; i < count; ++i)
@@ -139,6 +192,11 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 	half3 tangent = normalize(mul(half3(hemispherepoint_cos(rng.next_float(), rng.next_float()).xy, 0), get_tangentspace(target)));
 	half3 binormal = cross(target, tangent);
 	half strand_length = attribute_at_bary(length0, length1, length2, bary);
+	// GG: a strand hidden by a kill box keeps its length here for its simulation (HAIR_FLAG_GG_HIDDEN_SIM)
+	half gg_hidden_length = 0;
+	// GG: in a kill circle's flattened ring: how far the strand leans (0 none, 1 flat) and the way it points on x and z
+	half gg_ring = 0;
+	float2 gg_ring_dir = float2(1, 0);
 	
 	const uint currentFrame = uint(noise_gradient_3D(position * xHairUniformity) * 1000) % xHairAtlasRectCount;
 	const HairParticleAtlasRect atlas_rect = xHairAtlasRects[currentFrame];
@@ -272,11 +330,31 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 		}
 
 		// GG kill shapes (SetGrassKillBox, SetProjectedDecalGrass): a strand rooted inside one is not drawn, and
-		// neither is its shadow
+		// neither is its shadow. Inside a box (a vehicle's hull) it is still simulated while hidden
+		// (HAIR_FLAG_GG_HIDDEN_SIM), so the capsule round the hull keeps it pressed and it comes back lying down
 		[branch]
-		if (strand_length > 0 && xHairGGKillCount > 0u && GGInShape(base, xHairGGShapeOffset, xHairGGKillCount))
+		if (strand_length > 0 && xHairGGKillCount > 0u)
 		{
-			strand_length = 0;
+			const uint gg_kill = GGInKillShape(base, xHairGGShapeOffset, xHairGGKillCount);
+			if (gg_kill != 0u)
+			{
+				if (gg_kill == 1u && (xHairFlags & HAIR_FLAG_GG_HIDDEN_SIM))
+				{
+					gg_hidden_length = strand_length;
+				}
+				strand_length = 0;
+			}
+			else
+			{
+				// a blast's flattened ring: each strand turned up to 20 degrees off the straight line out, so it doesn't look combed
+				gg_ring = GGBendRing(base, xHairGGShapeOffset, xHairGGKillCount, gg_ring_dir);
+				if (gg_ring > 0)
+				{
+					const float gg_turn = ((DTid.x * 2654435761u >> 8) / 16777215.0 - 0.5) * 0.7;
+					const float gg_s = sin(gg_turn), gg_c = cos(gg_turn);
+					gg_ring_dir = float2(gg_ring_dir.x * gg_c - gg_ring_dir.y * gg_s, gg_ring_dir.x * gg_s + gg_ring_dir.y * gg_c);
+				}
+			}
 		}
 	}
 
@@ -374,6 +452,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 	// GG: a strand of no length (a cell without grass, flattened, too steep, out of its height band or killed) is
 	// left out of the draw rather than drawn as empty quads in every pass
 	const bool visible = (strand_length > 0 || (xHairFlags & HAIR_FLAG_GG_DRAW_EMPTY)) && !distance_culled && !gg_lod_dropped && GetCamera().frustum.intersects(sphere);
+	// GG: hidden by a kill box but simulated (not appended to the draw, its ray tracing positions zeroed)
+	const bool gg_sim_hidden = !visible && gg_hidden_length > 0 && !distance_culled && !gg_lod_dropped && GetCamera().frustum.intersects(sphere);
 		
 	// Optimization: reduce to 1 atomic operation per wave
 	const uint waveAppendCount = WaveActiveCountBits(visible);
@@ -414,10 +494,10 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 	// GGMAX 1.94 probe: normally a culled strand returns here and writes NO vertex slots, so its
 	// slots keep whatever was last written into them. With ALWAYSWRITE set every strand writes
 	// every frame, which is the discriminator for whether unwritten slots are the corruption.
-	if (!visible && !regenerate_frame && !(xHairFlags & HAIR_FLAG_GG_DEBUG_ALWAYSWRITE))
+	if (!visible && !gg_sim_hidden && !regenerate_frame && !(xHairFlags & HAIR_FLAG_GG_DEBUG_ALWAYSWRITE))
 		return;
 
-	half len = lerp(1, rng.next_float(), saturate(xHairRandomness)) * strand_length;
+	half len = lerp(1, rng.next_float(), saturate(xHairRandomness)) * (gg_sim_hidden ? gg_hidden_length : strand_length);
 	len *= gg_length;
 	len *= atlas_rect.size;
 	len /= (half)xHairSegmentCount;
@@ -499,7 +579,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 			// flicker was the dropped NonUniformResourceIndex annotation at the PS sample — see
 			// GGMAX 1.96 in hairparticleHF.hlsli.
 			
-			if (distance_culled)
+			if (distance_culled || gg_sim_hidden)
 			{
 				position = 0; // We can only zero out for raytracing geometry to keep correct prevpos swapping motion vectors!
 			}
@@ -636,6 +716,18 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 			}
 		}
 
+		// GG: a strand in a blast's flattened ring lies along the ground, about 8 degrees up, pointing out from the blast, every
+		// frame for as long as the circle lasts (GGBendRing); a little of the wind still moves it
+		[branch]
+		if (gg_ring > 0)
+		{
+			float3 gg_out = float3(gg_ring_dir.x, 0, gg_ring_dir.y);
+			gg_out -= boneAxis * dot(gg_out, boneAxis);
+			gg_out = normalize(gg_out + boneAxis * 0.14);
+			to_tail = normalize(lerp(to_tail, gg_out, gg_ring * 0.92));
+			tail_next = base + to_tail * boneLength;
+		}
+
 		// Don't allow tail to go below the axis plane:
 		float below_plane = plane_point_distance(base, boneAxis, tail_next);
 		if (below_plane < 0)
@@ -719,7 +811,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 			// see the corrected comment at the root-vertex write above and GGMAX 1.96 in
 			// hairparticleHF.hlsli for the real fix (dropped NonUniform annotation).
 			
-				if (distance_culled)
+				if (distance_culled || gg_sim_hidden)
 				{
 					position = 0; // We can only zero out for raytracing geometry to keep correct prevpos swapping motion vectors!
 				}

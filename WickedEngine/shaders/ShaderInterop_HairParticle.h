@@ -70,6 +70,9 @@ enum HAIR_FLAGS
 	// GG: strands of no length drawn too, as empty quads, as stock Wicked does; without it they are left out of the draw.
 	// For measuring only: harness SET_GRASSEMPTY 1
 	HAIR_FLAG_GG_DRAW_EMPTY = 1 << 12,
+	// GG: a strand hidden by a kill box (not a kill circle) is still simulated, not drawn, so a collider keeps it pressed
+	// while it is hidden. Harness SET_GRASSHIDDENSIM 0|1
+	HAIR_FLAG_GG_HIDDEN_SIM = 1 << 13,
 	// GGMAX 1.95b: bits 16-23 of xHairFlags carry (forcedType+1); non-zero forces EVERY pixel's
 	// texture lookup to that type — a "FREEZE_TEXTURE for each k". The bisector for the two
 	// worlds above: if some forced type k churns while the others are clean, type k's texture
@@ -102,8 +105,9 @@ struct HairParticleAtlasRect
 // paint cell holds exactly one type, and the surviving sets are disjoint with union exactly
 // "strands on painted cells".
 // GG kill shape, two float4: centre.xyz and the cos of its yaw, then half.xyz along its own axes and the sin of its
-// yaw; half.x below 0 is a circle of radius -half.x and half height half.y. A local point is (d.x c - d.z s, d.y,
-// d.x s + d.z c) for d = p - centre, the turn GameGuru's flat areas and an object's angle Y use
+// yaw; half.x below 0 is a circle of radius -half.x and half height half.y, which kills within half.z when that is over 0
+// and flattens the grass between half.z and its radius (a blast's ring, SetProjectedDecalGrass's bend). A local point is
+// (d.x c - d.z s, d.y, d.x s + d.z c) for d = p - centre, the turn GameGuru's flat areas and an object's angle Y use
 #define GG_HAIR_SHAPE_FLOAT4S 2
 
 #define GG_HAIR_MAX_GRASS_TYPES 88

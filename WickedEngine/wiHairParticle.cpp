@@ -49,6 +49,10 @@ namespace wi
 	static_assert(offsetof(HairParticleCB, xHairAtlasRects) % 16 == 0, "the hair constants' atlas array must start a 16-byte row");
 	// GG: draw strands of no length as empty quads, as stock Wicked does (HAIR_FLAG_GG_DRAW_EMPTY); for measuring only
 	bool gg_grass_draw_empty = false;
+	// GG: a strand hidden by a kill box (SetGrassKillBox, a vehicle's hull) is still simulated, so the capsule round the
+	// hull (SetGrassCollider) keeps it pressed and it comes back behind the vehicle lying down (HAIR_FLAG_GG_HIDDEN_SIM);
+	// false as before: frozen while hidden, it came back standing and the vehicle's back pressed it. Harness SET_GRASSHIDDENSIM
+	bool gg_grass_hidden_sim = true;
 
 	// GGMAX 1.49b: grass strand LOD (GG grass systems only; character hair untouched).
 	// DEFAULT ON since 2026-07-27 — user-confirmed in a game-mode walk (with the game-side
@@ -704,6 +708,7 @@ namespace wi
 			hcb.xHairGGSubsurface = hair.grass_type != 0 ? gg_grass_subsurface : 1.0f;
 			hcb.xHairGGDirect = hair.grass_type != 0 ? gg_grass_direct : 1.0f;
 			if (gg_grass_draw_empty) hcb.xHairFlags |= HAIR_FLAG_GG_DRAW_EMPTY;
+			if (gg_grass_hidden_sim) hcb.xHairFlags |= HAIR_FLAG_GG_HIDDEN_SIM;
 
 			// GGMAX 1.49b: grass strand LOD. Zeroed hcb (= disabled) unless the knob is on
 			// AND this is a GG grass system — upstream/character hair never decimates.
