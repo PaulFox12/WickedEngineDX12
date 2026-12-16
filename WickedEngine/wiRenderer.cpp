@@ -7643,6 +7643,26 @@ void UpdatePerFrameData(
 	frameCB.delta_time = dt * GetGameSpeed();
 	frameCB.time_previous = frameCB.time;
 	frameCB.time += frameCB.delta_time;
+	{
+		// GG (#81): the sway phases, whole turns at 20 pi for every multiple the shaders take (1, 0.8, 1.2, 1.5)
+		const double gg_turns = 62.83185307179586;
+		auto gg_sway = [&](float& phase, float& prev, float speed)
+		{
+			speed = std::isfinite(speed) ? std::max(0.0f, speed) : 0.0f;
+			if (gg_sway_phase_accum != 0)
+			{
+				prev = std::isfinite(phase) ? phase : 0.0f;
+				phase = (float)std::fmod((double)prev + (double)speed * (double)frameCB.delta_time, gg_turns);
+			}
+			else
+			{
+				prev = (float)std::fmod((double)frameCB.time_previous * speed, gg_turns);
+				phase = (float)std::fmod((double)frameCB.time * speed, gg_turns);
+			}
+		};
+		gg_sway(gg_grass_sway_phase, gg_grass_sway_phase_prev, scene.weather.windSpeed);
+		gg_sway(gg_tree_sway_phase, gg_tree_sway_phase_prev, gg_tree_sway_speed);
+	}
 	frameCB.frame_count = (uint)device->GetFrameCount();
 	frameCB.blue_noise_phase = (frameCB.frame_count & 0xFF) * 1.6180339887f;
 
@@ -8963,6 +8983,10 @@ void UpdateRenderData(
 			device->BindComputeShader(&shaders[CSTYPE_WIND], cmd);
 			device->BindUAV(&textures[TEXTYPE_3D_WIND], 0, cmd);
 			device->BindUAV(&textures[TEXTYPE_3D_WIND_PREV], 1, cmd);
+			GGWindPush gg_wind_push = {};
+			gg_wind_push.phase = gg_grass_sway_phase;   // GG (#81)
+			gg_wind_push.phase_prev = gg_grass_sway_phase_prev;
+			device->PushConstants(&gg_wind_push, sizeof(gg_wind_push), cmd);
 			const TextureDesc& desc = textures[TEXTYPE_3D_WIND].GetDesc();
 			device->Dispatch(desc.width / 8, desc.height / 8, desc.depth / 8, cmd);
 		}
@@ -22849,6 +22873,15 @@ uint32_t gg_volumelights_skip = 0;
 // default before, a telephone wire a pixel across in front of a smoke marker's smoke was missing from the block and the smoke
 // was laid over it (the user's run 2671); the cost is smoke missing in a gap a pixel or two wide between near things
 bool gg_particle_half_nearest = true;
+// GG (#81): the grass's wind and GameGuru's trees sway by a phase added up frame by frame (speed x the frame's time), as
+// Lee's entity trees do since 2026-11-05: time x speed, as before, made every blade and tree rush through its sway for as
+// long as a script eased the wind speed (a speed change of s moved the phase by the game's time x s); 0 = as before
+int gg_sway_phase_accum = 1;
+float gg_tree_sway_speed = 0.0f;
+float gg_tree_sway_phase = 0.0f;
+float gg_tree_sway_phase_prev = 0.0f;
+float gg_grass_sway_phase = 0.0f;
+float gg_grass_sway_phase_prev = 0.0f;
 bool gg_volumetric_cone_fit = true;
 bool gg_dots_after_upscale = true;
 int gg_dots_route_this_frame = 0;

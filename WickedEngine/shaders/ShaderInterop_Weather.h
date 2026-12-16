@@ -347,6 +347,15 @@ struct alignas(16) ShaderWind
 	float gg_object_amplitude;   // sway size in world units (Tree Wind Modifier x 70)
 };
 
+// GG (#81): the wind volume's sway phase now and last frame (wiRenderer's gg_grass_sway_phase), pushed to windCS
+struct GGWindPush
+{
+	float phase;
+	float phase_prev;
+	float padding0;
+	float padding1;
+};
+
 struct alignas(16) ShaderOcean
 {
 	float4 water_color;

@@ -1373,6 +1373,14 @@ namespace wi::renderer
 	extern uint32_t gg_volumelights_skip;
 	// GG: the half resolution particles tested against each 2x2 block's nearest depth, so a thin wire in front keeps them behind it
 	extern bool gg_particle_half_nearest;
+	// GG (#81): the grass's and GameGuru's trees' sway phases, added up frame by frame (1, default) or time x speed as before
+	// (0); GameGuru sets its trees' sway speed and reads their phases for its tree constants
+	extern int gg_sway_phase_accum;
+	extern float gg_tree_sway_speed;
+	extern float gg_tree_sway_phase;
+	extern float gg_tree_sway_phase_prev;
+	extern float gg_grass_sway_phase;
+	extern float gg_grass_sway_phase_prev;
 	// GG: a spot light's beam drawn into a cone mesh wide enough for its angle (on by default): Wicked's scale covers half
 	// angles to 45 degrees, and a wider beam was cut along the mesh's sides in straight lines from its tip
 	extern bool gg_volumetric_cone_fit;
