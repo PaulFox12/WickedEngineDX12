@@ -11892,7 +11892,7 @@ void DrawShadowmaps(
 				}
 			}
 
-			if (predicationRequest && light.occlusionquery >= 0)
+			if (predicationRequest && !ggFillThis && light.occlusionquery >= 0) // GG: a cached map must be complete
 			{
 				device->PredicationBegin(
 					&vis.scene->queryPredicationBuffer,
@@ -12001,7 +12001,7 @@ void DrawShadowmaps(
 				customDraw_ShadowMapLocal(&shcam.frustum, cmd);
 			}
 
-			if (predicationRequest && light.occlusionquery >= 0)
+			if (predicationRequest && !ggFillThis && light.occlusionquery >= 0) // GG: a cached map must be complete
 			{
 				device->PredicationEnd(cmd);
 			}
