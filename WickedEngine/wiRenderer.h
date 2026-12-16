@@ -1356,6 +1356,11 @@ namespace wi::renderer
 	extern bool gg_volumetric_temporal;
 	extern float gg_volumetric_temporal_blend;
 	extern float gg_volumetric_upsample_share;
+	// GG: with nothing averaging the volumetric target (no jitter: FSR and the TAA off) it is blurred by depth before it is laid
+	// on the scene: the city glow's still dither showed as a fixed crosshatch through the lit fog, doubled by the upsample
+	// (2, the wide kernel, by default; 1 the narrow one, 0 off; the depth difference in world units past which a sample is left out, 2000)
+	extern int gg_volumetric_unaveraged_blur;
+	extern float gg_volumetric_unaveraged_blur_depth;
 	extern bool gg_fsr_prealpha_after_shafts;
 	// GG: FSR's opaque-only copy taken after the transparent meshes, so their blended parts (a lamp's lens) aren't reactive
 	// (#282; off by default)

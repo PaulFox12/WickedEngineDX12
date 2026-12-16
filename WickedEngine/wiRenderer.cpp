@@ -22850,6 +22850,8 @@ static constexpr uint32_t GG_HDRPROBE_LUMINANCE_OFFSET = GG_HDRPROBE_SLOTS * 16;
 bool gg_volumetric_temporal = true;
 float gg_volumetric_temporal_blend = 0.9f;
 float gg_volumetric_upsample_share = 0.05f;
+int gg_volumetric_unaveraged_blur = 2;
+float gg_volumetric_unaveraged_blur_depth = 2000.0f;
 bool gg_fsr_prealpha_after_shafts = true;
 // GG: the copy taken later still, after the transparent meshes (#282): a lamp's blended lens, or glass, then is not marked
 // reactive, so FSR averages it like the opaque scene instead of showing its jittered edge raw each frame; the particles,

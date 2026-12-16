@@ -2956,6 +2956,16 @@ namespace wi
 			{
 				gg_volumetricHistoryValid = false;
 			}
+			// GG: with nothing averaging it (no jitter) blurred by depth, as the upscaler's history smooths it otherwise: the city
+			// glow's dither stands still there (DistantLightManager) and showed as a fixed crosshatch through the lit fog
+			gg_volumetricBlurred = false;
+			if (!gg_volumetricHistoryValid && wi::renderer::gg_volumetric_unaveraged_blur > 0 && gg_extra && !gg_extra_own
+				&& rtVolumetricLightsTemporal[0].IsValid() && rtVolumetricLightsTemporal[1].IsValid())
+			{
+				wi::renderer::Postprocess_Blur_Bilateral(rtVolumetricLights, rtLinearDepth, rtVolumetricLightsTemporal[0], rtVolumetricLightsTemporal[1], cmd,
+					1.0f / std::max(wi::renderer::gg_volumetric_unaveraged_blur_depth, 1.0f), -1, -1, wi::renderer::gg_volumetric_unaveraged_blur > 1);
+				gg_volumetricBlurred = true;
+			}
 			// GG: the own target averaged the same way
 			if ((gg_extra_own || gg_sun_own) && wi::renderer::gg_volumetric_temporal && gg_jittered)
 			{
@@ -3206,7 +3216,7 @@ namespace wi
 		auto gg_contribute_beams = [&]() {
 			device->EventBegin("Contribute Volumetric Lights", cmd);
 			wi::renderer::Postprocess_Upsample_Bilateral(
-				gg_volumetricHistoryValid ? rtVolumetricLightsTemporal[gg_volumetricTemporalIndex] : rtVolumetricLights,
+				gg_volumetricHistoryValid ? rtVolumetricLightsTemporal[gg_volumetricTemporalIndex] : gg_volumetricBlurred ? rtVolumetricLightsTemporal[1] : rtVolumetricLights,
 				rtLinearDepth,
 				rtMain,
 				cmd,
@@ -3621,7 +3631,7 @@ namespace wi
 							device->BindScissorRects(1, &gg_scissor, cmd);
 							device->EventBegin("Volumetric Lights onto the upscaled picture", cmd);
 							wi::renderer::Postprocess_Upsample_Bilateral(
-								gg_volumetricHistoryValid ? rtVolumetricLightsTemporal[gg_volumetricTemporalIndex] : rtVolumetricLights,
+								gg_volumetricHistoryValid ? rtVolumetricLightsTemporal[gg_volumetricTemporalIndex] : gg_volumetricBlurred ? rtVolumetricLightsTemporal[1] : rtVolumetricLights,
 								rtLinearDepth,
 								gg_rtShaftsDisplay[2],
 								cmd,
@@ -3649,7 +3659,7 @@ namespace wi
 						{
 							device->EventBegin("Contribute Volumetric Lights (after FSR)", cmd);
 							wi::renderer::Postprocess_Upsample_Bilateral(
-								gg_volumetricHistoryValid ? rtVolumetricLightsTemporal[gg_volumetricTemporalIndex] : rtVolumetricLights,
+								gg_volumetricHistoryValid ? rtVolumetricLightsTemporal[gg_volumetricTemporalIndex] : gg_volumetricBlurred ? rtVolumetricLightsTemporal[1] : rtVolumetricLights,
 								rtLinearDepth,
 								rtFSR[0],
 								cmd,
