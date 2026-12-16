@@ -2278,16 +2278,19 @@ namespace wi::scene
 			CPU = 1 << 0,
 			GPU = 1 << 1,
 			CAPSULE_SHADOW = 1 << 2,
+			GG_HAIR_ONLY = 1 << 3, // GG: a GPU collider only the grass (the hair simulation) takes, not emitted particles (#99)
 		};
 		uint32_t _flags = CPU;
 
 		constexpr void SetCPUEnabled(bool value = true) { if (value) { _flags |= CPU; } else { _flags &= ~CPU; } }
 		constexpr void SetGPUEnabled(bool value = true) { if (value) { _flags |= GPU; } else { _flags &= ~GPU; } }
 		constexpr void SetCapsuleShadowEnabled(bool value = true) { if (value) { _flags |= CAPSULE_SHADOW; } else { _flags &= ~CAPSULE_SHADOW; } }
+		constexpr void SetGGHairOnly(bool value = true) { if (value) { _flags |= GG_HAIR_ONLY; } else { _flags &= ~GG_HAIR_ONLY; } }
 
 		constexpr bool IsCPUEnabled() const { return _flags & CPU; }
 		constexpr bool IsGPUEnabled() const { return _flags & GPU; }
 		constexpr bool IsCapsuleShadowEnabled() const { return _flags & CAPSULE_SHADOW; }
+		constexpr bool IsGGHairOnly() const { return _flags & GG_HAIR_ONLY; }
 
 		enum class Shape
 		{

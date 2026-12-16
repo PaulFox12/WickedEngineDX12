@@ -126,9 +126,11 @@ void main(uint3 DTid : SV_DispatchThreadID, uint Gid : SV_GroupIndex)
 				const float range = entity.GetRange();
 				const uint type = entity.GetType();
 
+				// GG: a collider marked for the grass alone (#99, a vehicle's capsule) leaves the particles be
+				const bool gg_hair_only = entity.GetFlags() & ENTITY_FLAG_COLLIDER_GG_HAIR_ONLY;
 				if (type == ENTITY_TYPE_COLLIDER_CAPSULE)
 				{
-					if (colliders_disabled)
+					if (colliders_disabled || gg_hair_only)
 						continue;
 					float3 A = entity.position;
 					float3 B = entity.GetColliderTip();
@@ -163,7 +165,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint Gid : SV_GroupIndex)
 						particle.force += entity.GetDirection() * entity.GetGravity() * (1 - saturate(dist / range));
 						break;
 					case ENTITY_TYPE_COLLIDER_SPHERE:
-						if (colliders_disabled)
+						if (colliders_disabled || gg_hair_only)
 							break;
 						dist = dist - range - particleSize;
 						if (dist < 0)

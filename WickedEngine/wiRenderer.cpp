@@ -8683,6 +8683,10 @@ void UpdatePerFrameData(
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_CAPSULE_SHADOW_COLLIDER);
 			}
+			if (collider.IsGGHairOnly())
+			{
+				shaderentity.SetFlags(ENTITY_FLAG_COLLIDER_GG_HAIR_ONLY);
+			}
 
 			switch (collider.shape)
 			{
