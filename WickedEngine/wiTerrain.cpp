@@ -3352,6 +3352,8 @@ namespace wi::terrain
 			shader_terrain.gg_dry_boxes = std::min(pb.dry_boxes, 8u);
 			shader_terrain.gg_wet_coat = pb.wet_coat > 0 ? std::max(pb.wet_coat, 0.01f) : 0.0f; // #286
 			shader_terrain.gg_wet_coat_sky = std::max(0.0f, std::min(pb.wet_coat_sky, 1.0f));
+			if (pb.puddle_amount > 0)
+				shader_terrain.gg_puddle = XMFLOAT4(std::min(pb.puddle_amount, 2.0f), 1.0f / std::max(pb.puddle_scale, 20.0f), std::max(0.0f, std::min(pb.puddle_ripples, 1.0f)), 0);
 		}
 
 		// GGMAX: GameGuru's Steep Rock, with its material's index (none, or one without a live material: off)

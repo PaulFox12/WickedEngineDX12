@@ -149,6 +149,10 @@ namespace wi::terrain
 		// wet and the water lies over the ground as a coat, the ground under it keeping its own roughness and bumps
 		float wet_coat = 0;
 		float wet_coat_sky = 1;	// the share of the sky map the coat reflects (1 all; Lua dims it at night, where the map is too bright)
+		// GameGuru's puddles (#257, Lua SetTerrainPuddles): how much (0 off), the patches' size in world units, the rain rings
+		float puddle_amount = 0;
+		float puddle_scale = 300;
+		float puddle_ripples = 0;
 
 		// GameGuru's Steep Rock (the level's DX11 keys), drawn on the chunks by the object shader (ggTerrainRockHF.hlsli):
 		// the rock texture's material, strength (0 off), the slope where it starts and ends, the tile size in world units,

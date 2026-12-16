@@ -79,16 +79,27 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	// The terrain's water coat is worked out here as in the object shader, so SSR traces the water where it lies (#286)
 	float gg_coat = surface.clearcoat.factor;
 	float gg_coat_roughness = surface.clearcoat.roughness;
+	float3 gg_coat_N = surface.clearcoat.N;
 	[branch]
 	if (surface.material.IsGGTerrain())
 	{
-		gg_coat = GetScene().terrain.gg_wet_coat > 0 ? GGTerrainWetResponse(surface.P).x : 0;
+		const float gg_wr = GetScene().terrain.gg_wet_coat > 0 ? GGTerrainWetResponse(surface.P).x : 0;
+		gg_coat = gg_wr;
 		gg_coat_roughness = GetScene().terrain.gg_wet_coat;
+		// #257: a puddle in the coat, as the object shader draws it, so SSR traces the water with its rings
+		const float gg_pd = GGTerrainPuddle(surface.P, surface.facenormal, gg_wr);
+		[branch]
+		if (gg_pd > 0)
+		{
+			gg_coat = max(gg_coat, gg_pd);
+			gg_coat_roughness = lerp(gg_coat_roughness, 0.02, gg_pd);
+			gg_coat_N = normalize(lerp(normalize(surface.facenormal), GGTerrainPuddleNormal(surface.P, surface.facenormal, GetFrame().time), gg_pd));
+		}
 	}
 	[branch]
 	if (gg_coat > 0.5)
 	{
-		output_normal[pixel] = encode_oct(surface.clearcoat.N);
+		output_normal[pixel] = encode_oct(gg_coat_N);
 		output_roughness[pixel] = gg_coat_roughness;
 	}
 	else

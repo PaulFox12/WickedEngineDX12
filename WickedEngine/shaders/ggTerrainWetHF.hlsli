@@ -38,4 +38,77 @@ inline float2 GGTerrainWetResponse(float3 P)
 	return lerp(lerp(gg_r[0], gg_r[1], gg_f.x), lerp(gg_r[2], gg_r[3], gg_f.x), gg_f.y) * gg_amount;
 }
 
+// GGMAX: puddles (#257, Lua SetTerrainPuddles): standing water in patches where the ground is flat and its texture takes water
+// (the wet table's gloss over about 0.3: roads, paths, mud; grass and rock not), more of it the wetter the ground. The patches
+// are two octaves of value noise over the world, cut at a level that falls as the ground soaks; an integer hash, as world
+// coordinates run past 100,000 and a sine hash bands there. wetGloss: GGTerrainWetResponse's x (the gloss times the wetness)
+inline float gg_puddle_hash(int2 c)
+{
+	uint h = (uint)c.x * 0x8da6b343u ^ (uint)c.y * 0xd8163841u;
+	h ^= h >> 13;
+	h *= 0x5bd1e995u;
+	h ^= h >> 15;
+	return (h & 0xFFFFFFu) / 16777215.0;
+}
+inline float gg_puddle_noise(float2 q)
+{
+	const float2 i = floor(q);
+	float2 f = q - i;
+	f = f * f * (3 - 2 * f);
+	const int2 c = (int2)i;
+	return lerp(lerp(gg_puddle_hash(c), gg_puddle_hash(c + int2(1, 0)), f.x), lerp(gg_puddle_hash(c + int2(0, 1)), gg_puddle_hash(c + int2(1, 1)), f.x), f.y);
+}
+inline float GGTerrainPuddle(float3 P, float3 Ngeo, float wetGloss)
+{
+	const ShaderTerrain gg_t = GetScene().terrain;
+	[branch]
+	if (gg_t.gg_puddle.x <= 0 || gg_t.gg_wetness <= 0 || wetGloss <= 0)
+		return 0;
+	const float gg_take = smoothstep(0.25, 0.45, wetGloss / gg_t.gg_wetness);	// the texture's own gloss: does it take water
+	const float gg_flat = smoothstep(0.97, 0.995, normalize(Ngeo).y);
+	const float gg_cover = gg_t.gg_puddle.x * smoothstep(0.25, 1.0, gg_t.gg_wetness);
+	[branch]
+	if (gg_take * gg_flat * gg_cover <= 0)
+		return 0;
+	const float2 gg_q = P.xz * gg_t.gg_puddle.y;
+	const float gg_n = gg_puddle_noise(gg_q) * 0.65 + gg_puddle_noise(gg_q * 2.7 + 17.3) * 0.35;
+	const float gg_level = max(0.30, 0.80 - 0.22 * gg_cover);
+	return smoothstep(gg_level, gg_level + 0.03, gg_n) * gg_take * gg_flat;
+}
+// the rain's rings on a puddle: a drop a cell (about 35 cm) about a second apart, each a ring spreading and fading; the
+// normal tilted by the rings' slope, flat (Ngeo) where there are none
+inline float3 GGTerrainPuddleNormal(float3 P, float3 Ngeo, float time)
+{
+	const float gg_strength = GetScene().terrain.gg_puddle.z;
+	float3 gg_N = normalize(Ngeo);
+	[branch]
+	if (gg_strength <= 0)
+		return gg_N;
+	const float gg_cell = 14.0;
+	const float2 gg_xz = P.xz;
+	const int2 gg_c0 = (int2)floor(gg_xz / gg_cell);
+	float2 gg_g = 0;
+	[unroll]
+	for (int gg_j = -1; gg_j <= 1; gg_j++)
+	{
+		[unroll]
+		for (int gg_i = -1; gg_i <= 1; gg_i++)
+		{
+			const int2 gg_c = gg_c0 + int2(gg_i, gg_j);
+			const float gg_h1 = gg_puddle_hash(gg_c);
+			const float gg_h2 = gg_puddle_hash(gg_c + int2(37, 91));
+			const float gg_h3 = gg_puddle_hash(gg_c + int2(113, 7));
+			const float2 gg_centre = (float2(gg_c) + float2(gg_h1, gg_h2)) * gg_cell;
+			const float gg_age = frac(time * (0.8 + 0.5 * gg_h3) + gg_h3);
+			const float2 gg_d = gg_xz - gg_centre;
+			const float gg_dl = length(gg_d);
+			const float gg_x = gg_dl - gg_age * gg_cell * 1.2;
+			const float gg_w = saturate(1 - abs(gg_x) / 3.0) * (1 - gg_age);
+			gg_g += (gg_dl > 0.01 ? gg_d / gg_dl : 0) * cos(gg_x * 2.1) * gg_w;
+		}
+	}
+	gg_g *= 0.35 * gg_strength;
+	return normalize(gg_N + float3(-gg_g.x, 0, -gg_g.y));
+}
+
 #endif // GG_TERRAIN_WET_HF

@@ -1231,6 +1231,8 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	// gg_wet_buffer) and its bumps smoothed as water fills them; dry inside the dry boxes. Only where the colour is lit (not
 	// the depth prepass). With the coat on (#286, the clear coat permutation) the water goes in the coat instead, below
 	float2 gg_wetcoat = 0;
+	float gg_puddle = 0;	// #257: standing water here (0 none), its normal with the rain's rings
+	float3 gg_puddleN = 0;
 #if defined(OBJECTSHADER_USE_NORMAL) && !defined(PREPASS)
 	[branch]
 	if (GetScene().terrain.gg_wetness > 0 && material.IsGGTerrain())
@@ -1240,6 +1242,10 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 		[branch]
 		if (any(gg_wetresp > 0))
 		{
+			gg_puddle = GGTerrainPuddle(surface.P, input.nor, gg_wetresp.x);
+			[branch]
+			if (gg_puddle > 0)
+				gg_puddleN = GGTerrainPuddleNormal(surface.P, input.nor, GetFrame().time);
 #ifdef CLEARCOAT
 			[branch]
 			if (gg_t.gg_wet_coat > 0)
@@ -1254,8 +1260,16 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 			{
 				surface.roughness = lerp(surface.roughness, 0.05, gg_wetresp.x);
 				surface.N = normalize(lerp(surface.N, normalize(input.nor), gg_wetresp.x * 0.5));
+				// #257: a puddle a near mirror, its rings in the normal
+				[branch]
+				if (gg_puddle > 0)
+				{
+					surface.roughness = lerp(surface.roughness, 0.02, gg_puddle);
+					surface.N = normalize(lerp(surface.N, gg_puddleN, gg_puddle));
+				}
 			}
 			surface.albedo *= 1 - gg_wetresp.y;
+			surface.albedo *= 1 - 0.3 * gg_puddle;	// #257: the water's depth darkens the ground under it
 		}
 	}
 #endif // OBJECTSHADER_USE_NORMAL && !PREPASS
@@ -1391,6 +1405,14 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 		surface.clearcoat.factor = gg_wetcoat.x;
 		surface.clearcoat.roughness = GetScene().terrain.gg_wet_coat;
 		surface.clearcoat.N = normalize(input.nor);
+		// #257: a puddle's water full in the coat, a near mirror with the rain's rings
+		[branch]
+		if (gg_puddle > 0)
+		{
+			surface.clearcoat.factor = max(surface.clearcoat.factor, gg_puddle);
+			surface.clearcoat.roughness = lerp(surface.clearcoat.roughness, 0.02, gg_puddle);
+			surface.clearcoat.N = normalize(lerp(surface.clearcoat.N, gg_puddleN, gg_puddle));
+		}
 		surface.clearcoat_gg_sky = GetScene().terrain.gg_wet_coat_sky;
 		surface.clearcoat_gg_cap = 8; // a lamp's highlight on the water bright but not past what the bloom can take
 	}

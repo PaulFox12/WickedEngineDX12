@@ -65,6 +65,10 @@ struct alignas(16) ShaderTerrain
 	float3 gg_tess_eye;
 	float gg_tess_shadow_offset;	// the tessellated ground moved up by this in the shadow passes only (GameGuru lowers it, its bumps' acne)
 
+	// GGMAX: puddles on the wet ground (#257, ggTerrainWetHF.hlsli GGTerrainPuddle): x how much (0 off), y 1 / the patches'
+	// size, z the rain rings' strength
+	float4 gg_puddle;
+
 	void init()
 	{
 		center_chunk_pos = float3(0, 0, 0);
@@ -97,6 +101,7 @@ struct alignas(16) ShaderTerrain
 		}
 		gg_tess_eye = float3(0, 0, 0);
 		gg_tess_shadow_offset = 0;
+		gg_puddle = float4(0, 0, 0, 0);
 	}
 };
 
