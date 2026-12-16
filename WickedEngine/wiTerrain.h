@@ -153,6 +153,7 @@ namespace wi::terrain
 		float puddle_amount = 0;
 		float puddle_scale = 300;
 		float puddle_ripples = 0;
+		float dry_patches = 0;	// GG: the ground drying in patches (Lua SetTerrainDryPatches), 0 evenly to 1
 
 		// GameGuru's Steep Rock (the level's DX11 keys), drawn on the chunks by the object shader (ggTerrainRockHF.hlsli):
 		// the rock texture's material, strength (0 off), the slope where it starts and ends, the tile size in world units,

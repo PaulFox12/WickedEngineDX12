@@ -2,6 +2,43 @@
 #define GG_TERRAIN_WET_HF
 #include "globals.hlsli"
 
+// GGMAX: puddles (#257, Lua SetTerrainPuddles): standing water in patches where the ground is flat and its texture takes water
+// (the wet table's gloss over about 0.3: roads, paths, mud; grass and rock not), more of it the wetter the ground. The patches
+// are two octaves of value noise over the world, cut at a level that falls as the ground soaks; an integer hash, as world
+// coordinates run past 100,000 and a sine hash bands there. wetGloss: GGTerrainWetResponse's x (the gloss times the wetness)
+inline float gg_puddle_hash(int2 c)
+{
+	uint h = (uint)c.x * 0x8da6b343u ^ (uint)c.y * 0xd8163841u;
+	h ^= h >> 13;
+	h *= 0x5bd1e995u;
+	h ^= h >> 15;
+	return (h & 0xFFFFFFu) / 16777215.0;
+}
+inline float gg_puddle_noise(float2 q)
+{
+	const float2 i = floor(q);
+	float2 f = q - i;
+	f = f * f * (3 - 2 * f);
+	const int2 c = (int2)i;
+	return lerp(lerp(gg_puddle_hash(c), gg_puddle_hash(c + int2(1, 0)), f.x), lerp(gg_puddle_hash(c + int2(0, 1)), gg_puddle_hash(c + int2(1, 1)), f.x), f.y);
+}
+// GGMAX: the puddles' noise at P, two octaves at SetTerrainPuddles' scale: high where water stands longest
+inline float GGTerrainPatchNoise(float3 P)
+{
+	const float2 gg_q = P.xz * GetScene().terrain.gg_puddle.y;
+	return gg_puddle_noise(gg_q) * 0.65 + gg_puddle_noise(gg_q * 2.7 + 17.3) * 0.35;
+}
+// GGMAX: the ground drying in patches (Lua SetTerrainDryPatches, the puddles' w): the wetness at a spot of noise n while the
+// ground as a whole is at wetness w. The noise's middle (0.25 to 0.75, nearly all of it) is spread over the drying: a spot is
+// fully wet until the drying reaches it and dry a quarter of the drying later, so all is wet at w 1 and dry at w 0, and the
+// highest noise (where the puddles stand) dries last
+inline float GGTerrainPatchWet(float n, float w)
+{
+	const float gg_soft = 0.25;
+	const float gg_rank = saturate((n - 0.25) * 2);
+	return saturate((gg_rank + gg_soft - (1 - w) * (1 + gg_soft)) / gg_soft);
+}
+
 // GGMAX: GameGuru's wet ground (SetTerrainWetness) at a point of the terrain, as its DX11 terrain did: by the paint map's
 // value (the four nearest cells blended), how much glossier and how much darker its painted texture gets (the table in
 // gg_wet_buffer) times how wet the ground is; 0 inside the dry boxes and while dry. Shared by the object shader (the wet
@@ -13,6 +50,9 @@ inline float2 GGTerrainWetResponse(float3 P)
 		return 0;
 	ByteAddressBuffer gg_wet = bindless_buffers[descriptor_index(gg_t.gg_wet_buffer)];
 	float gg_amount = gg_t.gg_wetness;
+	[branch]
+	if (gg_t.gg_puddle.w > 0)
+		gg_amount = lerp(gg_amount, GGTerrainPatchWet(GGTerrainPatchNoise(P), gg_t.gg_wetness), gg_t.gg_puddle.w);
 	for (uint gg_b = 0; gg_b < gg_t.gg_dry_boxes; gg_b++)
 	{
 		const float3 gg_min = asfloat(gg_wet.Load3((66 + gg_b * 6) * 4));
@@ -38,41 +78,26 @@ inline float2 GGTerrainWetResponse(float3 P)
 	return lerp(lerp(gg_r[0], gg_r[1], gg_f.x), lerp(gg_r[2], gg_r[3], gg_f.x), gg_f.y) * gg_amount;
 }
 
-// GGMAX: puddles (#257, Lua SetTerrainPuddles): standing water in patches where the ground is flat and its texture takes water
-// (the wet table's gloss over about 0.3: roads, paths, mud; grass and rock not), more of it the wetter the ground. The patches
-// are two octaves of value noise over the world, cut at a level that falls as the ground soaks; an integer hash, as world
-// coordinates run past 100,000 and a sine hash bands there. wetGloss: GGTerrainWetResponse's x (the gloss times the wetness)
-inline float gg_puddle_hash(int2 c)
-{
-	uint h = (uint)c.x * 0x8da6b343u ^ (uint)c.y * 0xd8163841u;
-	h ^= h >> 13;
-	h *= 0x5bd1e995u;
-	h ^= h >> 15;
-	return (h & 0xFFFFFFu) / 16777215.0;
-}
-inline float gg_puddle_noise(float2 q)
-{
-	const float2 i = floor(q);
-	float2 f = q - i;
-	f = f * f * (3 - 2 * f);
-	const int2 c = (int2)i;
-	return lerp(lerp(gg_puddle_hash(c), gg_puddle_hash(c + int2(1, 0)), f.x), lerp(gg_puddle_hash(c + int2(0, 1)), gg_puddle_hash(c + int2(1, 1)), f.x), f.y);
-}
 inline float GGTerrainPuddle(float3 P, float3 Ngeo, float wetGloss)
 {
 	const ShaderTerrain gg_t = GetScene().terrain;
 	[branch]
 	if (gg_t.gg_puddle.x <= 0 || gg_t.gg_wetness <= 0 || wetGloss <= 0)
 		return 0;
-	const float gg_take = smoothstep(0.25, 0.45, wetGloss / gg_t.gg_wetness);	// the texture's own gloss: does it take water
+	const float gg_n = GGTerrainPatchNoise(P);
+	// the ground's wetness here (the drying's patches), so the texture's own gloss comes out of wetGloss: does it take water
+	const float gg_here = lerp(gg_t.gg_wetness, GGTerrainPatchWet(gg_n, gg_t.gg_wetness), gg_t.gg_puddle.w);
+	const float gg_take = smoothstep(0.25, 0.45, wetGloss / max(gg_here, 0.0001));
 	const float gg_flat = smoothstep(0.97, 0.995, normalize(Ngeo).y);
+	// evenly, the puddles cover more as the ground soaks (none under a quarter wet); in patches, as many as when soaked until
+	// the drying reaches them, then shrinking inside the ground still wet, the last going at wetness 0
 	const float gg_cover = gg_t.gg_puddle.x * smoothstep(0.25, 1.0, gg_t.gg_wetness);
+	const float gg_level_even = gg_cover > 0 ? max(0.30, 0.80 - 0.22 * gg_cover) : 2;
+	const float gg_level_patch = max(max(0.30, 0.80 - 0.22 * gg_t.gg_puddle.x), 0.29 + 0.66 * (1 - gg_t.gg_wetness));
+	const float gg_level = lerp(gg_level_even, gg_level_patch, gg_t.gg_puddle.w);
 	[branch]
-	if (gg_take * gg_flat * gg_cover <= 0)
+	if (gg_take * gg_flat <= 0 || gg_level >= 1)
 		return 0;
-	const float2 gg_q = P.xz * gg_t.gg_puddle.y;
-	const float gg_n = gg_puddle_noise(gg_q) * 0.65 + gg_puddle_noise(gg_q * 2.7 + 17.3) * 0.35;
-	const float gg_level = max(0.30, 0.80 - 0.22 * gg_cover);
 	return smoothstep(gg_level, gg_level + 0.03, gg_n) * gg_take * gg_flat;
 }
 // the rain's rings on a puddle: a drop a cell (about 35 cm) about a second apart, each a ring spreading and fading; the

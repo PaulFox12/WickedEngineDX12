@@ -66,7 +66,7 @@ struct alignas(16) ShaderTerrain
 	float gg_tess_shadow_offset;	// the tessellated ground moved up by this in the shadow passes only (GameGuru lowers it, its bumps' acne)
 
 	// GGMAX: puddles on the wet ground (#257, ggTerrainWetHF.hlsli GGTerrainPuddle): x how much (0 off), y 1 / the patches'
-	// size, z the rain rings' strength
+	// size, z the rain rings' strength, w the share of the drying done in patches (SetTerrainDryPatches, GGTerrainPatchWet)
 	float4 gg_puddle;
 
 	void init()
