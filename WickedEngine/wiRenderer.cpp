@@ -784,6 +784,10 @@ bool gg_tree_skyvis = true; // on by default since the user's look (2026-12-15)
 int gg_skyvis_upsample = 0;
 float gg_weapon_skyvis_drop = 20.0f;
 float gg_local_light_ceiling = 0.0f;
+// GG (#41): the rotor wash's lean on wind materials (gg_rotorwash_lean in globals.hlsli): world units at wind weight 1 at the field's
+// point at strength 80 (0 off), and the flutter's share (harness SET_MESHWASH)
+float gg_rotorwash_mesh_lean = 45.0f;
+float gg_rotorwash_mesh_flutter = 0.3f;
 int gg_skyvis_debug = 0;
 int gg_lightview = 0;
 float gg_skyvis_ms = 0;
@@ -7780,6 +7784,7 @@ void UpdatePerFrameData(
 	if (gg_weapon_skyvis && ggSkyVisPoint.IsValid() && ggSkyVisPointFrame + 1 >= device->GetFrameCount())
 		frameCB.gg_weapon_skyvis_index = device->GetDescriptorIndex(&ggSkyVisPoint, SubresourceType::SRV);
 	frameCB.gg_local_light_ceiling = std::max(0.0f, gg_local_light_ceiling);
+	frameCB.gg_rotorwash_mesh = XMFLOAT4(std::max(0.0f, gg_rotorwash_mesh_lean), std::max(0.0f, gg_rotorwash_mesh_flutter), 0, 0);
 	// GG: GameGuru's tree shaders read no AO: with their switch on they take the share of the sky seen as the AO does
 	frameCB.gg_tree_skyvis_index = -1;
 	// the strength's sign bit (never set: it is 0 or more) asks for the plain bilinear fetch as before (gg_skyvis_upsample 0)

@@ -1474,6 +1474,10 @@ struct alignas(16) FrameCB
 	// bounce the AO takes it with, two halves (f32tof16); nothing moves
 	int gg_tree_skyvis_index;
 	uint gg_tree_skyvis_look;
+	// GG (#41): the point force fields (Lua SetRotorWash) lean wind materials (entity plants and trees) away from them as
+	// well as the grass: x the lean in world units at a vertex of wind weight 1 at the field's point at strength 80 (0 off),
+	// y the flutter's share; last, so nothing before moves
+	float4 gg_rotorwash_mesh;
 };
 
 enum SHADERCAMERA_OPTIONS

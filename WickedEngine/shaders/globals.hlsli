@@ -2233,13 +2233,47 @@ float3 gg_object_wind(float3 origin, float weight, float amplitude, bool prev)
 	return (gust * ck + own * sk) * (weight * amplitude * saturate(w * 4.0));
 }
 // origin = the instance's world translation (transformRaw .w column), the same in every caller
+// GG (#41): the point force fields (the rotor wash, Lua SetRotorWash) lean a wind material's object away from them, the more
+// the nearer (the square of its share from the point out to the range) and the stronger (strength 80 the full lean, up to
+// twice that, a pull leaning it in), with a quick flutter; by the object's origin, so the whole plant leans as one, times the
+// vertex's wind weight as the sway is; the previous frame takes this frame's fields (their last places are not kept), so
+// only the flutter has motion vectors; no field, no cost
+float3 gg_rotorwash_lean(float3 origin, bool prev)
+{
+	const float lean = GetFrame().gg_rotorwash_mesh.x;
+	float2 sum = 0;
+	[branch]
+	if (lean > 0 && GetFrame().forces > 0)
+	{
+		const float t = prev ? GetFrame().time_previous : GetFrame().time;
+		const float flutter = 1 + GetFrame().gg_rotorwash_mesh.y * sin(t * 11.0 + origin.x * 0.013 + origin.z * 0.017);
+		for (uint i = forces().first_item(); i < forces().end_item(); ++i)
+		{
+			ShaderEntity entity = load_entity(i);
+			// the packed values read as full floats (the getters' halves can't feed a precise position)
+			if ((entity.type8_flags8_range16 & 0xFF) != ENTITY_TYPE_FORCEFIELD_POINT)
+				continue;
+			const float range = f16tof32(entity.type8_flags8_range16 >> 16u);
+			const float gravity = f16tof32(entity.direction16_coneAngleCos16.y >> 16u);
+			float2 d = origin.xz - entity.position.xz;
+			const float dl = length(d);
+			if (range <= 0 || dl >= range)
+				continue;
+			const float f = 1 - dl / range;
+			d = dl > 1 ? d / dl : float2(1, 0);
+			sum += d * (clamp(-gravity / 80.0, -2, 2) * f * f);
+		}
+		sum *= lean * flutter;
+	}
+	return float3(sum.x, 0, sum.y);
+}
 float3 sample_wind_object(float3 origin, float weight, float amplitude)
 {
-	return gg_object_wind(origin, weight, amplitude, false);
+	return gg_object_wind(origin, weight, amplitude, false) + gg_rotorwash_lean(origin, false) * weight;
 }
 float3 sample_wind_object_prev(float3 origin, float weight, float amplitude)
 {
-	return gg_object_wind(origin, weight, amplitude, true);
+	return gg_object_wind(origin, weight, amplitude, true) + gg_rotorwash_lean(origin, true) * weight;
 }
 float3 gg_instance_origin(ShaderTransform raw)
 {

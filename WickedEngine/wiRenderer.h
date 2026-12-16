@@ -96,6 +96,8 @@ namespace wi::renderer
 	// GG: the most one point or spot light adds to a surface's diffuse colour, scene units after the albedo, 0 none (Lua
 	// SetLocalLightCeiling, the game's end puts it back to 0)
 	extern float gg_local_light_ceiling;
+	extern float gg_rotorwash_mesh_lean; // GG (#41): the rotor wash's lean on wind materials, world units (0 off)
+	extern float gg_rotorwash_mesh_flutter;
 	extern int gg_skyvis_debug;
 	// GG: the lighting broken down by its sources (#293, harness LIGHT_VIEW): 0 the frame as it is; 1-6 one source alone through the
 	// frame's post-process (the sun and lamps, the sky and probes, the same after the AO, SSGI's bounce, the reflections, the glow);
