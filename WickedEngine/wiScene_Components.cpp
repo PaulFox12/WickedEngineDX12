@@ -50,6 +50,9 @@ namespace wi::scene
 	// GG: GameGuru's legacy particle sheets read through their plain view (MaterialComponent::gg_plain_sheets; on by default,
 	// harness SET_PARTICLEPLAINSHEETS 0 for the sRGB view and the shader's per-pixel re-encode, as before 2026-11-06)
 	bool gg_particle_plain_sheets = true;
+	// GG: a layer's spreads turned with the emitter by its rotation alone (on by default; harness SET_PARTICLESPREADTURN 0 for the
+	// turn through the layer's scale as before 2026-12-16, which flattened a wide thin layer's upward spread when it was tilted)
+	bool gg_particle_spread_turn_only = true;
 
 
 	XMFLOAT3 TransformComponent::GetPosition() const

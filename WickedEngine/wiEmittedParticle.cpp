@@ -668,6 +668,7 @@ namespace wi
 		// GG: the sheets put back to their stored values in the shader, unless they are read as stored (gg_particle_plain_sheets)
 		if (gg_reencode_sheet && !wi::scene::gg_particle_plain_sheets) cb.xParticleLocalOptions |= 128;
 		if (gg_reencode_emissive && !wi::scene::gg_particle_plain_sheets) cb.xParticleLocalOptions |= 256;
+		if (wi::scene::gg_particle_spread_turn_only) cb.xParticleLocalOptions |= 512; // GG: the spreads turned by the rotation alone
 		cb.xParticleFadeOutStart = wi::math::Clamp(wpe_filler_1, 0.0f, 0.99f);
 		cb.xParticleMirror = (uint32_t)wi::math::Clamp(wpe_filler_2, 0.0f, 3.0f);
 		cb.xParticleWind = layer_wind;

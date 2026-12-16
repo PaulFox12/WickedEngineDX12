@@ -214,7 +214,21 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	if (xParticleLocalOptions & 1)
 	{
 		const float spreadLength = length(spread);
-		if (spreadLength > 0) spread = normalize(mul((float3x3)worldMatrix, spread)) * spreadLength;
+		[branch]
+		if (xParticleLocalOptions & 512)
+		{
+			// GG: by the emitter's rotation alone: through its scale too, a wide thin layer (a rotor wash's 200 x 2 x 200) lost
+			// nearly all of its upward spread once tilted
+			const float3x3 M = (float3x3)worldMatrix;
+			const float3 ax = normalize(float3(M[0][0], M[1][0], M[2][0]));
+			const float3 ay = normalize(float3(M[0][1], M[1][1], M[2][1]));
+			const float3 az = normalize(float3(M[0][2], M[1][2], M[2][2]));
+			spread = ax * spread.x + ay * spread.y + az * spread.z;
+		}
+		else if (spreadLength > 0)
+		{
+			spread = normalize(mul((float3x3)worldMatrix, spread)) * spreadLength;
+		}
 	}
 	particle.velocity += spread;
 	// GG: a trail along the emitter's path since last frame (the layer's option bit 2): this frame's particles spread back

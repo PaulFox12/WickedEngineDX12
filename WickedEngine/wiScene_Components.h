@@ -18,6 +18,7 @@
 
 namespace wi::scene
 {
+	extern bool gg_particle_spread_turn_only; // GG: a layer's spreads turned by the emitter's rotation alone, not its scale
 	extern bool gg_particle_plain_sheets; // GG: legacy particle sheets read as stored (MaterialComponent::gg_plain_sheets)
 
 	struct NameComponent

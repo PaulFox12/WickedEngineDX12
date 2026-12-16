@@ -120,7 +120,7 @@ CBUFFER(EmittedParticleCB, CBSLOT_OTHER_EMITTEDPARTICLE)
 
 	float		xParticleRandomPosScale;
 	uint		xTotalEmitCount;
-	uint		xParticleLocalOptions;		// GG: bit 32 drawn at half resolution (its depth read at twice the pixel)
+	uint		xParticleLocalOptions;		// GG: bit 32 drawn at half resolution (its depth read at twice the pixel), 512 the spreads turned by the rotation alone
 	float		xParticleFadeOutStart;		// GG: the share of a particle's life it stays fully opaque before fading (the layer's wpe_filler_1)
 
 	// GG: the layer and script controls the DX11 branch had
