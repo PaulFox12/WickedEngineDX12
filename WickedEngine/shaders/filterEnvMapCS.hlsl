@@ -128,7 +128,11 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID)
 		// straight CopyResource of the unfiltered render, so mirror-sharp (roughness 0)
 		// reflections ignore the slider. DX11 had the identical gap.
 		accum.rgb *= push.filterBrightness;
-		output[uint3(DTid.xy, face)] = saturateMediump(accum);
+		accum = saturateMediump(accum);
+		// Pre-round to R11G11B10 (Janos 80aa14c0): the store's own float rounding is implementation defined and some GPUs round
+		//	toward zero (0.99999 -> 0.992). Must match format_rendertarget_envprobe (static_assert in wiRenderer.cpp).
+		accum.rgb = Unpack_R11G11B10_FLOAT(Pack_R11G11B10_FLOAT(accum.rgb));
+		output[uint3(DTid.xy, face)] = accum;
 	}
 
 }

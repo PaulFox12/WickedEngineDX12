@@ -1479,6 +1479,8 @@ struct alignas(16) FrameCB
 	// well as the grass: x the lean in world units at a vertex of wind weight 1 at the field's point at strength 80 (0 off),
 	// y the flutter's share; last, so nothing before moves
 	float4 gg_rotorwash_mesh;
+	// GG: x rough metals' multi-scatter specular energy (Janos's accaa68f, gg_multiscatter: 0 off, 1 on); last, so nothing moves
+	float4 gg_brdf;
 };
 
 enum SHADERCAMERA_OPTIONS

@@ -1405,6 +1405,7 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	{
 		surface.clearcoat.factor = gg_wetcoat.x;
 		surface.clearcoat.roughness = GetScene().terrain.gg_wet_coat;
+		surface.clearcoat.f0 = 0.02;	// water's (an index of 1.33), not lacquer's
 		surface.clearcoat.N = normalize(input.nor);
 		// #257: a puddle's water full in the coat, a near mirror with the rain's rings
 		[branch]

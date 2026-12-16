@@ -43,6 +43,7 @@ struct ClearcoatSurface
 	half factor;
 	half roughness;
 	float3 N;
+	half f0;	// the coat's own reflectance as a dielectric layer (Janos 84de7a80: 0.04, lacquer; GG: 0.02 for water on the ground)
 
 	// computed values:
 	half3 R;
@@ -113,7 +114,8 @@ struct Surface
 	// These will be computed when calling Update():
 	half NdotV;				// cos(angle between normal and view vector)
 	half3 R;				// reflection vector
-	half3 F;				// fresnel term computed from NdotV
+	half3 F;				// fresnel term computed from NdotV, includes multi-scatter compensation
+	half multiscatter;		// GG (Janos accaa68f): 1/E - 1, the specular energy lost to single scattering (E the directional albedo at f0 1), times gg_brdf.x (0 off)
 
 #ifdef SURFACE_LOAD_MIPCONE
 	RayCone raycone;
@@ -184,6 +186,7 @@ struct Surface
 #ifdef CLEARCOAT
 		clearcoat.factor = 0;
 		clearcoat.roughness = 0;
+		clearcoat.f0 = 0.04;
 		clearcoat.N = 0;
 		clearcoat_gg_sky = 1;
 		clearcoat_gg_cap = 65504;
@@ -280,8 +283,12 @@ struct Surface
 		
 #ifdef CARTOON
 		F = F_Schlick(f0, NdotV);
+		multiscatter = 0;
 #else
 		F = EnvBRDFApprox(f0, roughness, NdotV);
+		// Multi-scatter energy compensation: Fdez-Aguero 2019, Turquin 2019 (Janos accaa68f; GG: by gg_brdf.x, 0 off as DX11)
+		multiscatter = (half)GetFrame().gg_brdf.x * (1.0 / EnvBRDFApprox(1, roughness, NdotV).x - 1);
+		F *= 1 + f0 * multiscatter;
 #endif // CARTOON
 
 		R = -reflect(V, N);
@@ -295,9 +302,9 @@ struct Surface
 #ifdef CLEARCOAT
 		float clearcoatNdotV = saturate(dot(clearcoat.N, V) + 1e-5);
 #ifdef CARTOON
-		clearcoat.F = F_Schlick(f0, clearcoatNdotV);
+		clearcoat.F = F_Schlick(clearcoat.f0, clearcoatNdotV);
 #else
-		clearcoat.F = EnvBRDFApprox(f0, clearcoat.roughness, clearcoatNdotV);
+		clearcoat.F = EnvBRDFApprox(clearcoat.f0, clearcoat.roughness, clearcoatNdotV);
 #endif // CARTOON
 		clearcoat.F *= clearcoat.factor;
 		clearcoat.R = -reflect(V, clearcoat.N);

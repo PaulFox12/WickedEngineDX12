@@ -246,6 +246,11 @@ float gg_sun_pcss_cap = 8.0f;
 // highlight, so a thin or far glossy surface (a rotor blade) stops sparkling as it moves under the pixels; the strength (0 off,
 // 1 Tokuyoshi and Kaplanyan's). Into FrameCB's spare gg_fog_height_extra.w. Harness: SET_SPECAA [strength].
 float gg_spec_aa = 0.0f;
+// GG: the specular light a rough surface loses to single scattering given back (Janos's accaa68f, Fdez-Aguero 2019 and Turquin
+// 2019): Fresnel times 1 + f0 (1 / E - 1), E the directional albedo at f0 1; up to +70% on a rough metal, little on a dielectric.
+// 0 off (the default: DX11's look), 1 on, between a blend. Into FrameCB gg_brdf.x. Harness SET_MULTISCATTER, Lua
+// SetSpecularMultiScatter
+float gg_multiscatter = 0.0f;
 
 // GG: the vehicles' boxes a plant's pixels are clipped inside (objectHF.hlsli GGInKillBoxClip), into FrameCB each frame
 static XMFLOAT4 gg_killbox_clip[GG_KILLBOX_CLIP_MAX * 2] = {};
@@ -7785,6 +7790,7 @@ void UpdatePerFrameData(
 		frameCB.gg_weapon_skyvis_index = device->GetDescriptorIndex(&ggSkyVisPoint, SubresourceType::SRV);
 	frameCB.gg_local_light_ceiling = std::max(0.0f, gg_local_light_ceiling);
 	frameCB.gg_rotorwash_mesh = XMFLOAT4(std::max(0.0f, gg_rotorwash_mesh_lean), std::max(0.0f, gg_rotorwash_mesh_flutter), 0, 0);
+	frameCB.gg_brdf = XMFLOAT4(wi::math::saturate(gg_multiscatter), 0, 0, 0);
 	// GG: GameGuru's tree shaders read no AO: with their switch on they take the share of the sky seen as the AO does
 	frameCB.gg_tree_skyvis_index = -1;
 	// the strength's sign bit (never set: it is 0 or more) asks for the plain bilinear fetch as before (gg_skyvis_upsample 0)
@@ -14931,6 +14937,7 @@ void RefreshEnvProbes(const Visibility& vis, CommandList cmd)
 
 			TextureDesc desc = envrenderingColorBuffer_Filtered.GetDesc();
 
+			static_assert(format_rendertarget_envprobe == Format::R11G11B10_FLOAT, "filterEnvMapCS pre-rounds its output with Pack/Unpack_R11G11B10_FLOAT, update it when changing this format");
 			device->BindComputeShader(&shaders[CSTYPE_FILTERENVMAP], cmd);
 
 			int mip_start = desc.mip_levels - 1;
