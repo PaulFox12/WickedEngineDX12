@@ -17,5 +17,6 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	float dy = g_InputDxyz[addr + xOceanDtyAddressOffset].x * sign_correction * xOceanChoppyScale;
 	float dz = g_InputDxyz[addr].x * sign_correction;
 
-	output[DTid.xy] = float4(dx, dy, dz, 1);
+	// GG: the waves scaled live (Lua SetWaterWaves)
+	output[DTid.xy] = float4(float3(dx, dy, dz) * xOceanWaveScale, 1);
 }

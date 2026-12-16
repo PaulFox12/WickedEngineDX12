@@ -69,6 +69,10 @@ namespace wi
 			// otherwise also drives wave size, so you cannot enlarge one without the other.
 			// 1 = stock (ripple size welded to patch_length); <1 = larger ripples.
 			float caustic_scale = 1.0f;
+			// GG: the waves' height and their sideways sway scaled live, no rebuild (Lua SetWaterWaves: a storm's sea
+			// raised over a minute): the displacement map written times this, so the normals, the foam's folding and the
+			// height read back follow. 1 = as the spectrum makes them; the spectrum's own amplitude goes as its square
+			float gg_wave_scale = 1.0f;
 
 			// GG delta 1.23: underwater screen effect (underwaterCS) decoupled from the water
 			// SURFACE colour/alpha, so a designer can keep transparent surface water while still

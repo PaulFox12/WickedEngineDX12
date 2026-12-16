@@ -378,6 +378,7 @@ namespace wi
 		cb.xOceanSurfaceDisplacementTolerance = std::max(1.0f, params.surfaceDisplacementTolerance);
 		cb.xOceanFoamUnitScale = std::max(0.000001f, params.foam_unit_scale);
 		cb.xOceanFoamAmount = std::max(0.0f, params.foam_amount);
+		cb.xOceanWaveScale = std::isfinite(params.gg_wave_scale) ? std::max(0.0f, std::min(8.0f, params.gg_wave_scale)) : 1.0f;
 		cb.xOceanShoreMap = (shoreHeightMap != nullptr && shoreHeightMap->IsValid()) ? shoreMapParams : XMFLOAT4(0, 0, 0, 0);
 		cb.xOceanGeomLodBias = gg_ocean_geomlod;
 		cb.xOceanTintLight = std::max(0.0f, gg_ocean_tintlight);

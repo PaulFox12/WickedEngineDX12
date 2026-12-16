@@ -47,7 +47,7 @@ CBUFFER(OceanCB, CBSLOT_OTHER_OCEAN)
 
 	float xOceanTintProbe;		// GG: wi::gg_ocean_tintprobe (tests): above 0 the water drawn magenta where its light's luminance is over this, green under
 	float xOceanTintProbeMode;	// GG: the light the probe reads: 0 all the diffuse light, 1 the sky's alone, 2 the sun's and lamps' alone
-	float xOceanGGPad1;
+	float xOceanWaveScale;		// GG: wi::Ocean's gg_wave_scale (Lua SetWaterWaves): the waves' height and sway times this, live, no rebuild
 	float xOceanGGPad2;
 };
 
