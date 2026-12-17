@@ -34,6 +34,11 @@
 #include "wiGraphicsDevice_DX12.h" // GGMAX: AMD's FidelityFX upscaler records into the DX12 command list
 #include "gg_ffx/api/include/dx12/ffx_api_dx12.h"
 #include "gg_ffx/upscalers/include/ffx_upscale.h"
+// GGMAX: NVIDIA's DLSS Super Resolution (the DLSS SDK 310.9.16 in C:\DEV\DOWNLOADS, kept out of the tree; nvngx_dlss.dll beside the exe)
+#include "../../../DOWNLOADS/nvidia_dlss/v310.9.16/include/nvsdk_ngx.h"
+#include "../../../DOWNLOADS/nvidia_dlss/v310.9.16/include/nvsdk_ngx_helpers.h"
+#include "../../../DOWNLOADS/nvidia_dlss/v310.9.16/include/nvsdk_ngx_helpers_d3d.h"
+#pragma comment(lib, "C:/DEV/DOWNLOADS/nvidia_dlss/v310.9.16/lib/nvsdk_ngx_s.lib") // the static C runtime's, as Wicked is built
 #include "shaders/uvsphere.hlsli"
 #include "shaders/cone.hlsli"
 
@@ -24149,9 +24154,252 @@ const char* GG_FSR_SdkStatus() { return gg_ffx::status.c_str(); }
 // GGMAX: whether FSR 3.1 by AMD's DLL can run (the DLL loads and gg_fsr_sdk is on); GameGuru picks the FSR 1 upscale and
 // the TAA instead when it can't, never the FSR 2.1 shaders (2026-11-11)
 bool GG_FSR_SdkAvailable() { return gg_fsr_sdk != 0 && gg_ffx::Load(); }
-void GG_FSR_SdkDestroyContext() { gg_ffx::DestroyContext(); gg_ffx::frames = 0; }
+void GG_DLSS_ReleaseForResize();
+void GG_FSR_SdkDestroyContext() { gg_ffx::DestroyContext(); gg_ffx::frames = 0; GG_DLSS_ReleaseForResize(); }
 uint64_t GG_FSR_SdkFrames() { return gg_ffx::frames; }
 int GG_FSR_LastPath() { return gg_ffx::last_path; }
+
+// GGMAX: NVIDIA's DLSS Super Resolution in place of FSR 3.1 on an RTX card (Lua SetDLSS, harness SET_DLSS): the same inputs
+// (the colour before the tone map, the reversed depth, Wicked's velocity, the camera's jitter), the quality mode taken from the
+// render scale (1 DLAA, 0.667 Quality, 0.58 Balanced, 0.5 Performance, 0.333 Ultra Performance: whichever's range holds the
+// render size, nearest its own), the model by gg_dlss_preset (0 auto: NVIDIA's own pick per mode, K on the 20 and 30 series,
+// whose tensor cores pay more for the second transformer; else 10 to 13, J to M). FSR 3.1 runs where DLSS can't
+int gg_dlss_on = 0;
+int gg_dlss_preset = 0;
+int gg_dlss_jitter_flip = 0; // test only (harness SET_DLSS jitter): 1 the x offset's sign turned, 2 the y's, 3 both
+namespace gg_dlss
+{
+	static bool tried = false;
+	static bool available = false;
+	static NVSDK_NGX_Parameter* caps = nullptr;
+	static NVSDK_NGX_Parameter* params = nullptr;
+	static NVSDK_NGX_Handle* feature = nullptr;
+	static XMUINT2 feature_render = {};
+	static XMUINT2 feature_display = {};
+	static int feature_preset = -1;
+	static int feature_mode = -1;
+	static int preset_in_force = 0;
+	static bool older_rtx = false;
+	static uint64_t frames = 0;
+	static std::string status = "not used yet";
+
+	static const char* ModeName(int mode)
+	{
+		switch (mode)
+		{
+		case NVSDK_NGX_PerfQuality_Value_DLAA: return "DLAA";
+		case NVSDK_NGX_PerfQuality_Value_UltraQuality: return "Ultra Quality";
+		case NVSDK_NGX_PerfQuality_Value_MaxQuality: return "Quality";
+		case NVSDK_NGX_PerfQuality_Value_Balanced: return "Balanced";
+		case NVSDK_NGX_PerfQuality_Value_MaxPerf: return "Performance";
+		case NVSDK_NGX_PerfQuality_Value_UltraPerformance: return "Ultra Performance";
+		}
+		return "?";
+	}
+
+	// NGX started on the device and DLSS asked for once; from the main thread (the first SetDLSS or SET_DLSS)
+	static bool Init()
+	{
+		if (tried)
+			return available;
+		tried = true;
+		const ShaderFormat shader_format = device->GetShaderFormat();
+		if (shader_format != ShaderFormat::HLSL6 && shader_format != ShaderFormat::HLSL6_XS)
+		{
+			status = "not the DX12 device";
+			return false;
+		}
+		GraphicsDevice_DX12* dx12 = static_cast<GraphicsDevice_DX12*>(device);
+		ID3D12Device* native = (ID3D12Device*)dx12->GG_GetNativeDevice();
+		wchar_t temp[MAX_PATH] = {};
+		GetTempPathW(MAX_PATH, temp);
+		NVSDK_NGX_Result r = NVSDK_NGX_D3D12_Init_with_ProjectID("8a5c2f3e-7b1d-4e69-9c40-2d6f1a8b3e71", NVSDK_NGX_ENGINE_TYPE_CUSTOM, "GameGuru MAX", temp, native);
+		if (NVSDK_NGX_FAILED(r))
+		{
+			status = "NGX could not start (" + std::to_string((uint32_t)r) + "): not an RTX card, or the driver too old";
+			wi::backlog::post("GGMAX DLSS: " + status, wi::backlog::LogLevel::Warning);
+			return false;
+		}
+		r = NVSDK_NGX_D3D12_GetCapabilityParameters(&caps);
+		int ok = 0, needs_update = 0;
+		if (NVSDK_NGX_SUCCEED(r) && caps != nullptr)
+		{
+			NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_Available, &ok);
+			NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_update);
+		}
+		if (!ok)
+		{
+			status = needs_update ? "DLSS needs a newer driver" : "DLSS not available on this card (or nvngx_dlss.dll missing beside the exe)";
+			wi::backlog::post("GGMAX DLSS: " + status, wi::backlog::LogLevel::Warning);
+			return false;
+		}
+		NVSDK_NGX_D3D12_AllocateParameters(&params);
+		const std::string& name = device->GetAdapterName();
+		older_rtx = name.find("RTX 20") != std::string::npos || name.find("RTX 30") != std::string::npos || name.find("RTX A") != std::string::npos;
+		available = params != nullptr;
+		status = available ? ("DLSS ready on " + name) : "NGX parameters not made";
+		wi::backlog::post("GGMAX DLSS: " + status);
+		return available;
+	}
+
+	// the quality mode whose dynamic range holds the render size, nearest its own optimal size
+	static int PickMode(XMUINT2 render, XMUINT2 display)
+	{
+		if (render.x >= display.x)
+			return NVSDK_NGX_PerfQuality_Value_DLAA;
+		const int modes[5] = { NVSDK_NGX_PerfQuality_Value_UltraQuality, NVSDK_NGX_PerfQuality_Value_MaxQuality, NVSDK_NGX_PerfQuality_Value_Balanced,
+			NVSDK_NGX_PerfQuality_Value_MaxPerf, NVSDK_NGX_PerfQuality_Value_UltraPerformance };
+		int best = NVSDK_NGX_PerfQuality_Value_MaxQuality;
+		int best_gap = INT_MAX;
+		for (int m : modes)
+		{
+			unsigned int ow = 0, oh = 0, maxw = 0, maxh = 0, minw = 0, minh = 0;
+			float sharp = 0;
+			if (NVSDK_NGX_FAILED(NGX_DLSS_GET_OPTIMAL_SETTINGS(caps, display.x, display.y, (NVSDK_NGX_PerfQuality_Value)m, &ow, &oh, &maxw, &maxh, &minw, &minh, &sharp)) || ow == 0)
+				continue;
+			if (render.x < minw || render.x > maxw || render.y < minh || render.y > maxh)
+				continue;
+			const int gap = abs((int)ow - (int)render.x);
+			if (gap < best_gap)
+			{
+				best_gap = gap;
+				best = m;
+			}
+		}
+		return best;
+	}
+
+	static void Release()
+	{
+		if (feature != nullptr)
+		{
+			device->WaitForGPU();
+			NVSDK_NGX_D3D12_ReleaseFeature(feature);
+			feature = nullptr;
+		}
+		frames = 0;
+	}
+
+	static bool EnsureFeature(ID3D12GraphicsCommandList* list, XMUINT2 render, XMUINT2 display)
+	{
+		if (feature != nullptr && feature_render.x == render.x && feature_render.y == render.y && feature_display.x == display.x && feature_display.y == display.y && feature_preset == gg_dlss_preset)
+			return true;
+		if (feature != nullptr)
+		{
+			status = "the feature's size or model is out of date: FSR 3.1 this frame";
+			return false;
+		}
+		const int mode = PickMode(render, display);
+		int preset = gg_dlss_preset;
+		if (preset == 0 && older_rtx)
+			preset = NVSDK_NGX_DLSS_Hint_Render_Preset_K;
+		const char* keys[6] = { NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
+			NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality };
+		for (const char* k : keys)
+			NVSDK_NGX_Parameter_SetUI(params, k, (unsigned int)preset);
+		NVSDK_NGX_DLSS_Create_Params create = {};
+		create.Feature.InWidth = render.x;
+		create.Feature.InHeight = render.y;
+		create.Feature.InTargetWidth = display.x;
+		create.Feature.InTargetHeight = display.y;
+		create.Feature.InPerfQualityValue = (NVSDK_NGX_PerfQuality_Value)mode;
+		// Wicked's colour is HDR before the tone map, its velocity at the render size and without the jitter, its depth reversed
+		create.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+		const NVSDK_NGX_Result r = NGX_D3D12_CREATE_DLSS_EXT(list, 1, 1, &feature, params, &create);
+		if (NVSDK_NGX_FAILED(r) || feature == nullptr)
+		{
+			feature = nullptr;
+			status = "the DLSS feature was not made (" + std::to_string((uint32_t)r) + "): FSR 3.1";
+			wi::backlog::post("GGMAX DLSS: " + status, wi::backlog::LogLevel::Warning);
+			return false;
+		}
+		feature_render = render;
+		feature_display = display;
+		feature_preset = gg_dlss_preset;
+		feature_mode = mode;
+		// NGX can't say which model it took for the default: its documented default per mode (310.9.16's header) stands in
+		preset_in_force = preset != 0 ? preset : (mode == NVSDK_NGX_PerfQuality_Value_MaxPerf ? NVSDK_NGX_DLSS_Hint_Render_Preset_M :
+			(mode == NVSDK_NGX_PerfQuality_Value_UltraPerformance ? NVSDK_NGX_DLSS_Hint_Render_Preset_L : NVSDK_NGX_DLSS_Hint_Render_Preset_K));
+		status = std::string("DLSS ") + ModeName(mode) + ", model " + std::string(1, (char)('A' + preset_in_force - 1)) + (preset == 0 ? " (NVIDIA's default)" : "") + ", " +
+			std::to_string(render.x) + "x" + std::to_string(render.y) + " to " + std::to_string(display.x) + "x" + std::to_string(display.y);
+		wi::backlog::post("GGMAX DLSS: " + status);
+		return true;
+	}
+}
+bool GG_DLSS_Available() { return gg_dlss::Init(); }
+const char* GG_DLSS_Status() { return gg_dlss::status.c_str(); }
+int GG_DLSS_PresetInForce() { return gg_dlss::preset_in_force; }
+void GG_DLSS_ReleaseForResize() { gg_dlss::Release(); }
+// a change of DLSS or its model: the feature let go here, from the main thread (it waits for the GPU)
+void GG_DLSS_Set(int on, int preset)
+{
+	if (preset >= 0) gg_dlss_preset = preset;
+	if (on >= 0) gg_dlss_on = on;
+	if (gg_dlss::feature != nullptr && (gg_dlss_on == 0 || gg_dlss::feature_preset != gg_dlss_preset)) gg_dlss::Release();
+}
+
+// the frame upscaled by DLSS; false (nothing recorded) where it isn't on or can't be, so FSR 3.1 runs
+static bool GG_Postprocess_DLSS(
+	const FSR2Resources& res,
+	const CameraComponent& camera,
+	const Texture& input_post_alpha,
+	const Texture& input_depth,
+	const Texture& input_velocity,
+	const Texture& output,
+	CommandList cmd,
+	float dt
+)
+{
+	if (gg_dlss_on == 0 || !gg_dlss::available)
+		return false;
+	GraphicsDevice_DX12* dx12 = static_cast<GraphicsDevice_DX12*>(device);
+	const XMUINT2 render = XMUINT2((uint32_t)res.fsr2_constants.renderSize[0], (uint32_t)res.fsr2_constants.renderSize[1]);
+	const XMUINT2 display = XMUINT2((uint32_t)res.fsr2_constants.displaySize[0], (uint32_t)res.fsr2_constants.displaySize[1]);
+	ID3D12GraphicsCommandList* list = (ID3D12GraphicsCommandList*)dx12->GG_GetNativeCommandList(cmd);
+	if (render.x == 0 || display.x == 0 || !gg_dlss::EnsureFeature(list, render, display))
+		return false;
+
+	device->EventBegin("Postprocess_DLSS", cmd);
+	auto range = wi::profiler::BeginRangeGPU("DLSS", cmd);
+	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+	NVSDK_NGX_D3D12_DLSS_Eval_Params eval = {};
+	eval.Feature.pInColor = (ID3D12Resource*)dx12->GG_GetNativeResource(&input_post_alpha);
+	eval.Feature.pInOutput = (ID3D12Resource*)dx12->GG_GetNativeResource(&output);
+	eval.pInDepth = (ID3D12Resource*)dx12->GG_GetNativeResource(&input_depth);
+	eval.pInMotionVectors = (ID3D12Resource*)dx12->GG_GetNativeResource(&input_velocity);
+	// the jitter in render pixels and the velocity's scale to pixels, as FSR 3.1 is given them
+	eval.InJitterOffsetX = camera.jitter.x * render.x * 0.5f * ((gg_dlss_jitter_flip & 1) ? -1.0f : 1.0f);
+	eval.InJitterOffsetY = camera.jitter.y * render.y * -0.5f * ((gg_dlss_jitter_flip & 2) ? -1.0f : 1.0f);
+	eval.InRenderSubrectDimensions.Width = render.x;
+	eval.InRenderSubrectDimensions.Height = render.y;
+	eval.InReset = gg_dlss::frames == 0 ? 1 : 0;
+	eval.InMVScaleX = (float)render.x;
+	eval.InMVScaleY = (float)render.y;
+	eval.InPreExposure = 1.0f;
+	eval.InExposureScale = 1.0f;
+	eval.InFrameTimeDeltaInMsec = dt * 1000.0f;
+	const NVSDK_NGX_Result r = NGX_D3D12_EVALUATE_DLSS_EXT(list, gg_dlss::feature, gg_dlss::params, &eval);
+	gg_dlss::frames++;
+	gg_ffx::frames = 0;	// FSR 3.1 starts its history afresh if it takes over again
+	gg_ffx::last_path = 3;
+
+	// NGX set its own descriptor heaps, root signature and pipeline on the command list
+	dx12->GG_ResetCommandListStateAfterNative(cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout), cmd);
+	res.fsr2_constants.frameIndex++;
+	wi::profiler::EndRange(range);
+	device->EventEnd(cmd);
+	if (NVSDK_NGX_FAILED(r))
+	{
+		static bool reported = false;
+		if (!reported)
+		{
+			reported = true;
+			wi::backlog::post("GGMAX DLSS: the evaluation returned " + std::to_string((uint32_t)r), wi::backlog::LogLevel::Warning);
+		}
+	}
+	return true;
+}
 
 // the frame upscaled by AMD's DLL; false (nothing recorded) where it can't be, so the FSR 2.1 shaders run
 static bool GG_Postprocess_FSR_SDK(
@@ -24316,6 +24564,9 @@ void Postprocess_FSR2(
 	float sharpness
 )
 {
+	// GGMAX: DLSS where it is on (SetDLSS) and runs on this card
+	if (GG_Postprocess_DLSS(res, camera, input_post_alpha, input_depth, input_velocity, output, cmd, dt))
+		return;
 	// GGMAX: AMD's DLL upscales where it is there (FSR 3.1 or 4), the FSR 2.1 shaders below otherwise
 	if (GG_Postprocess_FSR_SDK(res, camera, input_pre_alpha, input_post_alpha, input_depth, input_velocity, output, cmd, dt, sharpness))
 		return;
