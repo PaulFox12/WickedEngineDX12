@@ -72,6 +72,8 @@ namespace wi
 		// GGMAX 3.12: global texture-detail divide. 1 = off, 2 or 4 = create every DDS from its
 		// 2nd/3rd mip. Set from the game; see wiResourceManager.cpp for the hazards.
 		extern int gg_texture_divide;
+		// GG (2026-12-17, #297): a cache hit reads its file's timestamp at most this often (ms); 0 reads it on every Load (as before)
+		extern int gg_timestamp_recheck_ms;
 		// GGMAX 3.19: re-create every file-backed texture at the CURRENT gg_texture_divide, in
 		// place, so the panel control changes the level you are looking at instead of only the
 		// next one you load. Main thread only - it drains the GPU. Returns textures rebuilt.

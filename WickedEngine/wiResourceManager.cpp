@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <chrono>
 #include <unordered_map>
 #include <fstream> // GGMAX 1.52b: resource_hijack.txt tripwire
 #include <set>     // GGMAX 1.73: streaming guard de-duplicates its report by resource+reason
@@ -67,6 +68,9 @@ namespace wi
 		size_t container_filesize = ~0ull;
 		size_t container_fileoffset = 0;
 		uint64_t timestamp = 0;
+		// GG (2026-12-17, #297): when the file's timestamp was last read (ms, steady clock), so a cache hit reads it at most every
+		// gg_timestamp_recheck_ms instead of on every Load (a strike's effect loads statted each sheet again and again)
+		uint64_t gg_timestamp_checked_ms = 0;
 
 		// GGMAX 3.19: the flags this resource was FIRST loaded with, captured the first time a
 		// live texture-detail apply touches it. The divide clears Flags::STREAMING, so feeding
@@ -1077,13 +1081,23 @@ namespace wi
 			}
 
 			uint64_t timestamp = 0;
-			if(!container_filename.empty())
+			const uint64_t gg_now_ms = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			const bool gg_recent = resource != nullptr && gg_timestamp_recheck_ms > 0 && gg_now_ms - resource->gg_timestamp_checked_ms < (uint64_t)gg_timestamp_recheck_ms;
+			if (gg_recent)
+			{
+				timestamp = resource->timestamp; // GG: read lately, taken as unchanged
+			}
+			else if(!container_filename.empty())
 			{
 				timestamp = wi::helper::FileTimestamp(container_filename);
 			}
 			else
 			{
 				timestamp = wi::helper::FileTimestamp(name);
+			}
+			if (resource != nullptr && !gg_recent)
+			{
+				resource->gg_timestamp_checked_ms = gg_now_ms;
 			}
 
 			if (resource == nullptr || resource->timestamp < timestamp)
@@ -1281,6 +1295,7 @@ namespace wi
 		// Cuts texture VRAM ~4x/16x and, more to the point on a weak card, the bandwidth needed to
 		// sample it. Set from the game (setup.ini `texturedivide`, harness SET_TEXTUREDIVIDE).
 		int gg_texture_divide = 1;
+		int gg_timestamp_recheck_ms = 2000;
 		// GGMAX 3.19: what the last live apply actually did, in BYTES of texture resource, summed
 		// from the descriptors themselves. Driver-reported VRAM cannot answer this - the allocator
 		// keeps its heaps when a texture is freed, and in the EDITOR streaming has usually already
