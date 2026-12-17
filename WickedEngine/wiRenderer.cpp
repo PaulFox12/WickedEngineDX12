@@ -24242,31 +24242,37 @@ namespace gg_dlss
 		return available;
 	}
 
-	// the quality mode whose dynamic range holds the render size, nearest its own optimal size
+	// the quality mode whose dynamic range holds the render size, nearest its own optimal size; where none holds it, the mode
+	// whose optimal size is nearest (a third of 2560 is 852, a pixel under Ultra Performance's 853, and went to Quality)
 	static int PickMode(XMUINT2 render, XMUINT2 display)
 	{
 		if (render.x >= display.x)
 			return NVSDK_NGX_PerfQuality_Value_DLAA;
 		const int modes[5] = { NVSDK_NGX_PerfQuality_Value_UltraQuality, NVSDK_NGX_PerfQuality_Value_MaxQuality, NVSDK_NGX_PerfQuality_Value_Balanced,
 			NVSDK_NGX_PerfQuality_Value_MaxPerf, NVSDK_NGX_PerfQuality_Value_UltraPerformance };
-		int best = NVSDK_NGX_PerfQuality_Value_MaxQuality;
-		int best_gap = INT_MAX;
+		int best = -1, nearest = NVSDK_NGX_PerfQuality_Value_MaxQuality;
+		int best_gap = INT_MAX, nearest_gap = INT_MAX;
 		for (int m : modes)
 		{
 			unsigned int ow = 0, oh = 0, maxw = 0, maxh = 0, minw = 0, minh = 0;
 			float sharp = 0;
 			if (NVSDK_NGX_FAILED(NGX_DLSS_GET_OPTIMAL_SETTINGS(caps, display.x, display.y, (NVSDK_NGX_PerfQuality_Value)m, &ow, &oh, &maxw, &maxh, &minw, &minh, &sharp)) || ow == 0)
 				continue;
+			const int gap = abs((int)ow - (int)render.x);
+			if (gap < nearest_gap)
+			{
+				nearest_gap = gap;
+				nearest = m;
+			}
 			if (render.x < minw || render.x > maxw || render.y < minh || render.y > maxh)
 				continue;
-			const int gap = abs((int)ow - (int)render.x);
 			if (gap < best_gap)
 			{
 				best_gap = gap;
 				best = m;
 			}
 		}
-		return best;
+		return best >= 0 ? best : nearest;
 	}
 
 	static void Release()
