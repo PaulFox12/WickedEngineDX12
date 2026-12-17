@@ -709,6 +709,41 @@ inline bool GGInKillBoxClip(float3 p)
 	return false;
 }
 
+// GG (#298): #284's sky map (FrameCB gg_rain_skymap_index, -1 none) read for the rain's rings: the highest top at the four
+// corners of p's texel, lowest of them (covered) or as they are (the top itself)
+inline float GGRainSkyMapAt(float2 xz)
+{
+	const float2 uv = (xz - GetFrame().gg_rain_skymap.xy) * GetFrame().gg_rain_skymap.z;
+	return bindless_textures_float[descriptor_index(GetFrame().gg_rain_skymap_index)].SampleLevel(sampler_point_clamp, uv, 0) * GetFrame().gg_rain_skyheight.y + GetFrame().gg_rain_skyheight.x;
+}
+// the share of the rain kept off p by something over it (a deck, a roof, a tree's crown in the map): 0 open, 1 covered; 0
+// without the map
+inline float GGRainCovered(float3 p)
+{
+	[branch]
+	if (GetFrame().gg_rain_skymap_index < 0)
+		return 0;
+	const float texel = GetFrame().gg_rain_skyheight.z;
+	const float margin = GetFrame().gg_rain_skyheight.w;
+	float low = 1e30;
+	[unroll]
+	for (uint k = 0; k < 4; k++)
+		low = min(low, GGRainSkyMapAt(p.xz + float2((k & 1) ? texel : -texel, (k & 2) ? texel : -texel)));
+	return saturate((low - p.y - margin) / margin);
+}
+// a top open to the rain: p lies on the highest surface the map holds over it (within the margin: a roof, a pavement on the
+// terrain), so nothing loose, moving or under cover takes rings (a car's roof, a soldier, the gun stand well over the map's
+// height there); 0 without the map
+inline float GGRainTopOpen(float3 p)
+{
+	[branch]
+	if (GetFrame().gg_rain_skymap_index < 0)
+		return 0;
+	const float margin = GetFrame().gg_rain_skyheight.w;
+	const float h = GGRainSkyMapAt(p.xz);
+	return saturate(2 - abs(p.y - h) / margin);
+}
+
 #ifdef EARLY_DEPTH_STENCIL
 [earlydepthstencil]
 #endif // EARLY_DEPTH_STENCIL
@@ -1234,6 +1269,8 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	float gg_puddle = 0;	// #257: standing water here (0 none), its normal with the rain's rings
 	float gg_damp = 0;	// #257: the damp ring round a puddle
 	float3 gg_puddleN = 0;
+	float gg_ringW = 0;	// #298: a rain ring's weight here (0 none), its normal gg_ringN
+	float3 gg_ringN = 0;
 #if defined(OBJECTSHADER_USE_NORMAL) && !defined(PREPASS)
 	[branch]
 	if (GetScene().terrain.gg_wetness > 0 && material.IsGGTerrain())
@@ -1247,6 +1284,18 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 			[branch]
 			if (gg_puddle > 0)
 				gg_puddleN = GGTerrainPuddleNormal(surface.P, input.nor, GetFrame().time);
+			// #298: the rain's rings on the wet ground outside the puddles, as the puddles' (none under cover)
+			[branch]
+			if (GetFrame().gg_rain_rings.x > 0 && gg_puddle < 1)
+			{
+				const float gg_k = GetFrame().gg_rain_rings.x * gg_wetresp.x * (1 - GGRainCovered(surface.P));
+				[branch]
+				if (gg_k > 0)
+				{
+					gg_ringN = GGRainRingNormal(surface.P, input.nor, GetFrame().time, gg_k, GetFrame().gg_rain_rings.z, gg_ringW);
+					gg_ringW *= 1 - gg_puddle;
+				}
+			}
 #ifdef CLEARCOAT
 			[branch]
 			if (gg_t.gg_wet_coat > 0)
@@ -1271,12 +1320,38 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 					surface.roughness = lerp(surface.roughness, 0.02, gg_puddle);
 					surface.N = normalize(lerp(surface.N, gg_puddleN, gg_puddle));
 				}
+				// #298: a ring a thin film of water on the wet ground, smoother than round it
+				[branch]
+				if (gg_ringW > 0)
+				{
+					surface.roughness = lerp(surface.roughness, 0.05, 0.8 * gg_ringW);
+					surface.N = normalize(lerp(surface.N, gg_ringN, gg_ringW));
+				}
 			}
 			surface.albedo *= 1 - gg_wetresp.y;
 			surface.albedo *= 1 - gg_t.gg_puddle_look.z * gg_puddle;	// #257: the water's depth darkens the ground under it
 			// the damp ring round a puddle: darker and smoother than the wet road round it
 			surface.albedo *= 1 - 0.2 * gg_damp;
 			surface.roughness = lerp(surface.roughness, surface.roughness * 0.6, gg_damp);
+		}
+	}
+	// #298: the tops open to the rain (a roof, a pavement): facing up and lying on the highest surface the sky map holds there,
+	// while the ground is wet, take the wet ground's film (darker, glossier, its bumps half filled: gg_puddle_look as the
+	// terrain's) and the rain's rings in it, a ring a thinner film still, smoother than round it
+	[branch]
+	if (GetFrame().gg_rain_rings.y > 0 && GetScene().terrain.gg_wetness > 0 && !material.IsGGTerrain() && input.nor.y > 0.8 && !material.IsWeaponShadow())
+	{
+		const float gg_open = saturate(GetScene().terrain.gg_wetness) * saturate((input.nor.y - 0.8) * 10) * GGRainTopOpen(surface.P);
+		[branch]
+		if (gg_open > 0)
+		{
+			const float gg_film = gg_open * saturate(GetFrame().gg_rain_rings.y);
+			surface.albedo *= 1 - 0.3 * gg_film;
+			surface.roughness = lerp(surface.roughness, max(0.08, GetScene().terrain.gg_puddle_look.y), 0.85 * gg_film);
+			surface.N = normalize(lerp(surface.N, normalize(input.nor), gg_film * 0.5 * (1 - GetScene().terrain.gg_puddle_look.x)));
+			gg_ringN = GGRainRingNormal(surface.P, input.nor, GetFrame().time, GetFrame().gg_rain_rings.y * gg_open, GetFrame().gg_rain_rings.z, gg_ringW);
+			surface.roughness = lerp(surface.roughness, 0.05, 0.8 * gg_ringW);
+			surface.N = normalize(lerp(surface.N, gg_ringN, gg_ringW));
 		}
 	}
 #endif // OBJECTSHADER_USE_NORMAL && !PREPASS
@@ -1422,6 +1497,13 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 			surface.clearcoat.factor = max(surface.clearcoat.factor, gg_puddle);
 			surface.clearcoat.roughness = lerp(surface.clearcoat.roughness, 0.02, gg_puddle);
 			surface.clearcoat.N = normalize(lerp(surface.clearcoat.N, gg_puddleN, gg_puddle));
+		}
+		// #298: a rain ring in the coat outside the puddles
+		[branch]
+		if (gg_ringW > 0)
+		{
+			surface.clearcoat.roughness = lerp(surface.clearcoat.roughness, 0.05, 0.8 * gg_ringW);
+			surface.clearcoat.N = normalize(lerp(surface.clearcoat.N, gg_ringN, gg_ringW));
 		}
 		surface.clearcoat_gg_sky = GetScene().terrain.gg_wet_coat_sky;
 		surface.clearcoat_gg_cap = 8; // a lamp's highlight on the water bright but not past what the bloom can take

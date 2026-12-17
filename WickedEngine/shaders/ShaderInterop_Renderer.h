@@ -1481,6 +1481,17 @@ struct alignas(16) FrameCB
 	float4 gg_rotorwash_mesh;
 	// GG: x rough metals' multi-scatter specular energy (Janos's accaa68f, gg_multiscatter: 0 off, 1 on); last, so nothing moves
 	float4 gg_brdf;
+	// GG (#298): the rain's rings on wet ground outside the puddles (x its strength, 0 off) and on the tops open to the sky (y),
+	// z the share of cells that ring (Lua SetRainRings); then #284's sky map for them (its descriptor, -1 none: no cover test on
+	// the ground and no rings on tops; its x0, z0, 1 / width, mips; its lowest height, range, texel and the margin); last, so
+	// nothing before moves
+	float4 gg_rain_rings;
+	int gg_rain_skymap_index;
+	int gg_rain_pad0;
+	int gg_rain_pad1;
+	int gg_rain_pad2;
+	float4 gg_rain_skymap;
+	float4 gg_rain_skyheight;
 };
 
 enum SHADERCAMERA_OPTIONS

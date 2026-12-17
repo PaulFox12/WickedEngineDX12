@@ -111,19 +111,14 @@ inline float GGTerrainPuddle(float3 P, float3 Ngeo, float wetGloss)
 	float gg_damp;
 	return GGTerrainPuddle(P, Ngeo, wetGloss, gg_damp);
 }
-// the rain's rings on a puddle: a drop a cell (about 35 cm) about a second apart, each a ring spreading and fading; the
-// normal tilted by the rings' slope, flat (Ngeo) where there are none
-inline float3 GGTerrainPuddleNormal(float3 P, float3 Ngeo, float time)
+// the rain's rings (#257, #298): a drop a cell (gg_cell units) about a second apart, each a ring spreading and fading, the drop
+// put somewhere new in its cell each time (a cell skipped at random when density is under 1); the rings' slope as a gradient,
+// and w the strongest ring's weight at P (0 outside every ring)
+inline float2 GGRainRingSlope(float2 gg_xz, float time, float gg_cell, float density, out float w)
 {
-	const float gg_strength = GetScene().terrain.gg_puddle.z;
-	float3 gg_N = normalize(Ngeo);
-	[branch]
-	if (gg_strength <= 0)
-		return gg_N;
-	const float gg_cell = 14.0;
-	const float2 gg_xz = P.xz;
 	const int2 gg_c0 = (int2)floor(gg_xz / gg_cell);
 	float2 gg_g = 0;
+	w = 0;
 	[unroll]
 	for (int gg_j = -1; gg_j <= 1; gg_j++)
 	{
@@ -131,20 +126,42 @@ inline float3 GGTerrainPuddleNormal(float3 P, float3 Ngeo, float time)
 		for (int gg_i = -1; gg_i <= 1; gg_i++)
 		{
 			const int2 gg_c = gg_c0 + int2(gg_i, gg_j);
-			const float gg_h1 = gg_puddle_hash(gg_c);
-			const float gg_h2 = gg_puddle_hash(gg_c + int2(37, 91));
 			const float gg_h3 = gg_puddle_hash(gg_c + int2(113, 7));
-			const float2 gg_centre = (float2(gg_c) + float2(gg_h1, gg_h2)) * gg_cell;
-			const float gg_age = frac(time * (0.8 + 0.5 * gg_h3) + gg_h3);
+			const float gg_tc = time * (0.8 + 0.5 * gg_h3) + gg_h3;
+			const int gg_cyc = (int)floor(gg_tc);
+			const float gg_age = gg_tc - gg_cyc;
+			const int2 gg_k = gg_c + int2(gg_cyc * 131, gg_cyc * 197);
+			const float gg_on = gg_puddle_hash(gg_k + int2(59, 211)) <= density ? 1.0 : 0.0;
+			const float2 gg_centre = (float2(gg_c) + float2(gg_puddle_hash(gg_k), gg_puddle_hash(gg_k + int2(37, 91)))) * gg_cell;
 			const float2 gg_d = gg_xz - gg_centre;
 			const float gg_dl = length(gg_d);
 			const float gg_x = gg_dl - gg_age * gg_cell * 1.2;
-			const float gg_w = saturate(1 - abs(gg_x) / 3.0) * (1 - gg_age);
+			const float gg_w = gg_on * saturate(1 - abs(gg_x) / 3.0) * (1 - gg_age);
 			gg_g += (gg_dl > 0.01 ? gg_d / gg_dl : 0) * cos(gg_x * 2.1) * gg_w;
+			w = max(w, gg_w);
 		}
 	}
-	gg_g *= 0.35 * gg_strength;
+	return gg_g;
+}
+// a puddle's rings: the normal tilted by the rings' slope, flat (Ngeo) where there are none
+inline float3 GGTerrainPuddleNormal(float3 P, float3 Ngeo, float time)
+{
+	const float gg_strength = GetScene().terrain.gg_puddle.z;
+	float3 gg_N = normalize(Ngeo);
+	[branch]
+	if (gg_strength <= 0)
+		return gg_N;
+	float gg_w;
+	const float2 gg_g = GGRainRingSlope(P.xz, time, 14.0, 1.0, gg_w) * 0.35 * gg_strength;
 	return normalize(gg_N + float3(-gg_g.x, 0, -gg_g.y));
+}
+// #298: the rain's rings anywhere wet (outside the puddles, and on tops open to the sky): the normal tilted by strength k
+// and w the ring's weight here, times k (the water film the ring is: smoother than round it)
+inline float3 GGRainRingNormal(float3 P, float3 Ngeo, float time, float k, float density, out float w)
+{
+	const float2 gg_g = GGRainRingSlope(P.xz, time, 14.0, density, w) * 0.35 * k;
+	w = saturate(w * k);
+	return normalize(normalize(Ngeo) + float3(-gg_g.x, 0, -gg_g.y));
 }
 
 #endif // GG_TERRAIN_WET_HF

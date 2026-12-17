@@ -269,6 +269,12 @@ namespace wi::renderer
 	extern float gg_spec_aa;
 	// GG: rough metals' multi-scatter specular energy (Janos's accaa68f; 0 off, the default, as DX11 drew them; 1 on)
 	extern float gg_multiscatter;
+	// GG (#298): the rain's rings on wet ground outside the puddles and on tops open to the sky (strengths, 0 off), the share of
+	// cells that ring, and how near the sky map's height a top must lie (world units)
+	extern float gg_rain_rings_ground;
+	extern float gg_rain_rings_tops;
+	extern float gg_rain_rings_density;
+	extern float gg_rain_rings_margin;
 	// GG: the vehicles' boxes a plant's pixels are clipped inside (materials marked MaterialComponent::GG_KILLBOXCLIP): two
 	// float4 a box (the centre and the cos of its yaw, then the half sizes and the sin), up to GG_KILLBOX_CLIP_MAX; 0 none
 	void SetKillBoxClip(const XMFLOAT4* pShapes, uint32_t count);

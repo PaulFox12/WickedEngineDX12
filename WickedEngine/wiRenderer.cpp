@@ -256,6 +256,14 @@ float gg_spec_aa = 0.0f;
 // 0 off (the default: DX11's look), 1 on, between a blend. Into FrameCB gg_brdf.x. Harness SET_MULTISCATTER, Lua
 // SetSpecularMultiScatter
 float gg_multiscatter = 0.0f;
+// GG (#298): the rain's rings drawn by the shaders anywhere wet, as the puddles' (GGRainRingSlope): on the wet ground outside the
+// puddles (strength, 0 off: the default) and on the topmost static surfaces open to the sky (roofs, pavements: the sky map's own
+// height there, within gg_rain_rings_margin; none without the map), the share of cells that ring. Into FrameCB gg_rain_rings.
+// Lua SetRainRings, harness SET_RAINRINGS
+float gg_rain_rings_ground = 0.0f;
+float gg_rain_rings_tops = 0.0f;
+float gg_rain_rings_density = 1.0f;
+float gg_rain_rings_margin = 16.0f;
 
 // GG: the vehicles' boxes a plant's pixels are clipped inside (objectHF.hlsli GGInKillBoxClip), into FrameCB each frame
 static XMFLOAT4 gg_killbox_clip[GG_KILLBOX_CLIP_MAX * 2] = {};
@@ -7796,6 +7804,20 @@ void UpdatePerFrameData(
 	frameCB.gg_local_light_ceiling = std::max(0.0f, gg_local_light_ceiling);
 	frameCB.gg_rotorwash_mesh = XMFLOAT4(std::max(0.0f, gg_rotorwash_mesh_lean), std::max(0.0f, gg_rotorwash_mesh_flutter), 0, 0);
 	frameCB.gg_brdf = XMFLOAT4(wi::math::saturate(gg_multiscatter), 0, 0, 0);
+	frameCB.gg_rain_rings = XMFLOAT4(std::max(0.0f, gg_rain_rings_ground), std::max(0.0f, gg_rain_rings_tops), wi::math::saturate(gg_rain_rings_density), 0);
+	frameCB.gg_rain_skymap_index = -1;
+	if (gg_rain_rings_ground > 0 || gg_rain_rings_tops > 0)
+	{
+		XMFLOAT4 gg_at, gg_height;
+		const int gg_index = GG_SkyMap_Descriptor(&gg_at, &gg_height);
+		if (gg_index >= 0)
+		{
+			frameCB.gg_rain_skymap_index = gg_index;
+			frameCB.gg_rain_skymap = gg_at;
+			frameCB.gg_rain_skyheight = gg_height;
+			frameCB.gg_rain_skyheight.w = std::max(1.0f, gg_rain_rings_margin);
+		}
+	}
 	// GG: GameGuru's tree shaders read no AO: with their switch on they take the share of the sky seen as the AO does
 	frameCB.gg_tree_skyvis_index = -1;
 	// the strength's sign bit (never set: it is 0 or more) asks for the plain bilinear fetch as before (gg_skyvis_upsample 0)
