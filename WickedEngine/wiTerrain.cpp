@@ -21,6 +21,10 @@ using namespace wi::graphics;
 
 namespace wi::terrain
 {
+	// GGMAX: the wet look (#257, harness SET_PUDDLELOOK; ShaderTerrain::gg_puddle_look): the film over a wet road keeping 0.6 of
+	// the ground's bumps and at least 0.18 rough, a puddle darkening the ground 0.25, a damp ring 0.05 wide round it. As
+	// before: 0, 0, 0.55, 0 (the whole wet road a flat mirror, the puddles dark patches on it, the user's run of 2026-12-16)
+	XMFLOAT4 gg_puddle_look = XMFLOAT4(0.6f, 0.18f, 0.25f, 0.05f);
 	// GGMAX 2.53: generation-center override (see wiTerrain.h) — written by the game's
 	// Terrain Generator each frame it is open; auto-cleared by the GGTerrainWicked bridge
 	// whenever the generator is not the active mode.
@@ -3352,6 +3356,8 @@ namespace wi::terrain
 			shader_terrain.gg_dry_boxes = std::min(pb.dry_boxes, 8u);
 			shader_terrain.gg_wet_coat = pb.wet_coat > 0 ? std::max(pb.wet_coat, 0.01f) : 0.0f; // #286
 			shader_terrain.gg_wet_coat_sky = std::max(0.0f, std::min(pb.wet_coat_sky, 1.0f));
+			shader_terrain.gg_puddle_look = XMFLOAT4(std::max(0.0f, std::min(gg_puddle_look.x, 1.0f)), std::max(0.0f, std::min(gg_puddle_look.y, 1.0f)),
+				std::max(0.0f, std::min(gg_puddle_look.z, 1.0f)), std::max(0.0f, std::min(gg_puddle_look.w, 0.5f)));
 			// the puddles, and in w the share of the drying done in patches, which reads the puddles' noise at their scale
 			if (pb.puddle_amount > 0 || pb.dry_patches > 0)
 				shader_terrain.gg_puddle = XMFLOAT4(std::max(0.0f, std::min(pb.puddle_amount, 2.0f)), 1.0f / std::max(pb.puddle_scale, 20.0f), std::max(0.0f, std::min(pb.puddle_ripples, 1.0f)), std::max(0.0f, std::min(pb.dry_patches, 1.0f)));

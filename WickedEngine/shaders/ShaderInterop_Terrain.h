@@ -68,6 +68,11 @@ struct alignas(16) ShaderTerrain
 	// GGMAX: puddles on the wet ground (#257, ggTerrainWetHF.hlsli GGTerrainPuddle): x how much (0 off), y 1 / the patches'
 	// size, z the rain rings' strength, w the share of the drying done in patches (SetTerrainDryPatches, GGTerrainPatchWet)
 	float4 gg_puddle;
+	// GGMAX: the wet look (#257, harness SET_PUDDLELOOK): x the share of the ground's bumps the water film over a wet road keeps
+	// (its reflections blurred and broken up, as a real wet road's; 0 a flat mirror, as before), y the film's least roughness
+	// (0 the coat's own), z how much a puddle darkens the ground under it (0.55 before), w the damp ring round a puddle, in its
+	// noise's units (0 none)
+	float4 gg_puddle_look;
 
 	void init()
 	{
@@ -102,6 +107,7 @@ struct alignas(16) ShaderTerrain
 		gg_tess_eye = float3(0, 0, 0);
 		gg_tess_shadow_offset = 0;
 		gg_puddle = float4(0, 0, 0, 0);
+		gg_puddle_look = float4(0, 0, 0.55, 0);
 	}
 };
 

@@ -1232,6 +1232,7 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	// the depth prepass). With the coat on (#286, the clear coat permutation) the water goes in the coat instead, below
 	float2 gg_wetcoat = 0;
 	float gg_puddle = 0;	// #257: standing water here (0 none), its normal with the rain's rings
+	float gg_damp = 0;	// #257: the damp ring round a puddle
 	float3 gg_puddleN = 0;
 #if defined(OBJECTSHADER_USE_NORMAL) && !defined(PREPASS)
 	[branch]
@@ -1242,7 +1243,7 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 		[branch]
 		if (any(gg_wetresp > 0))
 		{
-			gg_puddle = GGTerrainPuddle(surface.P, input.nor, gg_wetresp.x);
+			gg_puddle = GGTerrainPuddle(surface.P, input.nor, gg_wetresp.x, gg_damp);
 			[branch]
 			if (gg_puddle > 0)
 				gg_puddleN = GGTerrainPuddleNormal(surface.P, input.nor, GetFrame().time);
@@ -1259,8 +1260,10 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 			else
 #endif // CLEARCOAT
 			{
-				surface.roughness = lerp(surface.roughness, 0.05, gg_wetresp.x);
-				surface.N = normalize(lerp(surface.N, normalize(input.nor), gg_wetresp.x * 0.5));
+				// the water film glossy but not a mirror (gg_puddle_look.y its least roughness), the ground's bumps kept under it
+				// by gg_puddle_look.x: a wet road's reflections blurred and broken, the puddles alone sharp
+				surface.roughness = lerp(surface.roughness, max(0.05, gg_t.gg_puddle_look.y), gg_wetresp.x);
+				surface.N = normalize(lerp(surface.N, normalize(input.nor), gg_wetresp.x * 0.5 * (1 - gg_t.gg_puddle_look.x)));
 				// #257: a puddle a near mirror, its rings in the normal
 				[branch]
 				if (gg_puddle > 0)
@@ -1270,7 +1273,10 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 				}
 			}
 			surface.albedo *= 1 - gg_wetresp.y;
-			surface.albedo *= 1 - 0.55 * gg_puddle;	// #257: the water's depth darkens the ground under it
+			surface.albedo *= 1 - gg_t.gg_puddle_look.z * gg_puddle;	// #257: the water's depth darkens the ground under it
+			// the damp ring round a puddle: darker and smoother than the wet road round it
+			surface.albedo *= 1 - 0.2 * gg_damp;
+			surface.roughness = lerp(surface.roughness, surface.roughness * 0.6, gg_damp);
 		}
 	}
 #endif // OBJECTSHADER_USE_NORMAL && !PREPASS
@@ -1404,9 +1410,11 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	if (gg_wetcoat.x > 0)
 	{
 		surface.clearcoat.factor = gg_wetcoat.x;
-		surface.clearcoat.roughness = GetScene().terrain.gg_wet_coat;
+		// the film over a wet road (#257): at least gg_puddle_look.y rough and keeping gg_puddle_look.x of the ground's bumps,
+		// so its reflections blur and break up; a puddle's water a flat mirror (below)
+		surface.clearcoat.roughness = max(GetScene().terrain.gg_wet_coat, GetScene().terrain.gg_puddle_look.y);
 		surface.clearcoat.f0 = 0.02;	// water's (an index of 1.33), not lacquer's
-		surface.clearcoat.N = normalize(input.nor);
+		surface.clearcoat.N = normalize(lerp(normalize(input.nor), surface.N, GetScene().terrain.gg_puddle_look.x));
 		// #257: a puddle's water full in the coat, a near mirror with the rain's rings
 		[branch]
 		if (gg_puddle > 0)

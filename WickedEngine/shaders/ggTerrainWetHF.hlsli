@@ -78,9 +78,11 @@ inline float2 GGTerrainWetResponse(float3 P)
 	return lerp(lerp(gg_r[0], gg_r[1], gg_f.x), lerp(gg_r[2], gg_r[3], gg_f.x), gg_f.y) * gg_amount;
 }
 
-inline float GGTerrainPuddle(float3 P, float3 Ngeo, float wetGloss)
+// gg_damp: the damp ring round a puddle (gg_puddle_look.w wide in the noise's units), 0 inside it and on dry ground
+inline float GGTerrainPuddle(float3 P, float3 Ngeo, float wetGloss, out float gg_damp)
 {
 	const ShaderTerrain gg_t = GetScene().terrain;
+	gg_damp = 0;
 	[branch]
 	if (gg_t.gg_puddle.x <= 0 || gg_t.gg_wetness <= 0 || wetGloss <= 0)
 		return 0;
@@ -98,7 +100,16 @@ inline float GGTerrainPuddle(float3 P, float3 Ngeo, float wetGloss)
 	[branch]
 	if (gg_take * gg_flat <= 0 || gg_level >= 1)
 		return 0;
-	return smoothstep(gg_level, gg_level + 0.03, gg_n) * gg_take * gg_flat;
+	const float gg_pd = smoothstep(gg_level, gg_level + 0.03, gg_n) * gg_take * gg_flat;
+	const float gg_ring = gg_t.gg_puddle_look.w;
+	if (gg_ring > 0)
+		gg_damp = smoothstep(gg_level - gg_ring, gg_level, gg_n) * gg_take * gg_flat * (1 - gg_pd);
+	return gg_pd;
+}
+inline float GGTerrainPuddle(float3 P, float3 Ngeo, float wetGloss)
+{
+	float gg_damp;
+	return GGTerrainPuddle(P, Ngeo, wetGloss, gg_damp);
 }
 // the rain's rings on a puddle: a drop a cell (about 35 cm) about a second apart, each a ring spreading and fading; the
 // normal tilted by the rings' slope, flat (Ngeo) where there are none

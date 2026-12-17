@@ -85,7 +85,9 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	{
 		const float gg_wr = GetScene().terrain.gg_wet_coat > 0 ? GGTerrainWetResponse(surface.P).x : 0;
 		gg_coat = gg_wr;
-		gg_coat_roughness = GetScene().terrain.gg_wet_coat;
+		// the film as the object shader draws it (#257): at least gg_puddle_look.y rough, gg_puddle_look.x of the bumps kept
+		gg_coat_roughness = max(GetScene().terrain.gg_wet_coat, GetScene().terrain.gg_puddle_look.y);
+		gg_coat_N = normalize(lerp(normalize(surface.facenormal), surface.N, GetScene().terrain.gg_puddle_look.x));
 		// #257: a puddle in the coat, as the object shader draws it, so SSR traces the water with its rings
 		const float gg_pd = GGTerrainPuddle(surface.P, surface.facenormal, gg_wr);
 		[branch]
@@ -93,7 +95,7 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 		{
 			gg_coat = max(gg_coat, gg_pd);
 			gg_coat_roughness = lerp(gg_coat_roughness, 0.02, gg_pd);
-			gg_coat_N = normalize(lerp(normalize(surface.facenormal), GGTerrainPuddleNormal(surface.P, surface.facenormal, GetFrame().time), gg_pd));
+			gg_coat_N = normalize(lerp(gg_coat_N, GGTerrainPuddleNormal(surface.P, surface.facenormal, GetFrame().time), gg_pd));
 		}
 	}
 	[branch]
