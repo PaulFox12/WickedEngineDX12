@@ -3,6 +3,8 @@
 #include "ShaderInterop.h"
 
 static const uint OCEAN_COMPUTE_TILESIZE = 8;
+static const uint GG_OCEAN_LOCAL_MAX = 32;	// GG (#296): the local wave layer's disturbances a frame
+static const uint GG_OCEAN_LOCAL_SIZE = 512;	// GG (#296): its texels a side
 
 CBUFFER(OceanCB, CBSLOT_OTHER_OCEAN)
 {
@@ -49,6 +51,14 @@ CBUFFER(OceanCB, CBSLOT_OTHER_OCEAN)
 	float xOceanTintProbeMode;	// GG: the light the probe reads: 0 all the diffuse light, 1 the sky's alone, 2 the sun's and lamps' alone
 	float xOceanWaveScale;		// GG: wi::Ocean's gg_wave_scale (Lua SetWaterWaves): the waves' height and sway times this, live, no rebuild
 	float xOceanGGPad2;
+
+	int4 xOceanLocalIdx;		// GG (#296): the local wave layer: x this frame's state (bindless, -1 none), y last frame's (-1 none), w 1 on a fresh start
+	float4 xOceanLocal;			// GG (#296): its corner's world x, z, 1 / its size in units, its texel in uv
+	float4 xOceanLocalPrev;		// GG (#296): last frame's corner and 1 / size
+	float4 xOceanLocalShape;	// GG (#296): the texel in units, the sea's own waves' share eased under a full calm, the foam's scale, the edge's fade (1 / its share of the square)
+	int4 xOceanLocalStep;		// GG (#296): the square's move since last frame in texels (xy), its texels a side, the disturbances this frame
+	float4 xOceanLocalPhys;		// GG (#296): the waves' speed (units/s), damping (1/s), the spring back to still (1/s^2), the step's time (s)
+	float4 xOceanLocalDist[GG_OCEAN_LOCAL_MAX];	// GG (#296): each disturbance's x, z, radius, depth
 };
 
 #endif // WI_SHADERINTEROP_OCEAN_H

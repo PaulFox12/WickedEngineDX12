@@ -69,6 +69,7 @@ PSIn main(uint vertexID : SV_VertexID)
 		float gg_fade = saturate(1 - saturate(dist / GetCamera().z_far - 0.8) * 5.0) * (1 - saturate(dist * 0.0025 / OCEAN_M_TO_UNITS));
 
 		// GG: waves fade out as the water gets shallow and stay flat over land (Ocean::SetShoreHeightMap)
+		float gg_shore_l = 1;
 		[branch]
 		if (xOceanShoreMap.z > 0)
 		{
@@ -79,10 +80,38 @@ PSIn main(uint vertexID : SV_VertexID)
 				const float gg_shore = smoothstep(0, xOceanShoreMap.w, xOceanWaterHeight - terrainHeight);
 				displacement *= gg_shore;
 				gg_fade *= gg_shore;
+				gg_shore_l = gg_shore;
+			}
+		}
+		// GG (#296): the local wave layer round the camera: the sea's own waves eased where it is calmed, its height added;
+		// last frame's height read from last frame's square for the motion
+		float gg_lprev = 0;
+		[branch]
+		if (xOceanLocalIdx.x >= 0)
+		{
+			const float2 gg_luv = (worldPos.xz - xOceanLocal.xy) * xOceanLocal.z;
+			if (all(gg_luv > 0) && all(gg_luv < 1))
+			{
+				const float gg_edge = saturate(min(min(gg_luv.x, gg_luv.y), min(1 - gg_luv.x, 1 - gg_luv.y)) * xOceanLocalShape.w);
+				const float4 gg_ls = bindless_textures[descriptor_index(xOceanLocalIdx.x)].SampleLevel(sampler_linear_clamp, gg_luv, 0);
+				const float gg_calm = 1 - xOceanLocalShape.y * gg_ls.z * gg_edge;
+				displacement *= gg_calm;
+				gg_displacement_prev *= gg_calm;
+				displacement.y += gg_ls.x * gg_edge * gg_shore_l;
+			}
+			if (xOceanLocalIdx.y >= 0)
+			{
+				const float2 gg_puv = (worldPos.xz - xOceanLocalPrev.xy) * xOceanLocalPrev.z;
+				if (all(gg_puv > 0) && all(gg_puv < 1))
+				{
+					const float gg_pedge = saturate(min(min(gg_puv.x, gg_puv.y), min(1 - gg_puv.x, 1 - gg_puv.y)) * xOceanLocalShape.w);
+					gg_lprev = bindless_textures[descriptor_index(xOceanLocalIdx.y)].SampleLevel(sampler_linear_clamp, gg_puv, 0).x * gg_pedge * gg_shore_l;
+				}
 			}
 		}
 		worldPos += displacement;
 		Out.gg_wavemove = gg_displacement_prev * gg_fade - displacement;
+		Out.gg_wavemove.y += gg_lprev;
 	}
 
 	// Reproject displaced surface and output:

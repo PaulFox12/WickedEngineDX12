@@ -62,6 +62,27 @@ GGOceanOut main(PSIn input)
 	surface.roughness = 0.1;
 	surface.P = input.GetPos3D();
 	surface.N = normalize(float3(gradient.x, xOceanTexelLength * 2, gradient.y));
+	// GG (#296): the local wave layer's slope on the normal, the sea's own slope eased where it is calmed, its foam
+	float gg_local_foam = 0;
+	[branch]
+	if (xOceanLocalIdx.x >= 0)
+	{
+		const float2 gg_luv = (surface.P.xz - xOceanLocal.xy) * xOceanLocal.z;
+		if (all(gg_luv > 0) && all(gg_luv < 1))
+		{
+			Texture2D gg_lt = bindless_textures[descriptor_index(xOceanLocalIdx.x)];
+			const float gg_du = xOceanLocal.w;
+			const float4 gg_ls = gg_lt.SampleLevel(sampler_linear_clamp, gg_luv, 0);
+			const float gg_edge = saturate(min(min(gg_luv.x, gg_luv.y), min(1 - gg_luv.x, 1 - gg_luv.y)) * xOceanLocalShape.w);
+			const float gg_hx = gg_lt.SampleLevel(sampler_linear_clamp, gg_luv + float2(gg_du, 0), 0).x - gg_lt.SampleLevel(sampler_linear_clamp, gg_luv - float2(gg_du, 0), 0).x;
+			const float gg_hz = gg_lt.SampleLevel(sampler_linear_clamp, gg_luv + float2(0, gg_du), 0).x - gg_lt.SampleLevel(sampler_linear_clamp, gg_luv - float2(0, gg_du), 0).x;
+			float3 gg_n = surface.N / max(surface.N.y, 0.001);
+			gg_n.xz *= 1 - xOceanLocalShape.y * gg_ls.z * gg_edge;
+			gg_n.xz -= float2(gg_hx, gg_hz) / (2 * xOceanLocalShape.x) * gg_edge;
+			surface.N = normalize(gg_n);
+			gg_local_foam = saturate(gg_ls.w * gg_edge * xOceanLocalShape.z);
+		}
+	}
 	surface.V = V;
 	surface.sss = 1;
 	surface.sss_inv = 1.0f / ((1 + surface.sss) * (1 + surface.sss));
@@ -216,7 +237,7 @@ GGOceanOut main(PSIn input)
 	float2 foamP = surface.P.xz * foam_unit;
 	float foam_shore = saturate(exp(-water_depth_diff * 2));
 	float foam_wave = pow(saturate(gradient.a), 4) * saturate(exp(-water_depth_foam * 0.1));
-	float foam_combined = saturate(foam_shore + foam_wave);
+	float foam_combined = saturate(foam_shore + foam_wave + gg_local_foam);
 	float foam_simplex = 0;
 	float foam_voronoi = 0;
 	[branch]

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <mutex>
 #include <random>
 
 using namespace wi::graphics;
@@ -25,6 +26,52 @@ namespace wi
 	float gg_ocean_covermargin = 125.0f;
 	float gg_ocean_tintprobe = 0.0f;
 	int gg_ocean_tintprobemode = 0;
+	int gg_ocean_local = 1;
+	float gg_ocean_local_texel = 15.625f;
+	float gg_ocean_local_speed = 160.0f;
+	float gg_ocean_local_damp = 0.5f;
+	float gg_ocean_local_spring = 10.0f;
+	float gg_ocean_local_calm = 0.75f;
+	float gg_ocean_local_foam = 1.0f;
+	float gg_ocean_local_linger = 12.0f;
+
+	// GG (#296): the disturbances waiting for the next step, the time of the last, the counts
+	static std::mutex gg_local_lock;
+	static wi::vector<XMFLOAT4> gg_local_pending;
+	static wi::vector<std::pair<XMFLOAT4, float>> gg_local_held; // disturbances held to a scene time (splashes)
+	static float gg_local_last_push = -1e9f;
+	static bool gg_local_clear = false;
+	static GGOceanLocalStats gg_local_stats;
+
+	bool GG_AddWaterDisturbance(float x, float z, float radius, float depth, float hold)
+	{
+		if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(radius) || !std::isfinite(depth) || !std::isfinite(hold))
+			return false;
+		std::scoped_lock lck(gg_local_lock);
+		if (gg_local_pending.size() + gg_local_held.size() >= GG_OCEAN_LOCAL_MAX)
+		{
+			gg_local_stats.dropped++;
+			return false;
+		}
+		if (hold > 0)
+			gg_local_held.push_back(std::make_pair(XMFLOAT4(x, z, radius, depth), wi::scene::GetScene().time + std::min(hold, 10.0f)));
+		else
+			gg_local_pending.push_back(XMFLOAT4(x, z, radius, depth));
+		gg_local_stats.added++;
+		return true;
+	}
+	void GG_ClearWaterDisturbances()
+	{
+		std::scoped_lock lck(gg_local_lock);
+		gg_local_pending.clear();
+		gg_local_held.clear();
+		gg_local_clear = true;
+	}
+	GGOceanLocalStats GG_OceanLocalStats()
+	{
+		std::scoped_lock lck(gg_local_lock);
+		return gg_local_stats;
+	}
 
 	namespace ocean_internal
 	{
@@ -38,6 +85,7 @@ namespace wi
 		Shader		oceanSurfVS;
 		Shader		wireframePS;
 		Shader		oceanSurfPS;
+		Shader		ggLocalWaveCS; // GG (#296)
 
 		RasterizerState		rasterizerState;
 		RasterizerState		wireRS;
@@ -57,6 +105,7 @@ namespace wi
 
 			wi::renderer::LoadShader(ShaderStage::PS, oceanSurfPS, "oceanSurfacePS.cso");
 			wi::renderer::LoadShader(ShaderStage::PS, wireframePS, "oceanSurfaceSimplePS.cso");
+			wi::renderer::LoadShader(ShaderStage::CS, ggLocalWaveCS, "oceanLocalWaveCS.cso"); // GG (#296)
 
 
 			GraphicsDevice* device = wi::graphics::GetDevice();
@@ -256,7 +305,10 @@ namespace wi
 	XMFLOAT3 Ocean::GetDisplacedPosition(const XMFLOAT3& worldPosition) const
 	{
 		XMFLOAT3 ocean_pos = XMFLOAT3(worldPosition.x, params.waterHeight, worldPosition.z);
-		gg_readback_keepalive = 8; // GG: keep the readback going while heights are asked for (more than the buffer count)
+		gg_readback_fresh = gg_readback_keepalive > 0 && displacement_readback_valid[displacement_readback_index];
+		// GG: the readback kept going about three seconds after heights are asked for (a 512 x 512 copy a frame), so a script
+		// asking once a second still reads current waves (60 frames ran out between run BI's readings and they read stale)
+		gg_readback_keepalive = 180;
 		if (displacement_readback_valid[displacement_readback_index])
 		{
 			const Texture& tex = displacementMap_readback[displacement_readback_index];
@@ -385,6 +437,7 @@ namespace wi
 		cb.xOceanSkyCoverKeep = std::min(1.0f, std::max(0.0f, gg_ocean_coverkeep));
 		cb.xOceanTintProbe = gg_ocean_tintprobe;
 		cb.xOceanTintProbeMode = (float)gg_ocean_tintprobemode;
+		cb.xOceanLocalIdx = XMINT4(-1, -1, 0, 0); // GG (#296): no local wave layer unless UpdateDisplacementMap steps one
 		cb.xOceanSkyMapIndex = -1;
 		if (gg_ocean_cover != 0)
 		{
@@ -424,6 +477,103 @@ namespace wi
 
 		const uint2 dim = uint2(160 * params.surfaceDetail, 90 * params.surfaceDetail);
 		OceanCB cb = GetOceanCBAtDim(params, dim);
+
+		// GG (#296): the local wave layer: stepped below, after the sea's own waves, while disturbances come and for
+		// gg_ocean_local_linger seconds after; its square follows the camera in whole texels
+		bool gg_local_step = false;
+		{
+			wi::vector<XMFLOAT4> gg_dist;
+			bool gg_clear = false;
+			const float gg_now = wi::scene::GetScene().time;
+			{
+				std::scoped_lock lck(gg_local_lock);
+				gg_dist.swap(gg_local_pending);
+				gg_clear = gg_local_clear;
+				gg_local_clear = false;
+				// the held ones while their time lasts (a scene time behind them, a level loaded again, lets them go)
+				for (size_t i = 0; i < gg_local_held.size();)
+				{
+					if (gg_local_held[i].second > gg_now && gg_local_held[i].second - gg_now <= 10.0f)
+					{
+						gg_dist.push_back(gg_local_held[i].first);
+						++i;
+					}
+					else
+					{
+						gg_local_held[i] = gg_local_held.back();
+						gg_local_held.pop_back();
+					}
+				}
+			}
+			if (gg_clear)
+			{
+				gg_local_last_push = -1e9f;
+				gg_localLive = false;
+			}
+			if (!gg_dist.empty())
+				gg_local_last_push = gg_now;
+			const bool gg_want = gg_ocean_local != 0 && gg_now >= gg_local_last_push && gg_now - gg_local_last_push < gg_ocean_local_linger;
+			if (gg_want && !gg_localState[0].IsValid())
+			{
+				TextureDesc gg_desc;
+				gg_desc.width = GG_OCEAN_LOCAL_SIZE;
+				gg_desc.height = GG_OCEAN_LOCAL_SIZE;
+				gg_desc.format = Format::R16G16B16A16_FLOAT;
+				gg_desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+				gg_desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
+				for (int i = 0; i < 2; ++i)
+				{
+					device->CreateTexture(&gg_desc, nullptr, &gg_localState[i]);
+					device->SetName(&gg_localState[i], "Ocean::gg_localState");
+				}
+			}
+			if (gg_want && gg_localState[0].IsValid() && gg_localState[1].IsValid())
+			{
+				const int N = (int)GG_OCEAN_LOCAL_SIZE;
+				const float texel = std::max(1.0f, gg_ocean_local_texel);
+				const XMFLOAT3 eye = wi::scene::GetCamera().Eye;
+				const XMINT2 origin = XMINT2((int)std::floor(eye.x / texel) - N / 2, (int)std::floor(eye.z / texel) - N / 2);
+				const XMINT2 shift = XMINT2(origin.x - gg_localOrigin.x, origin.y - gg_localOrigin.y);
+				const bool fresh = !gg_localLive || std::abs(shift.x) >= N || std::abs(shift.y) >= N;
+				const int tgt = 1 - gg_localCur;
+				const float dt = fresh ? 0.0f : std::max(0.0f, std::min(0.05f, gg_now - gg_localTime));
+				cb.xOceanLocalIdx = XMINT4(device->GetDescriptorIndex(&gg_localState[tgt], SubresourceType::SRV),
+					fresh ? -1 : device->GetDescriptorIndex(&gg_localState[gg_localCur], SubresourceType::SRV), 0, fresh ? 1 : 0);
+				cb.xOceanLocal = XMFLOAT4(origin.x * texel, origin.y * texel, 1.0f / (N * texel), 1.0f / N);
+				cb.xOceanLocalPrev = XMFLOAT4(gg_localOrigin.x * texel, gg_localOrigin.y * texel, 1.0f / (N * texel), 0);
+				cb.xOceanLocalShape = XMFLOAT4(texel, std::min(1.0f, std::max(0.0f, gg_ocean_local_calm)), std::max(0.0f, gg_ocean_local_foam), 16.0f);
+				const uint32_t count = (uint32_t)std::min(gg_dist.size(), (size_t)GG_OCEAN_LOCAL_MAX);
+				cb.xOceanLocalStep = XMINT4(fresh ? 0 : shift.x, fresh ? 0 : shift.y, N, (int)count);
+				// the step kept stable: the speed under half a texel a step at the longest step
+				const float speed = std::min(std::max(1.0f, gg_ocean_local_speed), 0.5f * texel / 0.05f);
+				cb.xOceanLocalPhys = XMFLOAT4(speed, std::max(0.0f, gg_ocean_local_damp), std::min(std::max(0.0f, gg_ocean_local_spring), 200.0f), dt);
+				for (uint32_t i = 0; i < count; ++i)
+				{
+					XMFLOAT4 d = gg_dist[i];
+					d.z = std::min(std::max(d.z, texel), 0.45f * N * texel);
+					d.w = std::min(std::max(d.w, -200.0f), 200.0f);
+					cb.xOceanLocalDist[i] = d;
+				}
+				gg_localOrigin = origin;
+				gg_localTime = gg_now;
+				gg_localLive = true;
+				gg_local_step = true;
+				std::scoped_lock lck(gg_local_lock);
+				gg_local_stats.live = 1;
+				gg_local_stats.steps++;
+				gg_local_stats.last_count = count;
+				gg_local_stats.x0 = cb.xOceanLocal.x;
+				gg_local_stats.z0 = cb.xOceanLocal.y;
+				gg_local_stats.dt = dt;
+			}
+			else
+			{
+				gg_localLive = false;
+				std::scoped_lock lck(gg_local_lock);
+				gg_local_stats.live = 0;
+				gg_local_stats.last_count = 0;
+			}
+		}
 
 		device->Barrier(GPUBarrier::Buffer(&constantBuffer, ResourceState::CONSTANT_BUFFER, ResourceState::COPY_DST), cmd);
 		device->UpdateBuffer(&constantBuffer, &cb, cmd);
@@ -494,6 +644,20 @@ namespace wi
 		// GG: the displacement's mips, for the surface grid (gg_ocean_geomlod); the gradients above read its finest level
 		if (gg_ocean_geomlod >= 0)
 			wi::renderer::GenerateMipChain(displacementMap, wi::renderer::MIPGENFILTER_LINEAR, cmd);
+
+		// GG (#296): the local wave layer stepped into the other state, which the surface reads this frame
+		if (gg_local_step)
+		{
+			const int tgt = 1 - gg_localCur;
+			device->BindConstantBuffer(&constantBuffer, CB_GETBINDSLOT(OceanCB), cmd);
+			device->BindComputeShader(&ggLocalWaveCS, cmd);
+			device->Barrier(GPUBarrier::Image(&gg_localState[tgt], gg_localState[tgt].desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+			device->BindResource(&gg_localState[gg_localCur], 0, cmd);
+			device->BindUAV(&gg_localState[tgt], 0, cmd);
+			device->Dispatch(GG_OCEAN_LOCAL_SIZE / OCEAN_COMPUTE_TILESIZE, GG_OCEAN_LOCAL_SIZE / OCEAN_COMPUTE_TILESIZE, 1, cmd);
+			device->Barrier(GPUBarrier::Image(&gg_localState[tgt], ResourceState::UNORDERED_ACCESS, gg_localState[tgt].desc.layout), cmd);
+			gg_localCur = tgt;
+		}
 
 		if (gg_keep && !gg_before)
 			gg_copyprev();

@@ -28,6 +28,35 @@ namespace wi
 	// lamps') is over this luminance, green under
 	extern float gg_ocean_tintprobe;
 	extern int gg_ocean_tintprobemode;
+	// GG (#296): the local wave layer: a square of the sea round the camera (GG_OCEAN_LOCAL_SIZE texels of gg_ocean_local_texel
+	// units) where a damped wave equation runs while disturbances come (GG_AddWaterDisturbance: a rotor's downwash each frame,
+	// a splash once) and for gg_ocean_local_linger seconds after; its height on the surface, its slope on the normal, the sea's
+	// own waves eased under it by gg_ocean_local_calm, its foam times gg_ocean_local_foam. gg_ocean_local 0 off
+	extern int gg_ocean_local;
+	extern float gg_ocean_local_texel;
+	extern float gg_ocean_local_speed;
+	extern float gg_ocean_local_damp;
+	extern float gg_ocean_local_spring; // the pull's rate a second toward a disturbance's depth (10)
+	extern float gg_ocean_local_calm;
+	extern float gg_ocean_local_foam;
+	extern float gg_ocean_local_linger;
+	// a disturbance for the next step (or held for hold seconds of scene time: a splash): the surface pulled toward depth
+	// units down at x, z at gg_ocean_local_spring a second, easing to nothing at the radius; false past GG_OCEAN_LOCAL_MAX
+	// waiting and held
+	bool GG_AddWaterDisturbance(float x, float z, float radius, float depth, float hold = 0.0f);
+	// every waiting disturbance dropped and the layer stopped (a game's end)
+	void GG_ClearWaterDisturbances();
+	struct GGOceanLocalStats
+	{
+		int live = 0;				// stepped last frame
+		uint32_t steps = 0;			// steps since the start
+		uint32_t last_count = 0;	// disturbances in the last step
+		uint32_t added = 0;			// disturbances added since the start
+		uint32_t dropped = 0;		// refused (too many waiting)
+		float x0 = 0, z0 = 0;		// the square's corner
+		float dt = 0;				// the last step's time
+	};
+	GGOceanLocalStats GG_OceanLocalStats();
 
 	class Ocean
 	{
@@ -147,13 +176,27 @@ namespace wi
 		wi::graphics::Texture gradientMap;			// (RGBA16F)
 		wi::graphics::Texture gg_displacementMapPrev;	// GG: last frame's displacementMap, with its mips (gg_ocean_wavemotion)
 		mutable uint64_t gg_lastStepFrame = ~0ull;
+		// GG (#296): the local wave layer's two states (height, speed, calm, foam), stepped from one to the other each frame
+		mutable wi::graphics::Texture gg_localState[2];
+		mutable int gg_localCur = 0;
+		mutable bool gg_localLive = false;
+		mutable XMINT2 gg_localOrigin = XMINT2(0, 0);
+		mutable float gg_localTime = 0;
 
 		wi::graphics::Texture displacementMap_readback[wi::graphics::GraphicsDevice::GetBufferCount()];		// (RGBA32F)
 		mutable bool displacement_readback_valid[arraysize(displacementMap_readback)] = {};
 		mutable uint32_t displacement_readback_index = 0;
 		// GG (as Janos's fdfa510f): the displacement map is copied back for the CPU only for this many frames after the last
-		// GetDisplacedPosition; GameGuru reads no wave heights, so the 4 MB copy a frame stops
+		// GetDisplacedPosition, so the 4 MB copy a frame stops while nothing asks for wave heights (Lua's GetWaterWaveAt)
 		mutable uint32_t gg_readback_keepalive = 0;
+		// GG: the last GetDisplacedPosition read a map copied while heights were being asked for (false on a first ask after a
+		// pause, which reads an old copy or none)
+		mutable bool gg_readback_fresh = false;
+	public:
+		bool GG_ReadbackFresh() const { return gg_readback_fresh; }
+		// whether a read now would be fresh, without asking (GetDisplacedPosition keeps the copies going once asked)
+		bool GG_ReadbackLive() const { return gg_readback_keepalive > 0 && displacement_readback_valid[displacement_readback_index]; }
+	protected:
 
 		void initHeightMap(XMFLOAT2* out_h0, float* out_omega);
 
