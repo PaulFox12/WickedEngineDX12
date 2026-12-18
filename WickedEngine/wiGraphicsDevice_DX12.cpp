@@ -7251,7 +7251,7 @@ std::mutex queue_locker;
 		if (wi::helper::StringConvert(name, text, arraysize(text)) > 0)
 		{
 			auto internal_state = to_internal(pResource);
-			if (internal_state->resource != nullptr)
+			if (internal_state != nullptr && internal_state->resource != nullptr) // GG: a creation that failed (a removed device) leaves none
 			{
 				internal_state->resource->SetName(text);
 			}
@@ -9883,6 +9883,16 @@ std::mutex queue_locker;
 		UINT dstPlane = dst_aspect == ImageAspect::STENCIL ? 1 : 0;
 		CD3DX12_TEXTURE_COPY_LOCATION src_location(src_internal->resource.Get(), D3D12CalcSubresource(srcMip, srcSlice, srcPlane, src->desc.mip_levels, src->desc.array_size));
 		CD3DX12_TEXTURE_COPY_LOCATION dst_location(dst_internal->resource.Get(), D3D12CalcSubresource(dstMip, dstSlice, dstPlane, dst->desc.mip_levels, dst->desc.array_size));
+		// GG: an upload or readback texture is a buffer, addressed by its placed footprints as CopyResource does (a subresource
+		// index into one left the list unable to close, and kept up removed the device: the ocean's wave readback, 2026-12-03 on)
+		if (src->desc.usage == Usage::UPLOAD)
+		{
+			src_location = CD3DX12_TEXTURE_COPY_LOCATION(src_internal->resource.Get(), src_internal->footprints[srcSlice * std::max(1u, src->desc.mip_levels) + srcMip]);
+		}
+		if (dst->desc.usage == Usage::READBACK)
+		{
+			dst_location = CD3DX12_TEXTURE_COPY_LOCATION(dst_internal->resource.Get(), dst_internal->footprints[dstSlice * std::max(1u, dst->desc.mip_levels) + dstMip]);
+		}
 		if (srcbox == nullptr)
 		{
 			commandlist.GetGraphicsCommandList()->CopyTextureRegion(
