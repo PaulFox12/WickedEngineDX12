@@ -22,6 +22,7 @@ struct VertextoPixel
 	nointerpolation float3 litCentre : LITCENTRE;
 #endif // EMITTEDPARTICLE_LIGHTING
 	half4 fog : PARTICLEFOG; // GG: the scene's fog at this corner
+	half4 froxel : PARTICLEFROXEL; // GG (#263): the froxel fog's light and transmittance to this corner (ggFroxelSampleHF.hlsli)
 	
 	inline float3 GetPos3D()
 	{

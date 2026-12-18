@@ -1492,6 +1492,17 @@ struct alignas(16) FrameCB
 	int gg_rain_pad2;
 	float4 gg_rain_skymap;
 	float4 gg_rain_skyheight;
+	// GG (#263 stage 2b): the froxel fog's integrated grid for what is drawn after its apply pass (particles, transparents):
+	// its descriptor (-1 none), the eye it was laid from (another camera, the water reflection's, skips it), its first slice's
+	// edge, 1 / ln(range / near), its slices, and a screen uv to the grid's uv; last, so nothing before moves
+	int gg_froxel_index;
+	float3 gg_froxel_eye;
+	float gg_froxel_near;
+	float gg_froxel_log_ratio_rcp;
+	float gg_froxel_slices;
+	float gg_froxel_pad0;
+	float2 gg_froxel_uvscale;
+	float2 gg_froxel_pad1;
 };
 
 enum SHADERCAMERA_OPTIONS

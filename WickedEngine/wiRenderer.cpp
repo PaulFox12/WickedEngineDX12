@@ -44,6 +44,7 @@
 #include "shaders/cone.hlsli"
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <mutex>
 #include <unordered_map> // GGMAX BR-0027: GG_GetCustomPSPipeline's node-based cache
@@ -7840,6 +7841,7 @@ void UpdatePerFrameData(
 	frameCB.gg_brdf = XMFLOAT4(wi::math::saturate(gg_multiscatter), 0, 0, 0);
 	frameCB.gg_rain_rings = XMFLOAT4(std::max(0.0f, gg_rain_rings_ground), std::max(0.0f, gg_rain_rings_tops), wi::math::saturate(gg_rain_rings_density), 0);
 	frameCB.gg_rain_skymap_index = -1;
+	frameCB.gg_froxel_index = -1; // GG (#263): filled after GG_FroxelFogPrepare (GG_FroxelFogFrameCB)
 	if (gg_rain_rings_ground > 0 || gg_rain_rings_tops > 0)
 	{
 		XMFLOAT4 gg_at, gg_height;
@@ -10817,6 +10819,8 @@ void DrawVolumeLights(
 				continue;
 			if (gg_volumelights_skip & (1u << type))
 				continue; // GG: drawn into another target (gg_sun_volumetric_own)
+			if (type != LightComponent::DIRECTIONAL && GG_FroxelFogTakesLight(lightIndex))
+				continue; // GG (#263 stage 2): lit in the froxels instead
 
 			switch (type)
 			{
@@ -22992,9 +22996,28 @@ uint32_t gg_froxel_debug = 0;
 // GG (#263 stage 3a): each froxel sampled at a new place inside it each frame and blended with the last frame's grid,
 // reprojected through the last frame's view (the new frame's share; the history dropped after a resize, a frame without
 // the froxels, or the eye moving more than the cut distance in a frame)
-bool gg_froxel_temporal = false;
+bool gg_froxel_temporal = true; // on since run BG: one tap at each froxel's centre showed a dense volume's leaf shadows as blocks
 float gg_froxel_blend = 0.1f;
 float gg_froxel_cut = 1000.0f;
+// GG (#263 stage 2): local fog volumes from Lua (AddFogVolume) and the point and spot lights in the grid; see wiRenderer.h
+bool gg_froxel_lights = true;
+bool gg_froxel_take_beams = false;
+bool gg_froxel_lights_fog = false;
+uint32_t gg_froxel_max_lights = 16;
+float gg_froxel_light_boost = 1.0f;
+float gg_froxel_ambient = 1.0f;
+struct GGFroxelVolumeEntry
+{
+	int id = 0;
+	GGFroxelVolumeDesc desc;
+	std::chrono::steady_clock::time_point born;
+};
+static std::vector<GGFroxelVolumeEntry> ggFroxelVolumeStore; // at most 256
+static int ggFroxelVolumeNextId = 1;
+static std::vector<GGFroxelVolume> ggFroxelVolumeFrame; // this frame's, from the eye, nearest first
+static std::vector<uint32_t> ggFroxelLightFrame; // this frame's lights, packed for the shader (spot in the top bit)
+static std::vector<uint32_t> ggFroxelTakenLights; // the scene's light indices taken from their beams, sorted
+static bool ggFroxelSunTaken = false;
 // this frame's: decided on the main thread before the lists are recorded (GG_FroxelFogPrepare), as the shafts' gate after FSR
 // is recorded in another list; the sun's index among the visible directional lights and its boost; the grid and constants
 // the scatter used, which the apply (in the same list) takes again
@@ -23012,6 +23035,20 @@ void GG_VolumetricTemporal(const Texture& current, const Texture& history, const
 bool GG_FroxelFogPrepare(const Visibility& vis)
 {
 	ggFroxelActive = false;
+	ggFroxelSunTaken = false;
+	ggFroxelVolumeFrame.clear();
+	ggFroxelLightFrame.clear();
+	ggFroxelTakenLights.clear();
+	// stage 2: the volumes past their life and fade let go, the froxels on or not
+	const auto now = std::chrono::steady_clock::now();
+	for (size_t i = 0; i < ggFroxelVolumeStore.size();)
+	{
+		const GGFroxelVolumeEntry& e = ggFroxelVolumeStore[i];
+		if (e.desc.life_ms > 0 && std::chrono::duration<float, std::milli>(now - e.born).count() >= e.desc.life_ms + e.desc.fade_ms)
+			ggFroxelVolumeStore.erase(ggFroxelVolumeStore.begin() + i);
+		else
+			++i;
+	}
 	if (!gg_froxel_fog || vis.scene == nullptr || !ggFroxelScatterCS.IsValid() || !ggFroxelIntegrateCS.IsValid() || !PSO_ggfroxelapply.IsValid())
 		return false;
 	// the sun: the first directional light in the visible list (its index among them is its place in the shaders' list), lit
@@ -23027,11 +23064,154 @@ bool GG_FroxelFogPrepare(const Visibility& vis)
 		{
 			ggFroxelSunIndex = (uint32_t)type_idx;
 			ggFroxelSunBoost = light.IsVolumetricsEnabled() ? light.volumetric_boost : 0.0f;
-			ggFroxelActive = true;
+			ggFroxelSunTaken = true;
 			break;
 		}
 	}
+	const XMFLOAT3 eye = vis.camera->Eye;
+	const float R = std::max(std::max(1.0f, gg_froxel_near) * 2.0f, gg_froxel_range);
+	// stage 2, the volumes: thinned through their fade, those reaching into the grid's range kept, nearest first, at most
+	// GG_FROXEL_MAX_VOLUMES, their middles from the eye
+	{
+		std::vector<std::pair<float, GGFroxelVolume>> gg_nearest;
+		for (const GGFroxelVolumeEntry& e : ggFroxelVolumeStore)
+		{
+			const float age = std::chrono::duration<float, std::milli>(now - e.born).count();
+			float share = 1.0f;
+			if (e.desc.life_ms > 0 && age > e.desc.life_ms)
+				share = std::max(0.0f, 1.0f - (age - e.desc.life_ms) / std::max(1.0f, e.desc.fade_ms));
+			const float reach = std::max(e.desc.radius, e.desc.height > 0 ? e.desc.height : e.desc.radius);
+			const float dx = e.desc.position.x - eye.x, dy = e.desc.position.y - eye.y, dz = e.desc.position.z - eye.z;
+			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+			if (dist - reach > R || e.desc.density * share <= 0)
+				continue;
+			GGFroxelVolume v = {};
+			v.centre = XMFLOAT3(dx, dy, dz);
+			v.radius = std::max(1.0f, e.desc.radius);
+			v.height = e.desc.height > 0 ? e.desc.height : v.radius;
+			v.density = e.desc.density * share;
+			v.tint = e.desc.tint;
+			v.soft = e.desc.soft;
+			v.ambient = e.desc.ambient;
+			v.billow = std::min(1.0f, std::max(0.0f, e.desc.billow));
+			gg_nearest.push_back(std::make_pair(std::max(0.0f, dist - reach), v));
+		}
+		std::sort(gg_nearest.begin(), gg_nearest.end(), [](const std::pair<float, GGFroxelVolume>& a, const std::pair<float, GGFroxelVolume>& b) { return a.first < b.first; });
+		for (size_t i = 0; i < gg_nearest.size() && i < GG_FROXEL_MAX_VOLUMES; ++i)
+			ggFroxelVolumeFrame.push_back(gg_nearest[i].second);
+	}
+	// stage 2, the lights: the visible point and spot lights (each counted among its type as the shaders' list holds them, as
+	// DrawVolumeLights counts them) that are lit and reach into the grid's range, nearest first; a light with a beam left to
+	// it unless take_beams or its reach meets one of this frame's volumes (a lamp standing in smoke lights the smoke)
+	if (gg_froxel_lights)
+	{
+		struct Candidate { float dist; uint32_t packed; uint32_t lightIndex; bool beam; };
+		std::vector<Candidate> candidates;
+		int point_idx = -1, spot_idx = -1;
+		for (size_t i = 0; i < vis.visibleLights.size(); ++i)
+		{
+			const uint32_t lightIndex = vis.visibleLights[i];
+			const LightComponent& light = vis.scene->lights[lightIndex];
+			const bool spot = light.GetType() == LightComponent::SPOT;
+			if (spot) spot_idx++;
+			else if (light.GetType() == LightComponent::POINT) point_idx++;
+			else continue;
+			if (light.GetRange() < 2.0f || light.intensity <= 0)
+				continue;
+			const bool beam = light.IsVolumetricsEnabled();
+			bool gg_in_volume = false;
+			if (beam && !gg_froxel_take_beams)
+			{
+				for (const GGFroxelVolume& v : ggFroxelVolumeFrame)
+				{
+					const float rx = light.position.x - eye.x - v.centre.x, ry = light.position.y - eye.y - v.centre.y, rz = light.position.z - eye.z - v.centre.z;
+					const float reach = std::max(v.radius, v.height) + light.GetRange();
+					if (rx * rx + ry * ry + rz * rz < reach * reach)
+					{
+						gg_in_volume = true;
+						break;
+					}
+				}
+			}
+			if (beam && !gg_froxel_take_beams && !gg_in_volume)
+				continue;
+			const float dx = light.position.x - eye.x, dy = light.position.y - eye.y, dz = light.position.z - eye.z;
+			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+			if (dist - light.GetRange() > R)
+				continue;
+			const uint32_t index = (uint32_t)(spot ? spot_idx : point_idx);
+			candidates.push_back({ std::max(0.0f, dist - light.GetRange()), (spot ? 0x80000000u : 0u) | index, lightIndex, beam });
+		}
+		std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.dist < b.dist; });
+		const size_t cap = std::min<size_t>(GG_FROXEL_MAX_LIGHTS, gg_froxel_max_lights);
+		for (size_t i = 0; i < candidates.size() && i < cap; ++i)
+		{
+			ggFroxelLightFrame.push_back(candidates[i].packed);
+			if (candidates[i].beam)
+				ggFroxelTakenLights.push_back(candidates[i].lightIndex);
+		}
+		std::sort(ggFroxelTakenLights.begin(), ggFroxelTakenLights.end());
+	}
+	// the grid is drawn for the sun, for any volume, or for lights alone when they scatter from the fog and haze; lights taken
+	// from their beams lose them only when it is drawn
+	ggFroxelActive = ggFroxelSunTaken || !ggFroxelVolumeFrame.empty() || (gg_froxel_lights_fog && !ggFroxelLightFrame.empty());
+	if (!ggFroxelActive)
+	{
+		ggFroxelLightFrame.clear();
+		ggFroxelTakenLights.clear();
+	}
 	return ggFroxelActive;
+}
+bool GG_FroxelFogSunTaken()
+{
+	return ggFroxelActive && ggFroxelSunTaken;
+}
+bool GG_FroxelFogTakesLight(uint32_t lightIndex)
+{
+	return std::binary_search(ggFroxelTakenLights.begin(), ggFroxelTakenLights.end(), lightIndex);
+}
+void GG_FroxelFogStats(uint32_t& lights, uint32_t& volumes, uint32_t& taken)
+{
+	lights = (uint32_t)ggFroxelLightFrame.size();
+	volumes = (uint32_t)ggFroxelVolumeFrame.size();
+	taken = (uint32_t)ggFroxelTakenLights.size();
+}
+int GG_FroxelVolumeAdd(const GGFroxelVolumeDesc& desc)
+{
+	if (ggFroxelVolumeStore.size() >= 256)
+		return 0;
+	GGFroxelVolumeEntry e;
+	e.id = ggFroxelVolumeNextId++;
+	e.desc = desc;
+	e.born = std::chrono::steady_clock::now();
+	ggFroxelVolumeStore.push_back(e);
+	return e.id;
+}
+bool GG_FroxelVolumeGet(int id, GGFroxelVolumeDesc& desc)
+{
+	for (const GGFroxelVolumeEntry& e : ggFroxelVolumeStore)
+		if (e.id == id) { desc = e.desc; return true; }
+	return false;
+}
+bool GG_FroxelVolumeSet(int id, const GGFroxelVolumeDesc& desc)
+{
+	for (GGFroxelVolumeEntry& e : ggFroxelVolumeStore)
+		if (e.id == id) { e.desc = desc; return true; }
+	return false;
+}
+bool GG_FroxelVolumeRemove(int id)
+{
+	for (size_t i = 0; i < ggFroxelVolumeStore.size(); ++i)
+		if (ggFroxelVolumeStore[i].id == id) { ggFroxelVolumeStore.erase(ggFroxelVolumeStore.begin() + i); return true; }
+	return false;
+}
+void GG_FroxelVolumeClear()
+{
+	ggFroxelVolumeStore.clear();
+}
+uint32_t GG_FroxelVolumeCount()
+{
+	return (uint32_t)ggFroxelVolumeStore.size();
 }
 bool GG_FroxelFogActive()
 {
@@ -23082,9 +23262,12 @@ void GG_FroxelFog(XMUINT2 resolution, CommandList cmd)
 	}
 	GGFroxelCB cb = {};
 	cb.froxel_grid = XMUINT3(gx, gy, gz);
-	uint32_t flags = GG_FROXEL_FLAG_SUN | GG_FROXEL_FLAG_OCEAN;
+	uint32_t flags = GG_FROXEL_FLAG_OCEAN;
+	if (ggFroxelSunTaken) flags |= GG_FROXEL_FLAG_SUN;
+	if (gg_froxel_lights_fog) flags |= GG_FROXEL_FLAG_LIGHTS_FOG;
 	if (gg_froxel_height_medium) flags |= GG_FROXEL_FLAG_HEIGHT;
 	if (gg_froxel_tail > 0) flags |= GG_FROXEL_FLAG_TAIL;
+	if (gg_froxel_smooth) flags |= GG_FROXEL_FLAG_SMOOTH;
 	if (gg_froxel_debug) flags |= GG_FROXEL_FLAG_DEBUG;
 	cb.froxel_flags = flags;
 	const float n = std::max(1.0f, gg_froxel_near);
@@ -23100,6 +23283,29 @@ void GG_FroxelFog(XMUINT2 resolution, CommandList cmd)
 	cb.froxel_taps = gg_froxel_taps >= 4 ? 4 : 1;
 	cb.froxel_sun = ggFroxelSunIndex;
 	cb.froxel_fog_scale = std::max(0.0f, gg_froxel_fog_scale);
+	// stage 2: this frame's lists in upload memory, read by the scatter through the bindless buffers
+	cb.froxel_lights_buffer = -1;
+	cb.froxel_volumes_buffer = -1;
+	cb.froxel_light_boost = std::max(0.0f, gg_froxel_light_boost);
+	cb.froxel_ambient = std::max(0.0f, gg_froxel_ambient);
+	if (!ggFroxelLightFrame.empty())
+	{
+		const GraphicsDevice::GPUAllocation mem = device->AllocateGPU(sizeof(uint32_t) * ggFroxelLightFrame.size(), cmd);
+		std::memcpy(mem.data, ggFroxelLightFrame.data(), sizeof(uint32_t) * ggFroxelLightFrame.size());
+		cb.froxel_lights_buffer = device->GetDescriptorIndex(&mem.buffer, SubresourceType::SRV);
+		cb.froxel_lights_offset = (uint32_t)mem.offset;
+		cb.froxel_light_count = (uint32_t)ggFroxelLightFrame.size();
+		cb.froxel_flags |= GG_FROXEL_FLAG_LIGHTS;
+	}
+	if (!ggFroxelVolumeFrame.empty())
+	{
+		const GraphicsDevice::GPUAllocation mem = device->AllocateGPU(sizeof(GGFroxelVolume) * ggFroxelVolumeFrame.size(), cmd);
+		std::memcpy(mem.data, ggFroxelVolumeFrame.data(), sizeof(GGFroxelVolume) * ggFroxelVolumeFrame.size());
+		cb.froxel_volumes_buffer = device->GetDescriptorIndex(&mem.buffer, SubresourceType::SRV);
+		cb.froxel_volumes_offset = (uint32_t)mem.offset;
+		cb.froxel_volume_count = (uint32_t)ggFroxelVolumeFrame.size();
+		cb.froxel_flags |= GG_FROXEL_FLAG_VOLUMES;
+	}
 	// the temporal reuse: the eye's move since the last frame decides whether the history is kept
 	const XMFLOAT3 eye = wi::scene::GetCamera().Eye;
 	const float moved = std::sqrt((eye.x - ggFroxelLastEye.x) * (eye.x - ggFroxelLastEye.x) + (eye.y - ggFroxelLastEye.y) * (eye.y - ggFroxelLastEye.y) + (eye.z - ggFroxelLastEye.z) * (eye.z - ggFroxelLastEye.z));
@@ -23145,6 +23351,28 @@ void GG_FroxelFog(XMUINT2 resolution, CommandList cmd)
 	wi::profiler::EndRange(range);
 	ggFroxelDrawn = true;
 	ggFroxelHistoryValid = gg_froxel_temporal;
+}
+// GG (#263 stage 2b): the integrated grid for the particles and transparents drawn after the apply pass, when the froxels
+// draw this frame and the grid already has this frame's size (a grid made again later this frame would leave a freed slot)
+bool gg_froxel_transparents = true;
+bool gg_froxel_smooth = true;
+void GG_FroxelFogFrameCB(FrameCB& frameCB, XMUINT2 resolution)
+{
+	frameCB.gg_froxel_index = -1;
+	if (!ggFroxelActive || !gg_froxel_transparents || resolution.x == 0 || resolution.y == 0 || !ggFroxelIntegrated.IsValid())
+		return;
+	const uint32_t gx = (resolution.x + GG_FROXEL_TILE - 1) / GG_FROXEL_TILE;
+	const uint32_t gy = (resolution.y + GG_FROXEL_TILE - 1) / GG_FROXEL_TILE;
+	if (ggFroxelIntegrated.desc.width != gx || ggFroxelIntegrated.desc.height != gy || ggFroxelIntegrated.desc.depth != GG_FROXEL_SLICES)
+		return;
+	const float n = std::max(1.0f, gg_froxel_near);
+	const float R = std::max(n * 2.0f, gg_froxel_range);
+	frameCB.gg_froxel_index = device->GetDescriptorIndex(&ggFroxelIntegrated, SubresourceType::SRV);
+	frameCB.gg_froxel_eye = wi::scene::GetCamera().Eye;
+	frameCB.gg_froxel_near = n;
+	frameCB.gg_froxel_log_ratio_rcp = 1.0f / std::log(R / n);
+	frameCB.gg_froxel_slices = (float)GG_FROXEL_SLICES;
+	frameCB.gg_froxel_uvscale = XMFLOAT2((float)resolution.x / (float)(gx * GG_FROXEL_TILE), (float)resolution.y / (float)(gy * GG_FROXEL_TILE));
 }
 void GG_FroxelFogApply(XMUINT2 resolution, CommandList cmd)
 {

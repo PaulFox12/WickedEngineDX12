@@ -92,6 +92,9 @@
 #include "brdf.hlsli"
 #include "lightingHF.hlsli"
 #include "skyAtmosphere.hlsli"
+#ifdef TRANSPARENT
+#include "ggFroxelSampleHF.hlsli"
+#endif // TRANSPARENT
 #include "fogHF.hlsli"
 #include "ShaderInterop_SurfelGI.h"
 #include "ShaderInterop_DDGI.h"
@@ -1830,6 +1833,14 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 
 
 	ApplyFog(dist, surface.V, color);
+
+#ifdef TRANSPARENT
+	// GG (#263): the froxel fog in front of a transparent surface, which is drawn after the grid's apply pass
+	{
+		const half4 gg_froxel = GGFroxelAt(surface.P);
+		color.rgb = color.rgb * gg_froxel.a + gg_froxel.rgb;
+	}
+#endif // TRANSPARENT
 
 #ifndef GG_SUPERQUICK
 	color.rgb = mul(saturationMatrix(material.GetSaturation()), color.rgb); // GGMAX 3.34: 3x3 mul per pixel

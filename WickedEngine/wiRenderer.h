@@ -1397,6 +1397,28 @@ namespace wi::renderer
 	extern uint32_t gg_froxel_taps, gg_froxel_debug;
 	extern bool gg_froxel_temporal; // stage 3a: jittered samples blended with the last frame's grid (the new frame's share, the cut)
 	extern float gg_froxel_blend, gg_froxel_cut;
+	// stage 2: the point and spot lights in the grid (at most max_lights, nearest first), lights with a beam taken from their
+	// beam (take_beams; else left to it unless its reach meets a volume), the lights scattering from the fog and haze too (lights_fog; else from the volumes
+	// alone), their share against the sun's, the volumes' share of the sky's ambient
+	extern bool gg_froxel_lights, gg_froxel_take_beams, gg_froxel_lights_fog;
+	extern uint32_t gg_froxel_max_lights;
+	extern float gg_froxel_light_boost, gg_froxel_ambient;
+	// a local fog volume (#263 stage 2, Lua AddFogVolume): an ellipsoid of density per 1,000 units at its middle, thinning
+	// over its soft share to its edge; height 0 a sphere; its tint, its share of the sky's ambient; gone life_ms after it
+	// was added, faded over fade_ms (life 0 stays)
+	struct GGFroxelVolumeDesc
+	{
+		XMFLOAT3 position = XMFLOAT3(0, 0, 0);
+		float radius = 500.0f;
+		float height = 0.0f;
+		float density = 1.0f;
+		XMFLOAT3 tint = XMFLOAT3(1, 1, 1);
+		float soft = 0.5f;
+		float ambient = 1.0f;
+		float billow = 0.6f;	// the share of its density broken into drifting billows (0 smooth)
+		float life_ms = 0.0f;
+		float fade_ms = 0.0f;
+	};
 	// GG: the half resolution particles tested against each 2x2 block's nearest depth, so a thin wire in front keeps them behind it
 	extern bool gg_particle_half_nearest;
 	// GG (#81): the grass's and GameGuru's trees' sway phases, added up frame by frame (1, default) or time x speed as before
@@ -1445,11 +1467,27 @@ namespace wi::renderer
 	// the grid made and lit (in the transparents' list, before the shafts), laid over the scene (in RenderTransparents), its
 	// textures let go, and the grid and whether it drew (the harness)
 	bool GG_FroxelFogPrepare(const Visibility& vis);
+	// GG (#263 stage 2b): the integrated grid's descriptor and mapping in the frame constants, for particles and transparents
+	extern bool gg_froxel_transparents;
+	// GG (#263): the grid laid over the scene through a cubic B-spline across its columns (true), or one linear tap
+	extern bool gg_froxel_smooth;
+	void GG_FroxelFogFrameCB(FrameCB& frameCB, XMUINT2 resolution);
 	bool GG_FroxelFogActive();
 	void GG_FroxelFog(XMUINT2 resolution, wi::graphics::CommandList cmd);
 	void GG_FroxelFogApply(XMUINT2 resolution, wi::graphics::CommandList cmd);
 	void GG_FroxelFogRelease();
 	void GG_FroxelFogGrid(uint32_t* xyz, bool& drawn);
+	// stage 2: the sun taken this frame (the shafts' and the sun's volumetric light's gates), a light taken from its beam (by
+	// its index in the scene's lights), this frame's counts; the volumes (id over 0; 0 when the store is full)
+	bool GG_FroxelFogSunTaken();
+	bool GG_FroxelFogTakesLight(uint32_t lightIndex);
+	void GG_FroxelFogStats(uint32_t& lights, uint32_t& volumes, uint32_t& taken);
+	int GG_FroxelVolumeAdd(const GGFroxelVolumeDesc& desc);
+	bool GG_FroxelVolumeGet(int id, GGFroxelVolumeDesc& desc);
+	bool GG_FroxelVolumeSet(int id, const GGFroxelVolumeDesc& desc);
+	bool GG_FroxelVolumeRemove(int id);
+	void GG_FroxelVolumeClear();
+	uint32_t GG_FroxelVolumeCount();
 	void GG_HdrProbe_Begin(wi::graphics::CommandList cmd);
 	void GG_HdrProbe_Texture(const wi::graphics::Texture& input, int slot, wi::graphics::CommandList cmd, uint32_t stride = 1);
 	void GG_HdrProbe_End(const wi::graphics::GPUBuffer* luminance, wi::graphics::CommandList cmd);

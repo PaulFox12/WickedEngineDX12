@@ -211,6 +211,15 @@ float4 main(VertextoPixel input) : SV_TARGET
 		else if (xParticleLocalOptions & 16) color.rgb = lerp(color.rgb, fog.rgb * color.a, fog.a);
 		else color.rgb = lerp(color.rgb, fog.rgb, fog.a);
 #endif // EMITTEDPARTICLE_DISTORTION
+		// GG (#263): then the froxel fog in front of the sprite, as the apply pass laid it over what is behind
+		const half4 froxel = input.froxel;
+#ifdef EMITTEDPARTICLE_DISTORTION
+		color.rgb *= froxel.a;
+#else
+		if (xParticleLocalOptions & 8) color.rgb *= froxel.a;
+		else if (xParticleLocalOptions & 16) color.rgb = color.rgb * froxel.a + froxel.rgb * color.a;
+		else color.rgb = color.rgb * froxel.a + froxel.rgb;
+#endif // EMITTEDPARTICLE_DISTORTION
 	}
 
 #ifdef EMITTEDPARTICLE_DISTORTION

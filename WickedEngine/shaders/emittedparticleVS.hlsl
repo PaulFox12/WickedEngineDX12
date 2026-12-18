@@ -8,6 +8,7 @@
 #include "ShaderInterop_EmittedParticle.h"
 #include "emittedparticleHF.hlsli"
 #include "fogHF.hlsli"
+#include "ggFroxelSampleHF.hlsli"
 #ifdef EMITTEDPARTICLE_LIGHTING
 #include "shadingHF.hlsli"
 
@@ -137,9 +138,11 @@ VertextoPixel main(uint vid : SV_VertexID, uint instanceID : SV_InstanceID)
 #endif // EMITTEDPARTICLE_LIGHTING
 	// GG: the scene's fog here for the pixel shader, none for a layer that skips it (option bit 4)
 	Out.fog = 0;
+	Out.froxel = half4(0, 0, 0, 1);
 	[branch]
 	if ((xParticleLocalOptions & 4) == 0)
 	{
+		Out.froxel = GGFroxelAt(position);
 		float3 fogV = GetCamera().position - position;
 		const float fogDist = length(fogV);
 		fogV /= max(fogDist, 0.0001);
