@@ -2621,6 +2621,22 @@ namespace wi
 			wi::image::Draw(&debugUAV, fx, cmd);
 		}
 
+		// GG (#12): the vignette, before the HUD: the picture multiplied by a circular gradient, white at the middle to the tint
+		// by the amount at the radius and past it (Wicked's image gradient, no texture)
+		if (gg_vignette_amount > 0)
+		{
+			const float a = std::min(1.0f, gg_vignette_amount);
+			wi::image::Params vfx;
+			vfx.enableFullScreen();
+			vfx.blendFlag = BLENDMODE_MULTIPLY;
+			vfx.color = XMFLOAT4(1 - a + a * gg_vignette_color.x, 1 - a + a * gg_vignette_color.y, 1 - a + a * gg_vignette_color.z, 1);
+			vfx.gradient = wi::image::Params::Gradient::Circular;
+			vfx.gradient_uv_start = XMFLOAT2(0.5f, 0.5f);
+			vfx.gradient_uv_end = XMFLOAT2(0.5f + std::max(0.05f, gg_vignette_radius), 0.5f);
+			vfx.gradient_color = XMFLOAT4(1, 1, 1, 1);
+			wi::image::Draw(nullptr, vfx, cmd);
+		}
+
 		// GGMAX 2.13: state-safe hook boundary (see the transparent hook / game task #120)
 		if (customDraw_Compose)
 		{
