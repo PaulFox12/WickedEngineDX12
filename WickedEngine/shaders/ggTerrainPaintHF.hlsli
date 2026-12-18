@@ -32,23 +32,30 @@ struct GGTerrainPaint
 	float auto_share;	// the blendmap layers' share
 };
 
-float gg_EdgeHash(float2 p)
+// a value noise, 0 to 1, smooth at a scale of 1 (the paint worn away in a crater's bowl, and gg_EdgeNoise). Its hash is an
+// integer one: a float hash of the cell gave neighbouring cells other values for the corner they share once the coordinates
+// ran into the thousands (Hanoi's), so the paint's wear broke off in squares with hard edges
+float gg_stamp_hash(int2 c)
 {
-	float3 p3 = frac(p.xyx * 0.1031);
-	p3 += dot(p3, p3.yzx + 33.33);
-	return frac((p3.x + p3.y) * p3.z);
+	uint h = (uint)c.x * 73856093u ^ (uint)c.y * 19349663u;
+	h ^= h >> 13;
+	h *= 1274126177u;
+	h ^= h >> 16;
+	return (h & 0xFFFFFF) / 16777216.0;
+}
+float gg_stamp_noise(float2 p)
+{
+	const float2 i = floor(p);
+	const float2 f = p - i;
+	const float2 u = f * f * (3 - 2 * f);
+	const int2 c = int2(i);
+	return lerp(lerp(gg_stamp_hash(c), gg_stamp_hash(c + int2(1, 0)), u.x), lerp(gg_stamp_hash(c + int2(0, 1)), gg_stamp_hash(c + int2(1, 1)), u.x), u.y);
 }
 
+// the same from -1 to 1
 float gg_EdgeNoise(float2 p)
 {
-	float2 cell = floor(p);
-	float2 f = frac(p);
-	f = f * f * (3 - 2 * f);
-	float a = gg_EdgeHash(cell);
-	float b = gg_EdgeHash(cell + float2(1, 0));
-	float c = gg_EdgeHash(cell + float2(0, 1));
-	float d = gg_EdgeHash(cell + float2(1, 1));
-	return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y) * 2 - 1;
+	return gg_stamp_noise(p) * 2 - 1;
 }
 
 // a uniform cubic B-spline's four weights at f (0-1, between the second and third of four samples)
@@ -363,24 +370,6 @@ half4 gg_terrain_sample(Texture2D tex, GGTiling t, float2 uv, float3 ts, bool fu
 // the ground), its half width and depth, opacity, alpha cut (0 blended), the texture's descriptor, flags, roughness, its
 // craters' first index, a tint, its craters' count; a crater is x, z, radius, depth. Returns the colour premultiplied by the
 // cover (xyz) and the cover (w), the stamps laid in their order; rough the cover's roughness
-
-// a value noise in world units, 0 to 1, for the paint worn away in a crater's bowl
-float gg_stamp_hash(int2 c)
-{
-	uint h = (uint)c.x * 73856093u ^ (uint)c.y * 19349663u;
-	h ^= h >> 13;
-	h *= 1274126177u;
-	h ^= h >> 16;
-	return (h & 0xFFFFFF) / 16777216.0;
-}
-float gg_stamp_noise(float2 p)
-{
-	const float2 i = floor(p);
-	const float2 f = p - i;
-	const float2 u = f * f * (3 - 2 * f);
-	const int2 c = int2(i);
-	return lerp(lerp(gg_stamp_hash(c), gg_stamp_hash(c + int2(1, 0)), u.x), lerp(gg_stamp_hash(c + int2(0, 1)), gg_stamp_hash(c + int2(1, 1)), u.x), u.y);
-}
 
 float4 gg_terrain_stamps(ByteAddressBuffer buf, uint block, float2 uv, float texel_uv, out float rough)
 {
