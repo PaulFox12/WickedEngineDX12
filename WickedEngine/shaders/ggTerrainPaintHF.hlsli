@@ -410,7 +410,7 @@ float4 gg_terrain_stamps(ByteAddressBuffer buf, uint block, float2 uv, float tex
 		const uint at = stamps_at + stamps.Load(indices_at + (run.x + k) * 4) * 64;
 		const float4 place = asfloat(stamps.Load4(at));		// centre x z, axis cos sin
 		const float4 shape = asfloat(stamps.Load4(at + 16));	// half width, half depth, opacity, alpha cut
-		const uint4 look = stamps.Load4(at + 32);				// texture, flags, roughness, unused
+		const uint4 look = stamps.Load4(at + 32);				// texture, flags and wear, roughness, craters' first
 		const float3 tint = asfloat(stamps.Load3(at + 48));
 		const float2 d = world - place.xy;
 		const float lx = dot(d, place.zw);
@@ -446,6 +446,14 @@ float4 gg_terrain_stamps(ByteAddressBuffer buf, uint block, float2 uv, float tex
 				const float n = gg_stamp_noise(world / 36) * 0.65 + gg_stamp_noise(world / 11 + 17.3) * 0.35;
 				a *= saturate((n - wear * 1.15 + 0.1) / 0.12);
 			}
+		}
+		// the road lines' wear (#241, flags' high 8 bits): the same patches as gg_terrain_markings' here, so a zebra fades where
+		// the lines beside it do
+		const float paint_wear = ((look.y >> 16) & 255) / 255.0;
+		if (a > 0 && paint_wear > 0)
+		{
+			const float n = gg_EdgeNoise(world / 40.0) * 0.6 + gg_EdgeNoise(world / 9.0 + 7.3) * 0.4;
+			a *= saturate(1 - paint_wear * (1.5 - n));
 		}
 		if (a <= 0)
 			continue;
