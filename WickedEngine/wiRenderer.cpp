@@ -2126,6 +2126,7 @@ bool LoadShader(
 )
 {
 	std::string shaderbinaryfilename = SHADERPATH + filename;
+	GG_NameShader(&shader, filename.c_str()); // GG: the pipeline compile record names its shaders
 
 	if (!permutation_defines.empty())
 	{

@@ -532,6 +532,9 @@ struct WickedDrawContext
 };
 extern thread_local WickedDrawContext g_WickedDrawContext;
 extern void (*g_pfnWickedDrawName)(const WickedDrawContext& ctx, char* text, size_t size);
+// GG: a shader's file kept by its Shader object (wiRenderer's LoadShader names each), so a pipeline compiled at its first
+// draw is named by its shaders (harness PSO_COMPILES); a null name forgets it
+void GG_NameShader(const void* shader, const char* name);
 // GG: hooks for the game's own GPU timing (set by the game, null for none): a graphics command list begun, on the thread
 // that begins it; each one just before the submit closes it (bLast for the frame's last), and the submit's end, on the main
 // thread; and a named span inside a list (the profiler's GPU ranges, wiProfiler.cpp), its begin giving an id (-1 for none)

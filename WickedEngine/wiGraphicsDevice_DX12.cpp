@@ -84,6 +84,23 @@ struct GGPipelineCompile
 static std::mutex gg_pso_compiles_lock;
 static GGPipelineCompile gg_pso_compiles[128];
 static uint32_t gg_pso_compiles_count = 0;
+static std::mutex gg_shader_names_lock;
+static std::unordered_map<const void*, std::string> gg_shader_names;
+void GG_NameShader(const void* shader, const char* name)
+{
+	std::scoped_lock l(gg_shader_names_lock);
+	if (name != nullptr) gg_shader_names[shader] = name;
+	else gg_shader_names.erase(shader);
+}
+static const char* gg_shader_name_of(const void* shader, std::string& keep)
+{
+	if (shader == nullptr) return "-";
+	std::scoped_lock l(gg_shader_names_lock);
+	auto it = gg_shader_names.find(shader);
+	if (it == gg_shader_names.end()) return "?";
+	keep = it->second;
+	return keep.c_str();
+}
 struct WickedDeviceCallTimer
 {
 	LARGE_INTEGER start;
@@ -3328,8 +3345,10 @@ std::mutex queue_locker;
 					GGPipelineCompile& c = gg_pso_compiles[gg_pso_compiles_count % arraysize(gg_pso_compiles)];
 					c.ms = (double)gg_compile_us / 1000.0;
 					c.frame = FRAMECOUNT;
-					_snprintf_s(c.what, sizeof(c.what), _TRUNCATE, "rt %u (%d) ds %d samples %u: %s", formats.NumRenderTargets,
-						formats.NumRenderTargets > 0 ? (int)formats.RTFormats[0] : -1, (int)DSFormat, sampleDesc.Count, gg_detail[0] ? gg_detail : "not a mesh draw");
+					std::string gg_vsn, gg_psn;
+					_snprintf_s(c.what, sizeof(c.what), _TRUNCATE, "rt %u (%d) ds %d samples %u: %s | vs %s ps %s", formats.NumRenderTargets,
+						formats.NumRenderTargets > 0 ? (int)formats.RTFormats[0] : -1, (int)DSFormat, sampleDesc.Count, gg_detail[0] ? gg_detail : "not a mesh draw",
+						gg_shader_name_of(pso->desc.vs, gg_vsn), gg_shader_name_of(pso->desc.ps, gg_psn));
 					gg_pso_compiles_count++;
 				}
 				if (g_pfnWickedDeviceCall)
