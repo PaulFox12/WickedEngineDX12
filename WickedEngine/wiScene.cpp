@@ -25,6 +25,7 @@ int gg_preframe2_fromprev = 1;
 #include <mutex> // GGMAX DIAG: corrupt-geometry tripwire
 #include <cmath> // GGMAX DIAG: std::isfinite
 #include <atomic> // GG: the animation key snap's count
+#include <thread> // GG: the hierarchy snapshot's thread (#297)
 #include <algorithm> // GGMAX 1.68: std::sort for front-to-back ray candidates
 
 #include "shaders/ShaderInterop_SurfelGI.h"
@@ -192,6 +193,93 @@ namespace wi::scene
 	void GetHierarchyWalkCounts(uint32_t& walks, uint32_t& full, uint32_t& fresh) { walks = gg_hier_stat_walks; full = gg_hier_stat_full; fresh = gg_hier_stat_fresh; }
 	static uint32_t gg_hier_walked_last = 0, gg_hier_roots_last = 0;
 	void GetHierarchySkipStats(uint32_t& missed, uint32_t& walked, uint32_t& roots) { missed = gg_hier_missed.load(); walked = gg_hier_walked_last; roots = gg_hier_roots_last; }
+	// GG (2026-12-18, #297): an attach to the scene whose snapshot is current keeps the snapshot: the new entry joins its
+	// parent's subtree, or becomes a new root under a parent outside the hierarchy (the subtrees already hanging under it
+	// folded into its own), and that subtree is walked next; any other attach stales the snapshot as before (a strike's
+	// effect loads and spawned models made about 1,750 of them, each a stock chain walk and a full rebuild the frame after).
+	// Harness SET_HIERSKIP attachkeep 0|1; SET_HIERSKIP check 0|1 compares every hierarchy entry's world with the stock
+	// chain walk after each update (expensive: tests only)
+	int gg_hier_attach_keep = 1;
+	int gg_hier_attach_check = 0;
+	// kept: into the parent's subtree, as a new root, roots folded in; stale: switched off, another scene or no snapshot,
+	// the snapshot already stale, another thread, the snapshot being built or walked, the parent not in the snapshot
+	static std::atomic<uint32_t> gg_hier_keep_counts[3] = {}, gg_hier_keep_stale[6] = {};
+	static uint32_t gg_hier_check_runs = 0, gg_hier_check_bad = 0, gg_hier_check_bad_kept = 0, gg_hier_check_entries = 0;
+	static wi::ecs::Entity gg_hier_check_first_bad = wi::ecs::INVALID_ENTITY;
+	static float gg_hier_check_worst = 0;
+	void GetHierarchyAttachKeep(uint32_t* k16)
+	{
+		for (int i = 0; i < 3; i++) k16[i] = gg_hier_keep_counts[i].load();
+		for (int i = 0; i < 6; i++) k16[3 + i] = gg_hier_keep_stale[i].load();
+		k16[9] = gg_hier_check_runs; k16[10] = gg_hier_check_bad; k16[11] = gg_hier_check_bad_kept; k16[12] = gg_hier_check_entries;
+		k16[13] = (uint32_t)gg_hier_check_first_bad; k16[14] = (uint32_t)(gg_hier_check_worst * 1000.0f); k16[15] = 0;
+	}
+	void ResetHierarchyAttachKeep()
+	{
+		for (int i = 0; i < 3; i++) gg_hier_keep_counts[i] = 0;
+		for (int i = 0; i < 6; i++) gg_hier_keep_stale[i] = 0;
+		gg_hier_check_runs = gg_hier_check_bad = gg_hier_check_bad_kept = gg_hier_check_entries = 0;
+		gg_hier_check_first_bad = wi::ecs::INVALID_ENTITY; gg_hier_check_worst = 0;
+	}
+	// the thread that builds and walks the snapshot (the scene's update), the walk dispatched and not yet waited, the roots
+	// an attach added to or made (marked for the next walk), and each root kept through an attach since the last rebuild
+	static std::thread::id gg_hier_snapshot_thread;
+	static bool gg_hier_walk_busy = false;
+	static wi::vector<uint32_t> gg_hier_attach_pending;
+	static wi::vector<uint8_t> gg_hier_attach_touched;
+	extern bool gg_hierarchy_levelorder;
+	extern bool gg_hier_snapshot_valid;
+	extern const void* gg_hier_snapshot_scene;
+	// GG (#297): every hierarchy entry's world against the stock chain walk (each ancestor's local matrix in turn), after the
+	// scene update's walk; counts the entries off (worst: the largest error over its limit, 1 at the limit), and those in a
+	// subtree an attach kept
+	static void gg_hier_check_walk(Scene& s)
+	{
+		gg_hier_check_runs++;
+		const uint32_t n = (uint32_t)s.hierarchy.GetCount();
+		gg_hier_check_entries = n;
+		std::atomic<uint32_t> bad{ 0 }, bad_kept{ 0 };
+		static std::mutex worst_lock;
+		wi::jobsystem::context cctx;
+		wi::jobsystem::Dispatch(cctx, n, 256, [&](wi::jobsystem::JobArgs args) {
+			const Entity e = s.hierarchy.GetEntity(args.jobIndex);
+			const TransformComponent* t = s.transforms.GetComponent(e);
+			if (t == nullptr) return;
+			XMMATRIX m = t->GetLocalMatrix();
+			Entity p = s.hierarchy[args.jobIndex].parentID;
+			uint32_t guard = 0;
+			while (p != INVALID_ENTITY && guard++ < 256)
+			{
+				const TransformComponent* tp = s.transforms.GetComponent(p);
+				if (tp != nullptr) m = m * tp->GetLocalMatrix();
+				const HierarchyComponent* hp = s.hierarchy.GetComponent(p);
+				p = hp != nullptr ? hp->parentID : INVALID_ENTITY;
+			}
+			XMFLOAT4X4 w; XMStoreFloat4x4(&w, m);
+			// off: a rotation or scale element by more than 1e-3 of its size, or the place by more than a quarter unit (a float's
+			// step is 0.016 a unit 150,000 units out, so a relative test on the place would pass a 15 unit error there)
+			float d = 0;
+			for (int k = 0; k < 16; k++)
+			{
+				const float a = (&w._11)[k], b = (&t->world._11)[k];
+				const float err = (k >= 12 && k <= 14) ? std::abs(a - b) / 0.25f : std::abs(a - b) / (1e-3f * std::max(1.0f, std::abs(a)));
+				d = std::max(d, err);
+			}
+			if (!(d <= 1.0f))
+			{
+				bad.fetch_add(1, std::memory_order_relaxed);
+				auto it = s.gg_hier_node_root.find(e);
+				if (it != s.gg_hier_node_root.end() && it->second < gg_hier_attach_touched.size() && gg_hier_attach_touched[it->second] != 0)
+					bad_kept.fetch_add(1, std::memory_order_relaxed);
+				std::scoped_lock lock(worst_lock);
+				if (gg_hier_check_first_bad == INVALID_ENTITY) gg_hier_check_first_bad = e;
+				if (d > gg_hier_check_worst) gg_hier_check_worst = d;
+			}
+		});
+		wi::jobsystem::Wait(cctx);
+		gg_hier_check_bad += bad.load();
+		gg_hier_check_bad_kept += bad_kept.load();
+	}
 	int gg_prev_by_entity = 1;
 	static uint64_t gg_prev_moved_total = 0, gg_prev_fresh_total = 0;
 	void GetPrevMatrixCounts(uint64_t& moved, uint64_t& fresh) { moved = gg_prev_moved_total; fresh = gg_prev_fresh_total; }
@@ -702,6 +790,8 @@ namespace wi::scene
 		GG_SCENE_SYS("Material", RunMaterialUpdateSystem(ctx));
 
 		wi::jobsystem::Wait(ctx); // dependencies
+		gg_hier_walk_busy = false; // GG (#297): the walk is done, attaches may keep the snapshot again
+		if (gg_hier_attach_check != 0 && gg_hier_snapshot_scene == this) gg_hier_check_walk(*this);
 
 		wi::profiler::EndRange(gg_range_s2); // GGMAX 1.32
 		wi::profiler::gg_trace_mark("scn-s2"); // GGMAX 2.61
@@ -2413,9 +2503,79 @@ namespace wi::scene
 			Component_Detach(entity);
 		}
 
+		// GG (#297): whether the snapshot can be kept through this attach, decided before the entry is made (-1 kept, else why not)
+		int gg_keep_why = -1;
+		uint32_t gg_root = ~0u;
+		if (gg_hier_attach_keep == 0 || !gg_hierarchy_levelorder) gg_keep_why = 0;
+		else if (!gg_hier_snapshot_valid || gg_hier_snapshot_scene != this) gg_keep_why = 1;
+		else if (gg_hier_snapshot_mutation != gg_hier_mutation_counter.load(std::memory_order_acquire) ||
+			gg_hier_snapshot_count != hierarchy.GetCount() || gg_hier_root_dirty.size() != gg_hier_roots.size()) gg_keep_why = 2;
+		else if (std::this_thread::get_id() != gg_hier_snapshot_thread) gg_keep_why = 3;
+		else if (gg_hier_walk_busy || wi::jobsystem::IsBusy(topdown_hierarchy_workload)) gg_keep_why = 4;
+		else if (parent != INVALID_ENTITY && hierarchy.Contains(parent))
+		{
+			auto gg_it = gg_hier_node_root.find(parent);
+			if (gg_it == gg_hier_node_root.end()) gg_keep_why = 5;
+			else gg_root = gg_it->second;
+		}
+
 		HierarchyComponent& parentcomponent = hierarchy.Create(entity);
 		parentcomponent.parentID = parent;
-		gg_hier_mutation_counter.fetch_add(1, std::memory_order_relaxed); gg_hier_bumps[child_already_in_local_space ? 6 : 5]++; // GGMAX 1.36b
+		if (gg_keep_why < 0)
+		{
+			// the entry joins its parent's subtree, or under a parent outside the hierarchy it is a root of its own
+			if (gg_root == ~0u)
+			{
+				gg_root = (uint32_t)gg_hier_roots.size();
+				GGHierRoot& gg_new_root = gg_hier_roots.emplace_back();
+				gg_new_root.entity = entity;
+				gg_new_root.parent = parent;
+				gg_hier_root_dirty.push_back(1);
+				if (parent != INVALID_ENTITY) gg_hier_parent_roots[parent].push_back(gg_root);
+				gg_hier_keep_counts[1]++;
+			}
+			else
+			{
+				gg_hier_keep_counts[0]++;
+			}
+			topdown_hierarchy[parent].push_back(entity);
+			gg_hier_node_root[entity] = gg_root;
+			// entries already attached under the entity were roots of their own (their parent was outside the hierarchy):
+			// their subtrees are folded into the entity's, their roots left empty until the next rebuild
+			auto gg_pit = gg_hier_parent_roots.find(entity);
+			if (gg_pit != gg_hier_parent_roots.end())
+			{
+				wi::vector<Entity> gg_stack;
+				for (uint32_t r : gg_pit->second)
+				{
+					if (r < gg_hier_roots.size() && gg_hier_roots[r].entity != INVALID_ENTITY)
+					{
+						gg_stack.push_back(gg_hier_roots[r].entity);
+						gg_hier_roots[r].entity = INVALID_ENTITY;
+						gg_hier_keep_counts[2]++;
+					}
+				}
+				gg_hier_parent_roots.erase(gg_pit);
+				uint32_t gg_guard = 0;
+				while (!gg_stack.empty() && gg_guard++ < 100000u)
+				{
+					const Entity e = gg_stack.back();
+					gg_stack.pop_back();
+					gg_hier_node_root[e] = gg_root;
+					auto gg_t = topdown_hierarchy.find(e);
+					if (gg_t != topdown_hierarchy.end()) for (Entity c : gg_t->second) gg_stack.push_back(c);
+				}
+			}
+			gg_hier_attach_pending.push_back(gg_root);
+			if (gg_hier_attach_touched.size() < gg_hier_roots.size()) gg_hier_attach_touched.resize(gg_hier_roots.size(), 0);
+			gg_hier_attach_touched[gg_root] = 1;
+			gg_hier_snapshot_count = hierarchy.GetCount();
+		}
+		else
+		{
+			gg_hier_keep_stale[gg_keep_why]++;
+			gg_hier_mutation_counter.fetch_add(1, std::memory_order_relaxed); gg_hier_bumps[child_already_in_local_space ? 6 : 5]++; // GGMAX 1.36b
+		}
 
 		TransformComponent* transform_parent = transforms.GetComponent(parent);
 		TransformComponent* transform_child = transforms.GetComponent(entity);
@@ -4373,7 +4533,10 @@ namespace wi::scene
 						if (pit != gg_hier_parent_roots.end()) for (uint32_t r : pit->second) gg_hier_root_dirty[r] = 1;
 					});
 					wi::jobsystem::Wait(gg_mctx);
+					// GG (#297): the subtrees an attach kept the snapshot through (an attach writes the child's world unmarked)
+					for (uint32_t r : gg_hier_attach_pending) if (r < gg_hier_root_dirty.size()) gg_hier_root_dirty[r] = 1;
 				}
+				gg_hier_attach_pending.clear();
 				// the next scan starts at the value this one began with: one made dirty while this scan ran may have taken it
 				// after the scan passed it (its subtree walked twice, harmlessly)
 				gg_hier_scan_from = gg_scan_stamp;
@@ -4392,15 +4555,18 @@ namespace wi::scene
 				}
 				const uint32_t gg_walk_count = gg_listed ? (uint32_t)gg_hier_walk_list.size() : (uint32_t)gg_hier_roots.size();
 
+				gg_hier_walk_busy = true; // GG (#297): no attach changes the snapshot until Scene::Update has waited for the walk
 				wi::jobsystem::Dispatch(ctx, gg_walk_count, 8, [this, gg_skip_on, gg_full, gg_fresh, gg_listed](wi::jobsystem::JobArgs args) {
 
 					const uint32_t gg_root_index = gg_listed ? gg_hier_walk_list[args.jobIndex] : args.jobIndex;
 					const bool gg_marked = !gg_skip_on || gg_hier_root_dirty[gg_root_index] != 0;
 					if (!gg_full && !gg_marked)
 						return; // GG: nothing in this subtree changed
+					const GGHierRoot& root = gg_hier_roots[gg_root_index];
+					if (root.entity == INVALID_ENTITY)
+						return; // GG (#297): a root folded into another subtree by an attach
 					const bool gg_count_stale = gg_full && !gg_fresh && gg_skip_on && !gg_marked;
 					gg_hier_walked.fetch_add(1, std::memory_order_relaxed);
-					const GGHierRoot& root = gg_hier_roots[gg_root_index];
 
 					struct StackItem
 					{
@@ -11700,6 +11866,7 @@ namespace wi::scene
 	void Scene::StartBuildTopDownHierarchy()
 	{
 		WaitBuildTopDownHierarchy();
+		gg_hier_snapshot_thread = std::this_thread::get_id(); // GG (#297): only this thread's attaches may keep the snapshot
 
 		// GGMAX 3.14: nothing changed since the last build -> the snapshot still describes this
 		// hierarchy exactly, so rebuilding it reproduces the same data. Guarded on the SAME pair
@@ -11767,6 +11934,8 @@ namespace wi::scene
 				}
 			}
 			gg_hier_root_dirty.assign(gg_hier_roots.size(), 1);
+			gg_hier_attach_pending.clear(); // GG (#297): a rebuilt snapshot holds every attach and walks every root
+			gg_hier_attach_touched.assign(gg_hier_roots.size(), 0);
 			gg_hier_maps_fresh = true;
 			gg_hier_snapshot_count = hierarchy.GetCount(); // GGMAX 1.36 (review F9/F11)
 			// GGMAX 3.14: this snapshot is now current FOR THIS SCENE.

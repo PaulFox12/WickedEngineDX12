@@ -50,6 +50,14 @@ namespace wi::scene
 	void GetHierarchyMissed(wi::ecs::Entity* ents, uint64_t* frames, int* kinds, float* deltas, uint32_t* masks, uint32_t& count);
 	void GetHierarchyWalkCounts(uint32_t& walks, uint32_t& full, uint32_t& fresh);
 	void GetHierarchyBumps(uint32_t* b8);
+	// GG (#297): an attach keeps the hierarchy snapshot (1) or stales it as before (0); the check compares every entry's world
+	// with the stock chain walk after each update (tests only). Counts: kept into a subtree, as a root, roots folded; stale
+	// switched off, another scene, already stale, another thread, being built or walked, parent not in it; check runs, entries
+	// off, off in a kept subtree, entries, the first off, the worst (x1000)
+	extern int gg_hier_attach_keep;
+	extern int gg_hier_attach_check;
+	void GetHierarchyAttachKeep(uint32_t* k16);
+	void ResetHierarchyAttachKeep();
 	// GG: the scene update's change counts (harness SCENE_CHANGES): last10 = transforms, dirty, hierarchy, visited, changed,
 	// objects, moved, materials, recomposed, meshes; sum10 the same summed over the updates counted
 	extern int gg_dbg_scene_changes;
