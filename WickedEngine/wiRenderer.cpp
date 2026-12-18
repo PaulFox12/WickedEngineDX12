@@ -31,6 +31,7 @@
 #include "shaders/ShaderInterop_DDGI.h"
 #include "shaders/ShaderInterop_VXGI.h"
 #include "shaders/ShaderInterop_FSR2.h"
+#include "shaders/ShaderInterop_GGFroxel.h" // GG: the froxel fog (#263)
 #include "wiGraphicsDevice_DX12.h" // GGMAX: AMD's FidelityFX upscaler records into the DX12 command list
 #include "gg_ffx/api/include/dx12/ffx_api_dx12.h"
 #include "gg_ffx/upscalers/include/ffx_upscale.h"
@@ -2228,6 +2229,13 @@ static Shader ggVolumetricTemporalCS; // GG: the volumetric lights averaged over
 static Shader ggSkyVisibilityCS; // GG: the share of the sky seen past the buildings, at half resolution (#284)
 static Shader ggSkyVisibilityApplyCS; // GG: and multiplied into the AO
 static Shader ggLightViewCS; // GG: #293's screen views, a lighting source's own texture over the frame
+static Shader ggFroxelScatterCS, ggFroxelIntegrateCS, ggFroxelApplyPS; // GG: the froxel fog (#263, GG_FroxelFog)
+static PipelineState PSO_ggfroxelapply;
+static Texture ggFroxelScatter[2], ggFroxelIntegrated; // GG: the scatter ping-ponged, the other one the history (temporal)
+static int ggFroxelScatterIndex = 0;
+static bool ggFroxelHistoryValid = false;
+static XMFLOAT3 ggFroxelLastEye = XMFLOAT3(0, 0, 0);
+static uint32_t ggFroxelFrame = 0;
 static Texture ggSkyMap; // GG: GameGuru's height map of the level's tops, with max mips (GG_SkyMap_Set)
 static Texture ggSkyVisHalf; // GG: the share of the sky seen at half resolution
 static Texture ggSkyVisTemp; // GG: the blur's own half resolution texture
@@ -2480,6 +2488,9 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggParticleCompositeCS, "ggparticlecompositeCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggHdrProbeCS, "gg_hdrprobeCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggVolumetricTemporalCS, "ggVolumetricTemporalCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggFroxelScatterCS, "ggFroxelScatterCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggFroxelIntegrateCS, "ggFroxelIntegrateCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, ggFroxelApplyPS, "ggFroxelApplyPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityCS, "ggSkyVisibilityCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityApplyCS, "ggSkyVisibilityCS_apply.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityPointCS, "ggSkyVisibilityCS_point.cso"); });
@@ -2707,6 +2718,28 @@ void LoadShaders()
 		desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 		desc.pt = PrimitiveTopology::TRIANGLELIST;
 		device->CreatePipelineState(&desc, &PSO_particlecomposite);
+	}
+	// GG (#263): the froxel fog over the scene: scene * the haze's transmittance + the light gathered
+	if (ggFroxelApplyPS.IsValid())
+	{
+		static BlendState froxelBlend;
+		froxelBlend.render_target[0].blend_enable = true;
+		froxelBlend.render_target[0].src_blend = Blend::ONE;
+		froxelBlend.render_target[0].dest_blend = Blend::SRC_ALPHA;
+		froxelBlend.render_target[0].blend_op = BlendOp::ADD;
+		froxelBlend.render_target[0].src_blend_alpha = Blend::ZERO;
+		froxelBlend.render_target[0].dest_blend_alpha = Blend::ONE;
+		froxelBlend.render_target[0].blend_op_alpha = BlendOp::ADD;
+		froxelBlend.render_target[0].render_target_write_mask = ColorWrite::ENABLE_ALL;
+		froxelBlend.independent_blend_enable = false;
+		PipelineStateDesc desc;
+		desc.vs = &shaders[VSTYPE_SCREEN];
+		desc.ps = &ggFroxelApplyPS;
+		desc.bs = &froxelBlend;
+		desc.rs = &rasterizers[RSTYPE_DOUBLESIDED];
+		desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
+		desc.pt = PrimitiveTopology::TRIANGLELIST;
+		device->CreatePipelineState(&desc, &PSO_ggfroxelapply);
 	}
 
 	if (device->CheckCapability(GraphicsDeviceCapability::MESH_SHADER))
@@ -22935,11 +22968,208 @@ float gg_volumetric_temporal_share_frame = 1.0f;
 float gg_volumetric_motion_move = 3.0f;
 float gg_volumetric_motion_turn = 0.6f;
 float gg_volumetric_motion_floor = 0.15f;
+// GG (#263, 2026-12-18): the froxel fog, stage 1 (docs/2026-12-18_volumetric_fog_design.md): the sun's light scattered by the
+// fog and a near haze in a grid over the view (one froxel to 14 x 14 render pixels, 64 slices exponential in depth to the
+// range), through its shadow cascades, summed front to back and laid over the scene at each pixel's own depth before FSR's
+// opaque-only copy. Off by default (harness SET_FROXELFOG); on, and with the sun's volumetric flag on (or forced), it takes
+// the place of the sun's volumetric light and, with replace_shafts, of the screen-space shafts. The haze's density per
+// 1,000 units (the sun's boost adds boost_scale a unit), the phase's g, the tail's share past the range, the fog's own share
+bool gg_froxel_fog = false;
+bool gg_froxel_replace_shafts = true;
+bool gg_froxel_force_sun = false;
+bool gg_froxel_height_medium = true;
+float gg_froxel_medium = 0.01f;
+float gg_froxel_boost_scale = 0.002f;
+float gg_froxel_g = 0.66f;
+float gg_froxel_intensity = 1.0f;
+float gg_froxel_albedo = 1.0f;
+float gg_froxel_near = 50.0f;
+float gg_froxel_range = 8000.0f;
+float gg_froxel_tail = 1.0f;
+float gg_froxel_fog_scale = 1.0f;
+uint32_t gg_froxel_taps = 1;
+uint32_t gg_froxel_debug = 0;
+// GG (#263 stage 3a): each froxel sampled at a new place inside it each frame and blended with the last frame's grid,
+// reprojected through the last frame's view (the new frame's share; the history dropped after a resize, a frame without
+// the froxels, or the eye moving more than the cut distance in a frame)
+bool gg_froxel_temporal = false;
+float gg_froxel_blend = 0.1f;
+float gg_froxel_cut = 1000.0f;
+// this frame's: decided on the main thread before the lists are recorded (GG_FroxelFogPrepare), as the shafts' gate after FSR
+// is recorded in another list; the sun's index among the visible directional lights and its boost; the grid and constants
+// the scatter used, which the apply (in the same list) takes again
+static bool ggFroxelActive = false;
+static uint32_t ggFroxelSunIndex = 0;
+static float ggFroxelSunBoost = 0;
+static GGFroxelCB ggFroxelCBLast = {};
+static bool ggFroxelDrawn = false;
 bool gg_ao_temporal = true;
 float gg_ao_temporal_blend = 0.85f;
 void GG_VolumetricTemporal(const Texture& current, const Texture& history, const Texture& output, bool historyValid, CommandList cmd)
 {
 	GG_TemporalFilter(current, history, output, historyValid, gg_volumetric_temporal_blend * gg_volumetric_temporal_share_frame, cmd);
+}
+bool GG_FroxelFogPrepare(const Visibility& vis)
+{
+	ggFroxelActive = false;
+	if (!gg_froxel_fog || vis.scene == nullptr || !ggFroxelScatterCS.IsValid() || !ggFroxelIntegrateCS.IsValid() || !PSO_ggfroxelapply.IsValid())
+		return false;
+	// the sun: the first directional light in the visible list (its index among them is its place in the shaders' list), lit
+	// when its volumetric flag is on (SetSunVolumetrics; the game's sun_shafts.lua turns it off at night), or forced
+	int type_idx = -1;
+	for (size_t i = 0; i < vis.visibleLights.size(); ++i)
+	{
+		const LightComponent& light = vis.scene->lights[vis.visibleLights[i]];
+		if (light.GetType() != LightComponent::DIRECTIONAL)
+			continue;
+		type_idx++;
+		if (light.IsVolumetricsEnabled() || gg_froxel_force_sun)
+		{
+			ggFroxelSunIndex = (uint32_t)type_idx;
+			ggFroxelSunBoost = light.IsVolumetricsEnabled() ? light.volumetric_boost : 0.0f;
+			ggFroxelActive = true;
+			break;
+		}
+	}
+	return ggFroxelActive;
+}
+bool GG_FroxelFogActive()
+{
+	return ggFroxelActive;
+}
+void GG_FroxelFogGrid(uint32_t* xyz, bool& drawn)
+{
+	xyz[0] = ggFroxelCBLast.froxel_grid.x;
+	xyz[1] = ggFroxelCBLast.froxel_grid.y;
+	xyz[2] = ggFroxelCBLast.froxel_grid.z;
+	drawn = ggFroxelDrawn;
+}
+static float ggFroxelHalton(uint32_t i, uint32_t b)
+{
+	float f = 1, r = 0;
+	while (i > 0) { f /= (float)b; r += f * (float)(i % b); i /= b; }
+	return r;
+}
+void GG_FroxelFog(XMUINT2 resolution, CommandList cmd)
+{
+	ggFroxelDrawn = false;
+	if (!ggFroxelActive || resolution.x == 0 || resolution.y == 0)
+	{
+		ggFroxelHistoryValid = false;
+		return;
+	}
+	const uint32_t gx = (resolution.x + GG_FROXEL_TILE - 1) / GG_FROXEL_TILE;
+	const uint32_t gy = (resolution.y + GG_FROXEL_TILE - 1) / GG_FROXEL_TILE;
+	const uint32_t gz = GG_FROXEL_SLICES;
+	if (!ggFroxelScatter[0].IsValid() || !ggFroxelScatter[1].IsValid() || !ggFroxelIntegrated.IsValid() || ggFroxelScatter[0].desc.width != gx || ggFroxelScatter[0].desc.height != gy)
+	{
+		TextureDesc desc;
+		desc.type = TextureDesc::Type::TEXTURE_3D;
+		desc.width = gx;
+		desc.height = gy;
+		desc.depth = gz;
+		desc.format = Format::R16G16B16A16_FLOAT;
+		desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+		desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
+		device->CreateTexture(&desc, nullptr, &ggFroxelScatter[0]);
+		device->SetName(&ggFroxelScatter[0], "ggFroxelScatter[0]");
+		device->CreateTexture(&desc, nullptr, &ggFroxelScatter[1]);
+		device->SetName(&ggFroxelScatter[1], "ggFroxelScatter[1]");
+		ggFroxelHistoryValid = false;
+		desc.layout = ResourceState::SHADER_RESOURCE;
+		device->CreateTexture(&desc, nullptr, &ggFroxelIntegrated);
+		device->SetName(&ggFroxelIntegrated, "ggFroxelIntegrated");
+	}
+	GGFroxelCB cb = {};
+	cb.froxel_grid = XMUINT3(gx, gy, gz);
+	uint32_t flags = GG_FROXEL_FLAG_SUN | GG_FROXEL_FLAG_OCEAN;
+	if (gg_froxel_height_medium) flags |= GG_FROXEL_FLAG_HEIGHT;
+	if (gg_froxel_tail > 0) flags |= GG_FROXEL_FLAG_TAIL;
+	if (gg_froxel_debug) flags |= GG_FROXEL_FLAG_DEBUG;
+	cb.froxel_flags = flags;
+	const float n = std::max(1.0f, gg_froxel_near);
+	const float R = std::max(n * 2.0f, gg_froxel_range);
+	cb.froxel_z_near = n;
+	cb.froxel_z_range = R;
+	cb.froxel_log_ratio_rcp = 1.0f / std::log(R / n);
+	cb.froxel_medium = std::max(0.0f, gg_froxel_medium + ggFroxelSunBoost * gg_froxel_boost_scale);
+	cb.froxel_g = std::max(-0.95f, std::min(0.95f, gg_froxel_g));
+	cb.froxel_intensity = std::max(0.0f, gg_froxel_intensity);
+	cb.froxel_albedo = std::max(0.0f, gg_froxel_albedo);
+	cb.froxel_tail = std::max(0.0f, gg_froxel_tail);
+	cb.froxel_taps = gg_froxel_taps >= 4 ? 4 : 1;
+	cb.froxel_sun = ggFroxelSunIndex;
+	cb.froxel_fog_scale = std::max(0.0f, gg_froxel_fog_scale);
+	// the temporal reuse: the eye's move since the last frame decides whether the history is kept
+	const XMFLOAT3 eye = wi::scene::GetCamera().Eye;
+	const float moved = std::sqrt((eye.x - ggFroxelLastEye.x) * (eye.x - ggFroxelLastEye.x) + (eye.y - ggFroxelLastEye.y) * (eye.y - ggFroxelLastEye.y) + (eye.z - ggFroxelLastEye.z) * (eye.z - ggFroxelLastEye.z));
+	ggFroxelLastEye = eye;
+	if (!gg_froxel_temporal || moved > gg_froxel_cut)
+		ggFroxelHistoryValid = false;
+	if (gg_froxel_temporal)
+	{
+		cb.froxel_flags |= GG_FROXEL_FLAG_TEMPORAL;
+		const uint32_t k = (ggFroxelFrame++ % 16) + 1;
+		cb.froxel_jitter = XMFLOAT3(ggFroxelHalton(k, 2) - 0.5f, ggFroxelHalton(k, 3) - 0.5f, ggFroxelHalton(k, 5) - 0.5f);
+		cb.froxel_blend = std::max(0.01f, std::min(1.0f, gg_froxel_blend));
+		cb.froxel_history = ggFroxelHistoryValid ? 1u : 0u;
+		ggFroxelScatterIndex = 1 - ggFroxelScatterIndex;
+	}
+	else
+	{
+		cb.froxel_blend = 1;
+	}
+	Texture& scatter = ggFroxelScatter[ggFroxelScatterIndex];
+	Texture& history = ggFroxelScatter[1 - ggFroxelScatterIndex];
+	ggFroxelCBLast = cb;
+
+	auto range = wi::profiler::BeginRangeGPU("Froxel Fog", cmd);
+	device->EventBegin("GG_FroxelFog", cmd);
+	BindCommonResources(cmd);
+	device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGFroxelCB), cmd);
+
+	device->BindComputeShader(&ggFroxelScatterCS, cmd);
+	device->BindResource(&history, 0, cmd);
+	device->Barrier(GPUBarrier::Image(&scatter, scatter.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+	device->BindUAV(&scatter, 0, cmd);
+	device->Dispatch((gx + GG_FROXEL_BLOCKSIZE - 1) / GG_FROXEL_BLOCKSIZE, (gy + GG_FROXEL_BLOCKSIZE - 1) / GG_FROXEL_BLOCKSIZE, gz, cmd);
+	device->Barrier(GPUBarrier::Image(&scatter, ResourceState::UNORDERED_ACCESS, scatter.desc.layout), cmd);
+
+	device->BindComputeShader(&ggFroxelIntegrateCS, cmd);
+	device->BindResource(&scatter, 0, cmd);
+	device->Barrier(GPUBarrier::Image(&ggFroxelIntegrated, ggFroxelIntegrated.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+	device->BindUAV(&ggFroxelIntegrated, 0, cmd);
+	device->Dispatch((gx + GG_FROXEL_BLOCKSIZE - 1) / GG_FROXEL_BLOCKSIZE, (gy + GG_FROXEL_BLOCKSIZE - 1) / GG_FROXEL_BLOCKSIZE, 1, cmd);
+	device->Barrier(GPUBarrier::Image(&ggFroxelIntegrated, ResourceState::UNORDERED_ACCESS, ggFroxelIntegrated.desc.layout), cmd);
+	device->EventEnd(cmd);
+	wi::profiler::EndRange(range);
+	ggFroxelDrawn = true;
+	ggFroxelHistoryValid = gg_froxel_temporal;
+}
+void GG_FroxelFogApply(XMUINT2 resolution, CommandList cmd)
+{
+	if (!ggFroxelActive || !ggFroxelDrawn || !ggFroxelIntegrated.IsValid())
+		return;
+	auto range = wi::profiler::BeginRangeGPU("Froxel Fog Apply", cmd);
+	device->EventBegin("GG_FroxelFogApply", cmd);
+	device->BindPipelineState(&PSO_ggfroxelapply, cmd);
+	device->BindDynamicConstantBuffer(ggFroxelCBLast, CB_GETBINDSLOT(GGFroxelCB), cmd);
+	device->BindResource(&ggFroxelIntegrated, 0, cmd);
+	Viewport vp;
+	vp.width = (float)resolution.x;
+	vp.height = (float)resolution.y;
+	device->BindViewports(1, &vp, cmd);
+	device->Draw(3, 0, cmd);
+	device->EventEnd(cmd);
+	wi::profiler::EndRange(range);
+}
+void GG_FroxelFogRelease()
+{
+	ggFroxelScatter[0] = {};
+	ggFroxelScatter[1] = {};
+	ggFroxelIntegrated = {};
+	ggFroxelDrawn = false;
+	ggFroxelHistoryValid = false;
 }
 void GG_TemporalFilter(const Texture& current, const Texture& history, const Texture& output, bool historyValid, float share, CommandList cmd)
 {

@@ -1386,6 +1386,17 @@ namespace wi::renderer
 	// DrawVolumeLights leaves out (1 << type)
 	extern bool gg_sun_volumetric_own;
 	extern uint32_t gg_volumelights_skip;
+	// GG (#263): the froxel fog (wiRenderer.cpp, GG_FroxelFog): the switch, what it takes the place of, the sun forced on, the
+	// haze's height thinning, its density, the sun's boost's share, the phase, the strength, the albedo, the grid's near edge
+	// and range, the tail past it, the fog's own share, shadow taps, the density drawn as grey
+	extern bool gg_froxel_fog;
+	extern bool gg_froxel_replace_shafts;
+	extern bool gg_froxel_force_sun;
+	extern bool gg_froxel_height_medium;
+	extern float gg_froxel_medium, gg_froxel_boost_scale, gg_froxel_g, gg_froxel_intensity, gg_froxel_albedo, gg_froxel_near, gg_froxel_range, gg_froxel_tail, gg_froxel_fog_scale;
+	extern uint32_t gg_froxel_taps, gg_froxel_debug;
+	extern bool gg_froxel_temporal; // stage 3a: jittered samples blended with the last frame's grid (the new frame's share, the cut)
+	extern float gg_froxel_blend, gg_froxel_cut;
 	// GG: the half resolution particles tested against each 2x2 block's nearest depth, so a thin wire in front keeps them behind it
 	extern bool gg_particle_half_nearest;
 	// GG (#81): the grass's and GameGuru's trees' sway phases, added up frame by frame (1, default) or time x speed as before
@@ -1430,6 +1441,15 @@ namespace wi::renderer
 	void GG_LightView_Screen(const wi::graphics::Texture& output, const wi::graphics::Texture* ao, const wi::graphics::Texture* ssgi, const wi::graphics::Texture* ssr, wi::graphics::CommandList cmd);
 	void GG_TemporalFilter(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, float share, wi::graphics::CommandList cmd); // GG: and that composite averaged over frames on the upscaled picture // GG: the after-FSR composite weighted by depth (false: a plain blend, steady under the jitter) // GG: with FSR, the volumetric lights and light shafts added to its output, outside its history // GG: FSR's opaque-only copy taken after the volumetric lights and light shafts // GG: the shafts' composite: a sample kept within this share of the pixel's depth (0: Wicked's one unit)
 	void GG_VolumetricTemporal(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, wi::graphics::CommandList cmd);
+	// GG (#263): the froxel fog: this frame's decision on the main thread before the lists (true when it draws), the decision,
+	// the grid made and lit (in the transparents' list, before the shafts), laid over the scene (in RenderTransparents), its
+	// textures let go, and the grid and whether it drew (the harness)
+	bool GG_FroxelFogPrepare(const Visibility& vis);
+	bool GG_FroxelFogActive();
+	void GG_FroxelFog(XMUINT2 resolution, wi::graphics::CommandList cmd);
+	void GG_FroxelFogApply(XMUINT2 resolution, wi::graphics::CommandList cmd);
+	void GG_FroxelFogRelease();
+	void GG_FroxelFogGrid(uint32_t* xyz, bool& drawn);
 	void GG_HdrProbe_Begin(wi::graphics::CommandList cmd);
 	void GG_HdrProbe_Texture(const wi::graphics::Texture& input, int slot, wi::graphics::CommandList cmd, uint32_t stride = 1);
 	void GG_HdrProbe_End(const wi::graphics::GPUBuffer* luminance, wi::graphics::CommandList cmd);

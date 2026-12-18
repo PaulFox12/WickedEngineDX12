@@ -1166,6 +1166,9 @@ namespace wi
 				+ " refl camera " + std::to_string((int)camera_reflection.width) + "x" + std::to_string((int)camera_reflection.height)
 				+ " ssgi " + (getSSGIEnabled() ? "on" : "off") + " fsr " + (getFSR2Enabled() ? "on" : "off")).c_str());
 		}
+		// GG (#263): whether the froxel fog draws this frame, decided here on the main thread: the shafts' gate after FSR is
+		// recorded in another list
+		wi::renderer::GG_FroxelFogPrepare(visibility_main);
 		if (!prerender_happened)
 		{
 			// Since 0.71.694: PreRender must be called before Render() because it sets up rendering resources!
@@ -2537,6 +2540,8 @@ namespace wi
 				}
 			}
 
+			wi::renderer::GG_FroxelFog(GetInternalResolution(), cmd); // GG (#263)
+
 			RenderLightShafts(cmd);
 
 			RenderVolumetrics(cmd);
@@ -2777,7 +2782,9 @@ namespace wi
 		const XMVECTOR sunDirection = XMLoadFloat3(&scene->weather.sunDirection);
 		const float sunDotCamera = XMVectorGetX(XMVector3Dot(sunDirection, camera->GetAt()));
 
-		if (getLightShaftsEnabled() && sunDotCamera > 0)
+		// GG (#263): not with the froxel fog lighting the sun's shafts in the volume
+		const bool gg_froxel_shafts = wi::renderer::GG_FroxelFogActive() && wi::renderer::gg_froxel_replace_shafts;
+		if (getLightShaftsEnabled() && sunDotCamera > 0 && !gg_froxel_shafts)
 		{
 			constexpr float fadeThreshold = 0.25f;
 
@@ -2914,8 +2921,10 @@ namespace wi
 				&& (wi::renderer::gg_fsr_prealpha_after_meshes || wi::renderer::gg_fsr_prealpha_after_shafts)
 				&& rtVolumetricExtra.IsValid() && rtVolumetricExtraTemporal[0].IsValid() && rtVolumetricExtraTemporal[1].IsValid();
 			// GG: the sun's volumetric light drawn there too (gg_sun_volumetric_own, #263), left out of the beams' target
-			const bool gg_sun_own = wi::renderer::gg_sun_volumetric_own && gg_own_target_ok;
-			wi::renderer::gg_volumelights_skip = gg_sun_own ? (1u << LightComponent::DIRECTIONAL) : 0u;
+			// GG (#263): neither with the froxel fog, which lights the sun's shafts in the volume
+			const bool gg_froxel = wi::renderer::GG_FroxelFogActive();
+			const bool gg_sun_own = wi::renderer::gg_sun_volumetric_own && gg_own_target_ok && !gg_froxel;
+			wi::renderer::gg_volumelights_skip = (gg_sun_own || gg_froxel) ? (1u << LightComponent::DIRECTIONAL) : 0u;
 			wi::renderer::DrawVolumeLights(visibility_main, cmd);
 			wi::renderer::gg_volumelights_skip = 0u;
 
@@ -3258,13 +3267,16 @@ namespace wi
 			);
 			device->EventEnd(cmd);
 		}
+		// GG (#263): the froxel fog over the scene at each pixel's depth, before FSR's opaque-only copy (scene light, not reactive)
+		wi::renderer::GG_FroxelFogApply(GetInternalResolution(), cmd);
 		if (gg_beams_wanted && (gg_beams_reactive ? !gg_prealpha_after_shafts && !gg_prealpha_after_meshes : !gg_shafts_after_upscale))
 		{
 			gg_contribute_beams();
 		}
 
 		XMVECTOR sunDirection = XMLoadFloat3(&scene->weather.sunDirection);
-		if (getLightShaftsEnabled() && XMVectorGetX(XMVector3Dot(sunDirection, camera->GetAt())) > 0 && !gg_shafts_after_upscale)
+		if (getLightShaftsEnabled() && XMVectorGetX(XMVector3Dot(sunDirection, camera->GetAt())) > 0 && !gg_shafts_after_upscale
+			&& !(wi::renderer::GG_FroxelFogActive() && wi::renderer::gg_froxel_replace_shafts))
 		{
 			device->EventBegin("Contribute LightShafts", cmd);
 			wi::image::Params fx;
@@ -3604,7 +3616,8 @@ namespace wi
 				if (wi::renderer::gg_volumetric_after_upscale)
 				{
 					const bool gg_vol = getVolumeLightsEnabled() && visibility_main.IsRequestedVolumetricLights() && !wi::renderer::gg_volumetric_before_fsr_reactive;
-					const bool gg_shafts = getLightShaftsEnabled() && XMVectorGetX(XMVector3Dot(XMLoadFloat3(&scene->weather.sunDirection), camera->GetAt())) > 0;
+					const bool gg_shafts = getLightShaftsEnabled() && XMVectorGetX(XMVector3Dot(XMLoadFloat3(&scene->weather.sunDirection), camera->GetAt())) > 0
+						&& !(wi::renderer::GG_FroxelFogActive() && wi::renderer::gg_froxel_replace_shafts); // GG (#263)
 					if (gg_vol || gg_shafts)
 					{
 						RenderPassImage gg_rp[] = {
