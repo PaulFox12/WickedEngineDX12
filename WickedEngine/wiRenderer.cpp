@@ -5297,6 +5297,107 @@ uint64_t GG_GetNoDepthWriteDrawCount() { return gg_dbg_nodepthwrite_draws.load(s
 std::atomic<uint64_t> gg_dbg_forcedepth_draws{ 0 };
 uint64_t GG_GetForceDepthDrawCount() { return gg_dbg_forcedepth_draws.load(std::memory_order_relaxed); }
 
+// GGMAX BR-0028 (Lee's 7de21214, taken by hand for #251): WPE particles behind glass. DX11 drew each emitter farther than a
+// transparent batch before that batch ("window, particle, window"); DX12 drew all emitters after all transparents, and the
+// transparents write depth (DSSTYPE_TRANSPARENT), so an effect behind glass failed the depth test over the glass and
+// vanished. The emitters are sorted far to near once (GG_EmitterInterleaveBegin), RenderMeshes' batch_flush draws the ones
+// farther than the batch it is about to draw, and DrawSoftParticles draws only those left. GG: the half resolution emitters
+// and those drawn apart for the TAA keep their own passes (behind glass they still vanish). With FSR 3.1's copy after the
+// meshes (gg_fsr_prealpha_after_meshes) an emitter drawn here is in the opaque-only copy, so not marked reactive.
+int gg_wpe_interleave = 1;
+std::atomic<uint64_t> gg_dbg_wpe_interleave_draws{ 0 }; // emitter draws made between transparent batches, since the start
+uint64_t GG_GetWPEInterleaveDrawCount() { return gg_dbg_wpe_interleave_draws.load(std::memory_order_relaxed); }
+static bool IsHalfResolutionEmitter(const wi::EmittedParticleSystem& emitter);
+static bool IsLateEmitter(const wi::EmittedParticleSystem& emitter);
+namespace
+{
+	struct GGEmitterInterleave
+	{
+		const Visibility* vis = nullptr; // the visibility the order was built for (the main camera only)
+		void* cmd = nullptr; // the command list it was built on
+		uint64_t frame = ~0ull;
+		bool open = false; // between Begin and End: RenderMeshes may draw from it
+		wi::vector<std::pair<float, uint32_t>> order; // far to near: (distance + sort bias, visibleEmitters slot)
+		wi::vector<uint8_t> drawn; // per visibleEmitters slot: drawn between the batches
+		size_t next = 0; // the first entry of order not yet drawn
+	};
+	GGEmitterInterleave gg_ei;
+
+	// the emitters DrawSoftParticles(distortion = false) draws in its loop, the same tests, so none is drawn twice
+	inline bool GG_EmitterDrawsInMainPass(const wi::EmittedParticleSystem& emitter)
+	{
+		if (IsHalfResolutionEmitter(emitter) || IsLateEmitter(emitter))
+			return false;
+		return emitter.shaderType == wi::EmittedParticleSystem::SOFT || emitter.shaderType == wi::EmittedParticleSystem::SOFT_LIGHTING
+			|| emitter.shaderType == wi::EmittedParticleSystem::SIMPLE;
+	}
+
+	// every emitter not drawn yet farther from the camera than a transparent batch's distance; true when it drew any (the
+	// caller's index buffer and stencil ref trackers are stale then)
+	bool GG_EmitterInterleaveDraw(float distance, CommandList cmd)
+	{
+		const Visibility& vis = *gg_ei.vis;
+		bool any = false;
+		while (gg_ei.next < gg_ei.order.size())
+		{
+			if (!(gg_ei.order[gg_ei.next].first > distance))
+				break; // far to near: the rest are nearer too
+			const uint32_t slot = gg_ei.order[gg_ei.next].second;
+			gg_ei.next++;
+			const uint32_t emitterIndex = vis.visibleEmitters[slot];
+			const wi::EmittedParticleSystem& emitter = vis.scene->emitters[emitterIndex];
+			const MaterialComponent* material = vis.scene->materials.GetComponent(vis.scene->emitters.GetEntity(emitterIndex));
+			if (material == nullptr || !GG_EmitterDrawsInMainPass(emitter))
+				continue;
+			if (!any)
+				device->EventBegin("GG WPE interleave (BR-0028)", cmd);
+			emitter.Draw(*material, cmd);
+			gg_ei.drawn[slot] = 1;
+			any = true;
+			gg_dbg_wpe_interleave_draws.fetch_add(1, std::memory_order_relaxed);
+		}
+		if (any)
+			device->EventEnd(cmd);
+		return any;
+	}
+}
+
+void GG_EmitterInterleaveBegin(const Visibility& vis, CommandList cmd)
+{
+	gg_ei.open = false;
+	gg_ei.vis = nullptr;
+	gg_ei.next = 0;
+	gg_ei.order.clear();
+	gg_ei.drawn.clear();
+	const size_t emitterCount = vis.visibleEmitters.size();
+	if (gg_wpe_interleave == 0 || IsWireRender() || emitterCount == 0 || emitterCount >= 0x0000FFFF) // DrawSoftParticles' slot field is 16 bits
+		return;
+	gg_ei.order.resize(emitterCount);
+	gg_ei.drawn.assign(emitterCount, 0);
+	for (size_t i = 0; i < emitterCount; ++i)
+	{
+		// DX11's key: the distance and the .pe's distance_sort_bias, a negative result 0 (a negative bias) or 1; full float, as
+		// the batches' distances (a half float's steps are 2-4 units past 2048)
+		const wi::EmittedParticleSystem& emitter = vis.scene->emitters[vis.visibleEmitters[i]];
+		float distance = wi::math::Distance(emitter.center, vis.camera->Eye) + emitter.distance_sort_bias;
+		if (distance < 0)
+			distance = emitter.distance_sort_bias < 0 ? 0.0f : 1.0f;
+		gg_ei.order[i] = std::make_pair(distance, (uint32_t)i);
+	}
+	std::sort(gg_ei.order.begin(), gg_ei.order.end(), [](const std::pair<float, uint32_t>& a, const std::pair<float, uint32_t>& b) {
+		return a.first > b.first || (a.first == b.first && a.second > b.second); });
+	gg_ei.vis = &vis;
+	gg_ei.cmd = cmd.internal_state;
+	gg_ei.frame = device->GetFrameCount();
+	gg_ei.open = true;
+}
+
+void GG_EmitterInterleaveEnd(CommandList cmd)
+{
+	(void)cmd;
+	gg_ei.open = false; // DrawSoftParticles (the same frame, visibility and command list) now draws only what is left
+}
+
 // GGMAX BR-0040: set by DrawShadowmaps around the SUN's RenderMeshes calls only (same thread, so thread_local), read
 // by RenderMeshes: 0 = stock shadow rasterizer, 1..3 = the low-resolution slope bias (ObjectRenderingVariant::ggshadowbias).
 static thread_local uint32_t gg_sun_shadow_bias_level = 0;
@@ -5491,6 +5592,7 @@ void RenderMeshes(
 		bool forceAlphatestForDithering = false;
 		uint8_t lod = 0;
 		bool gg_character = false; // GGMAX BR-0063: a GG character object in a spot / rect opaque shadow pass - DX11's slope bias
+		float gg_distance = 0; // GGMAX BR-0028: the batch's first (the farthest, in the transparent sort) instance's distance
 		AABB aabb;
 	} instancedBatch = {};
 
@@ -5499,6 +5601,11 @@ void RenderMeshes(
 
 	IndexBufferFormat prev_ibformat = IndexBufferFormat::UINT16;
 	const void* prev_ib_internal = nullptr;
+
+	// GGMAX BR-0028: the main camera's transparent list, not the foreground's, draws emitters between its batches
+	const bool gg_wpe_interleave_here = gg_ei.open && renderPass == RENDERPASS_MAIN && (flags & DRAWSCENE_TRANSPARENT)
+		&& !(flags & DRAWSCENE_FOREGROUND_ONLY) && gg_ei.vis == &vis && gg_ei.cmd == cmd.internal_state
+		&& gg_ei.frame == device->GetFrameCount();
 
 	// This will be called every time we start a new draw call:
 	auto batch_flush = [&]()
@@ -5523,6 +5630,35 @@ void RenderMeshes(
 		{
 			if (ggWatch) gg_dbg_watch_nobuffer[renderPass].fetch_add(1, std::memory_order_relaxed);
 			return;
+		}
+
+		// GGMAX BR-0028: the emitters farther than this transparent batch first (DX11's order). An emitter's draw binds its own
+		// pipeline, shading rate, constants in slot 4 and t0-t3; each subset below binds its pipeline, shading rate and push
+		// constants again, and the index buffer and stencil ref are tracked, so the trackers are let go. Not before a batch drawn
+		// by a custom shader with no vertex or mesh shader (GG's Glass and Water Object shells, a pixel shader only): D3D12
+		// refusing such a pipeline leaves the last one bound, which must not be a particle one; those emitters wait.
+		if (gg_wpe_interleave_here)
+		{
+			bool gg_shell = false;
+			uint32_t gg_first = 0, gg_last = 0;
+			mesh.GetLODSubsetRange(instancedBatch.lod, gg_first, gg_last);
+			for (uint32_t s = gg_first; s < gg_last && !gg_shell; ++s)
+			{
+				const uint32_t mi = mesh.subsets[s].materialIndex;
+				if (mi >= vis.scene->materials.GetCount())
+					continue;
+				const int cs = vis.scene->materials[mi].customShaderID;
+				if (cs >= 0 && cs < (int)customShaders.size() && !customShaders[cs].ggStockPipeline && customShaders[cs].ggStockPS == nullptr)
+				{
+					const PipelineStateDesc& d = customShaders[cs].pso[RENDERPASS_MAIN].desc;
+					gg_shell = d.vs == nullptr && d.ms == nullptr;
+				}
+			}
+			if (!gg_shell && GG_EmitterInterleaveDraw(instancedBatch.gg_distance, cmd))
+			{
+				prev_ib_internal = nullptr;
+				device->BindStencilRef(prev_stencilref, cmd);
+			}
 		}
 
 		const bool forceAlphaTestForDithering = instancedBatch.forceAlphatestForDithering != 0;
@@ -6118,6 +6254,7 @@ void RenderMeshes(
 			instancedBatch.aabb = AABB();
 			instancedBatch.lod = lod;
 			instancedBatch.gg_character = gg_character_here; // GGMAX BR-0063
+			instancedBatch.gg_distance = gg_wpe_interleave_here ? wi::math::Distance(vis.camera->Eye, instance.center) : 0.0f; // GGMAX BR-0028 (DrawScene's key, unrounded)
 		}
 
 		float dither = gg_no_fade ? instance.GetTransparency() : std::max(instance.GetTransparency(), std::max(0.0f, batch.GetDistance() - instance.fadeDistance) / instance.radius);
@@ -10225,6 +10362,9 @@ void DrawSoftParticles(
 	BindCommonResources(cmd);
 
 	size_t emitterCount = vis.visibleEmitters.size();
+	// GGMAX BR-0028: the main camera's pass of a frame whose transparents drew emitters between them: only those left
+	const bool gg_skip_drawn = !distortion && !gg_ei.open && gg_ei.vis == &vis && gg_ei.cmd == cmd.internal_state
+		&& gg_ei.frame == device->GetFrameCount() && gg_ei.drawn.size() == emitterCount;
 	if (emitterCount > 0)
 	{
 		// Sort emitters based on distance:
@@ -10244,6 +10384,8 @@ void DrawSoftParticles(
 
 		for (size_t i = 0; i < emitterCount; ++i)
 		{
+			if (gg_skip_drawn && gg_ei.drawn[emitterSortingHashes[i] & 0x0000FFFF])
+				continue; // GGMAX BR-0028: drawn between the transparent batches
 			const uint32_t emitterIndex = vis.visibleEmitters[emitterSortingHashes[i] & 0x0000FFFF];
 			const wi::EmittedParticleSystem& emitter = vis.scene->emitters[emitterIndex];
 			const Entity entity = vis.scene->emitters.GetEntity(emitterIndex);
@@ -10280,6 +10422,12 @@ void DrawSoftParticles(
 	}
 
 	device->BindShadingRate(ShadingRate::RATE_1X1, cmd);
+
+	if (gg_skip_drawn)
+	{
+		gg_ei.vis = nullptr; // GGMAX BR-0028: used; a later call this frame (none today) draws them all again
+		gg_ei.drawn.clear();
+	}
 
 	wi::profiler::EndRange(gg_cpu_range);
 	wi::profiler::EndRange(range);

@@ -742,6 +742,13 @@ namespace wi::renderer
 	bool HasHalfResolutionParticles(const Visibility& vis);
 	void DrawSoftParticles_Half(const Visibility& vis, wi::graphics::CommandList cmd);
 	void DrawParticleHalfComposite(const wi::graphics::Texture& particleHalf, wi::graphics::CommandList cmd);
+	// GGMAX BR-0028: DX11's order, WPE emitters between the transparent meshes (window, particle, window): opened round the
+	// main camera's transparent DrawScene, RenderMeshes draws every emitter farther than the batch it is about to draw and
+	// DrawSoftParticles those left. gg_wpe_interleave = 0 the stock order (all emitters after all transparents)
+	extern int gg_wpe_interleave;
+	uint64_t GG_GetWPEInterleaveDrawCount();
+	void GG_EmitterInterleaveBegin(const Visibility& vis, wi::graphics::CommandList cmd);
+	void GG_EmitterInterleaveEnd(wi::graphics::CommandList cmd);
 	// Draw the sprites and fonts from the scene
 	void DrawSpritesAndFonts(
 		const wi::scene::Scene& scene,

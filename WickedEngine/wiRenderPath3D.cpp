@@ -3309,6 +3309,9 @@ namespace wi
 			vp.min_depth = 0;
 			vp.max_depth = 1;
 			device->BindViewports(1, &vp, cmd);
+			// GGMAX BR-0028: the WPE emitters drawn between these transparents (DX11's order); DrawSoftParticles below then
+			// draws only those nearer than every transparent batch
+			wi::renderer::GG_EmitterInterleaveBegin(visibility_main, cmd);
 			wi::renderer::DrawScene(
 				visibility_main,
 				RENDERPASS_MAIN,
@@ -3318,6 +3321,7 @@ namespace wi
 				wi::renderer::DRAWSCENE_OCCLUSIONCULLING |
 				wi::renderer::DRAWSCENE_MAINCAMERA
 			);
+			wi::renderer::GG_EmitterInterleaveEnd(cmd);
 			// GGMAX BR-0056: occlusion-culled transparents, each predicated on this frame's query (drawn after the sorted
 			// list - only for the frame or so until the late result marks them visible again)
 			if (gg_render_merge_lists && getOcclusionCullingEnabled())
