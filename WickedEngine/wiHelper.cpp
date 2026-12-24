@@ -1374,8 +1374,12 @@ namespace wi::helper
 #endif // PLATFORM_PS5
 	}
 
+	bool gg_diagnostics_on = true;
+
 	std::string GetDiagnosticPath(const std::string& filename)
 	{
+		// GGMAX: a shipped game writes no trace files; the log a player is asked for after a device removal stays
+		if (!gg_diagnostics_on && filename != "log.txt" && filename != "gg_pso_fail.txt") return "NUL";
 		// GGMAX 3.35i - see the header for why this must not use the current directory.
 		return GetDirectoryFromPath(GetExecutablePath()) + filename;
 	}
