@@ -10742,6 +10742,35 @@ std::mutex queue_locker;
 
 #endif // WICKEDENGINE_BUILD_DX12
 
+// GG: how the last frames reached the screen, for the game (Lua GetPresentInfo): the way Windows shows them (0 through its own
+// picture of the desktop, 1 on an overlay, 2 straight to the screen, 3 failed, -1 not known), the frames presented and the
+// screen's refreshes counted since the swap chain was made (two refreshes a frame is half the screen's rate), its buffers
+bool GG_GetPresentInfo(const wi::graphics::SwapChain* pSwapChain, int* pMode, uint32_t* pPresents, uint32_t* pRefreshes, uint32_t* pBuffers)
+{
+	*pMode = -1;
+	*pPresents = *pRefreshes = *pBuffers = 0;
+#ifndef PLATFORM_XBOX
+	if (pSwapChain == nullptr || !pSwapChain->IsValid()) return false;
+	auto internal_state = (wi::graphics::dx12_internal::SwapChain_DX12*)pSwapChain->internal_state.get();
+	if (internal_state->swapChain == nullptr) return false;
+	*pBuffers = (uint32_t)internal_state->backBuffers.size();
+	DXGI_FRAME_STATISTICS statistics = {};
+	bool bCounted = SUCCEEDED(internal_state->swapChain->GetFrameStatistics(&statistics));
+	if (bCounted)
+	{
+		*pPresents = statistics.PresentCount;
+		*pRefreshes = statistics.PresentRefreshCount;
+	}
+	Microsoft::WRL::ComPtr<IDXGISwapChainMedia> media;
+	DXGI_FRAME_STATISTICS_MEDIA shown = {};
+	if (SUCCEEDED(internal_state->swapChain.As(&media)) && SUCCEEDED(media->GetFrameStatisticsMedia(&shown)))
+		*pMode = (int)shown.CompositionMode;
+	return bCounted;
+#else
+	return false;
+#endif // PLATFORM_XBOX
+}
+
 // GG: the pipeline cache (#243), for the game: save it, warm the recorded uses the library lacks (returns how many were
 // compiled; the time in *pMs), switch it, clear it (its files deleted, an empty library), and its counts
 void GG_PipelineCacheSave() { wi::graphics::dx12_internal::gg_pc_save(); }
