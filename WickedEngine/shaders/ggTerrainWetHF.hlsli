@@ -39,6 +39,59 @@ inline float GGTerrainPatchWet(float n, float w)
 	return saturate((gg_rank + gg_soft - (1 - w) * (1 + gg_soft)) / gg_soft);
 }
 
+// GG: the wet patches (Lua SetWetPatch: a burst hydrant's water on dry ground) at P, the wettest: round with a ragged edge,
+// spreading from the middle as the amount rises and drawing back to it as it falls, the edge's noise leaving the last of it in
+// spots; within its height of the ground it was given (times reach), fading out over as much again. pool: water standing in it,
+// in patches toward the middle; drops: water still falling on it
+struct GGWetSpill
+{
+	float wet;
+	float pool;
+	float drops;
+};
+inline GGWetSpill GGWetPatchAt(float3 P, float reach)
+{
+	GGWetSpill gg_s;
+	gg_s.wet = 0;
+	gg_s.pool = 0;
+	gg_s.drops = 0;
+	const uint gg_count = min(GetFrame().gg_wet_patch_count, 8u);
+	for (uint gg_i = 0; gg_i < gg_count; gg_i++)
+	{
+		const float4 gg_at = GetFrame().gg_wet_patch_at[gg_i];
+		const float3 gg_look = GetFrame().gg_wet_patch_look[gg_i].xyz;
+		const float gg_d = length(P.xz - gg_at.xz) * gg_at.w;
+		const float gg_h = saturate(2 - abs(P.y - gg_at.y) * gg_look.y / reach);
+		[branch]
+		if (gg_d < 1.25 && gg_h > 0)
+		{
+			const float2 gg_q = P.xz / 90.0;
+			const float gg_n = gg_puddle_noise(gg_q) * 0.55 + gg_puddle_noise(gg_q * 2.7 + 17.3) * 0.3 + gg_puddle_noise(gg_q * 8.3 + 5.1) * 0.15;
+			const float gg_in = 1 - gg_d + (gg_n - 0.5) * 0.5 - (1 - gg_look.x) * 1.12;
+			const float gg_wet = smoothstep(0.0, 0.06, gg_in) * gg_h;
+			[branch]
+			if (gg_wet > gg_s.wet)
+			{
+				gg_s.wet = gg_wet;
+				const float gg_m = gg_puddle_noise(P.xz / 55.0 + 31.7) * 0.7 + gg_puddle_noise(P.xz / 21.0 + 7.9) * 0.3;
+				gg_s.pool = smoothstep(0.55, 0.59, gg_m + min(gg_in, 0.6) * 0.3) * smoothstep(0.15, 0.22, gg_in) * gg_h;
+				gg_s.drops = gg_look.z;
+			}
+		}
+	}
+	return gg_s;
+}
+inline float GGWetPatch(float3 P, float reach)
+{
+	return GetFrame().gg_wet_patch_count > 0 ? GGWetPatchAt(P, reach).wet : 0;
+}
+// how much darker than the rain's a patch leaves the ground: water lying on it, against dry ground round it (not once the rain
+// has wetted that too)
+inline float GGWetPatchDark(float wet)
+{
+	return 1 + wet * (1 - saturate(GetScene().terrain.gg_wetness));
+}
+
 // GGMAX: GameGuru's wet ground (SetTerrainWetness) at a point of the terrain, as its DX11 terrain did: by the paint map's
 // value (the four nearest cells blended), how much glossier and how much darker its painted texture gets (the table in
 // gg_wet_buffer) times how wet the ground is; 0 inside the dry boxes and while dry. Shared by the object shader (the wet
@@ -46,7 +99,8 @@ inline float GGTerrainPatchWet(float n, float w)
 inline float2 GGTerrainWetResponse(float3 P)
 {
 	const ShaderTerrain gg_t = GetScene().terrain;
-	if (gg_t.gg_wetness <= 0 || gg_t.gg_wet_buffer < 0 || gg_t.gg_paintmap < 0)
+	const float gg_patch = GGWetPatch(P, 3); // GG: water spilt here (SetWetPatch), whatever the rain and the dry boxes say
+	if ((gg_t.gg_wetness <= 0 && gg_patch <= 0) || gg_t.gg_wet_buffer < 0 || gg_t.gg_paintmap < 0)
 		return 0;
 	ByteAddressBuffer gg_wet = bindless_buffers[descriptor_index(gg_t.gg_wet_buffer)];
 	float gg_amount = gg_t.gg_wetness;
@@ -60,6 +114,7 @@ inline float2 GGTerrainWetResponse(float3 P)
 		if (all(P >= gg_min) && all(P <= gg_max))
 			gg_amount = 0;
 	}
+	gg_amount = max(gg_amount, gg_patch);
 	[branch]
 	if (gg_amount <= 0)
 		return 0;
@@ -75,7 +130,11 @@ inline float2 GGTerrainWetResponse(float3 P)
 		const uint gg_m = min((uint)(gg_paint.Load(int3(gg_c, 0)) * 255 + 0.5), 32u);
 		gg_r[gg_i] = asfloat(gg_wet.Load2(gg_m * 8));
 	}
-	return lerp(lerp(gg_r[0], gg_r[1], gg_f.x), lerp(gg_r[2], gg_r[3], gg_f.x), gg_f.y) * gg_amount;
+	float2 gg_resp = lerp(lerp(gg_r[0], gg_r[1], gg_f.x), lerp(gg_r[2], gg_r[3], gg_f.x), gg_f.y) * gg_amount;
+	[branch]
+	if (gg_patch > 0)
+		gg_resp.y = min(gg_resp.y * GGWetPatchDark(gg_patch), max(gg_resp.y, 0.6));
+	return gg_resp;
 }
 
 // gg_damp: the damp ring round a puddle (gg_puddle_look.w wide in the noise's units), 0 inside it and on dry ground
@@ -221,6 +280,39 @@ inline float GGRainTopRoughness(float own, out float dark)
 	const float gg_soak = smoothstep(0.25, 0.75, own);
 	dark = lerp(0.2, 0.4, gg_soak);
 	return min(own, lerp(gg_gloss, 0.45, gg_soak));
+}
+
+// the water standing in the patches on the terrain, where it is flat and its texture takes water, as the puddles (wetGloss:
+// GGTerrainWetResponse's x), with the drops still falling on it in its normal
+inline float GGWetPatchPool(float3 P, float3 Ngeo, float wetGloss, float time, out float3 N)
+{
+	N = normalize(Ngeo);
+	[branch]
+	if (GetFrame().gg_wet_patch_count == 0)
+		return 0;
+	const GGWetSpill gg_s = GGWetPatchAt(P, 3);
+	const float gg_pd = gg_s.pool * smoothstep(0.25, 0.45, wetGloss / max(gg_s.wet, 0.0001)) * smoothstep(0.97, 0.995, N.y);
+	[branch]
+	if (gg_pd > 0 && gg_s.drops > 0)
+	{
+		float gg_w;
+		N = GGRainRingNormal(P, Ngeo, time, gg_s.drops, 1, gg_w);
+	}
+	return gg_pd;
+}
+// the patches on a surface other than the terrain (a pavement, a road's fill), facing up
+inline GGWetSpill GGWetPatchTop(float3 P, float3 Ngeo)
+{
+	GGWetSpill gg_s = (GGWetSpill)0;
+	[branch]
+	if (GetFrame().gg_wet_patch_count > 0 && Ngeo.y > 0.8)
+	{
+		gg_s = GGWetPatchAt(P, 1);
+		const float gg_up = saturate((Ngeo.y - 0.8) * 10);
+		gg_s.wet *= gg_up;
+		gg_s.pool *= gg_up;
+	}
+	return gg_s;
 }
 
 #endif // GG_TERRAIN_WET_HF

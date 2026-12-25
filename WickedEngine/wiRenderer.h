@@ -1404,6 +1404,19 @@ namespace wi::renderer
 	extern bool gg_froxel_haze_ease;
 	extern float gg_sun_horizon_ease;
 	extern bool gg_rain_tops_own;
+	// GG: the wet patches (Lua SetWetPatch): water spilt on dry ground, each wet as the rain has it. amount 0 none
+	struct GGWetPatch
+	{
+		XMFLOAT3 pos = XMFLOAT3(0, 0, 0);
+		float radius = 0;
+		float amount = 0;
+		float height = 40;
+		float drops = 0;
+	};
+	extern GGWetPatch gg_wet_patches[8];
+	bool GG_WetPatchAny();
+	// a patch reaches into this square of the ground (the terrain chunk's middle and half its side)
+	bool GG_WetPatchNear(float x, float z, float half);
 	extern float gg_froxel_medium, gg_froxel_boost_scale, gg_froxel_g, gg_froxel_intensity, gg_froxel_albedo, gg_froxel_near, gg_froxel_range, gg_froxel_tail, gg_froxel_fog_scale;
 	extern uint32_t gg_froxel_taps, gg_froxel_debug;
 	extern bool gg_froxel_temporal; // stage 3a: jittered samples blended with the last frame's grid (the new frame's share, the cut)

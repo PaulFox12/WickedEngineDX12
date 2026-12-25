@@ -2081,7 +2081,10 @@ namespace wi::terrain
 			// coat is on (objectHF.hlsli puts the water in the coat), the plain one otherwise, so dry ground costs nothing more
 			if (material->shaderType == MaterialComponent::SHADERTYPE_PBR || material->shaderType == MaterialComponent::SHADERTYPE_PBR_CLEARCOAT)
 			{
-				const MaterialComponent::SHADERTYPE gg_type = (gg_paint_blend.wetness > 0 && gg_paint_blend.wet_coat > 0) ?
+				// (or only round water spilt on it, SetWetPatch)
+				const float gg_side = chunk_half_width * 2 * chunk_scale;
+				const bool gg_wet_here = gg_paint_blend.wetness > 0 || wi::renderer::GG_WetPatchNear(chunk.x * gg_side, chunk.z * gg_side, gg_side * 0.5f);
+				const MaterialComponent::SHADERTYPE gg_type = (gg_wet_here && gg_paint_blend.wet_coat > 0) ?
 					MaterialComponent::SHADERTYPE_PBR_CLEARCOAT : MaterialComponent::SHADERTYPE_PBR;
 				if (material->shaderType != gg_type)
 				{
@@ -3322,7 +3325,8 @@ namespace wi::terrain
 		const GGPaintBlend& pb = gg_paint_blend;
 		static GPUBuffer gg_wet_buffer;
 		static uint32_t gg_wet_buffer_version = ~0u;
-		if (pb.wetness > 0 && (gg_wet_buffer_version != pb.wet_version || !gg_wet_buffer.IsValid()))
+		const bool gg_wet_any = pb.wetness > 0 || wi::renderer::GG_WetPatchAny();
+		if (gg_wet_any && (gg_wet_buffer_version != pb.wet_version || !gg_wet_buffer.IsValid()))
 		{
 			float data[33 * 2 + 8 * 6] = {};
 			std::memcpy(data, pb.wet_material, sizeof(pb.wet_material));
@@ -3344,7 +3348,7 @@ namespace wi::terrain
 		}
 		const int gg_paint_srv = (pb.paintmap != nullptr && pb.paintmap->IsValid()) ? device->GetDescriptorIndex(pb.paintmap, SubresourceType::SRV) : -1;
 		const int gg_wet_srv = gg_wet_buffer.IsValid() ? device->GetDescriptorIndex(&gg_wet_buffer, SubresourceType::SRV) : -1;
-		if (pb.wetness > 0 && gg_paint_srv >= 0 && gg_wet_srv >= 0 && pb.map_resolution > 0)
+		if (gg_wet_any && gg_paint_srv >= 0 && gg_wet_srv >= 0 && pb.map_resolution > 0)
 		{
 			shader_terrain.gg_paintmap = gg_paint_srv;
 			shader_terrain.gg_map_scale = pb.map_scale;

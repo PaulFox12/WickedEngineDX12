@@ -270,6 +270,24 @@ float gg_rain_rings_margin = 16.0f;
 // metal glossy), its sky reflection dimmed at night as the road's coat; off, every one the same glossy film as first built (the
 // user, run 2968: grey stone tile like glass). Into FrameCB gg_rain_rings.w. Harness SET_RAINRINGS own=
 bool gg_rain_tops_own = true;
+GGWetPatch gg_wet_patches[8];
+bool GG_WetPatchAny()
+{
+	for (const GGWetPatch& patch : gg_wet_patches)
+		if (patch.amount > 0)
+			return true;
+	return false;
+}
+bool GG_WetPatchNear(float x, float z, float half)
+{
+	for (const GGWetPatch& patch : gg_wet_patches)
+	{
+		const float reach = half + patch.radius * 1.25f; // its ragged edge
+		if (patch.amount > 0 && std::abs(patch.pos.x - x) < reach && std::abs(patch.pos.z - z) < reach)
+			return true;
+	}
+	return false;
+}
 // GG: the sun's light on surfaces and in the fog eased out over this much (the sine of an angle: 1.5 degrees) above where its ray
 // meets the planet, in place of a step to 0 at dawn and dusk (the user, run 2968). Into FrameCB gg_brdf.y; 0 the step. Harness
 // SET_SUNEASE
@@ -1620,11 +1638,20 @@ static uint32_t gg_warm_scan(const Scene& scene, size_t begin, size_t end, wi::v
 			if (subset.indexCount == 0 || subset.materialIndex >= scene.materials.GetCount())
 				continue;
 			subsets++;
-			const uint64_t key = gg_warm_key(mesh, scene.materials[subset.materialIndex]);
-			if (gg_warm_keys.insert(key).second)
+			const MaterialComponent& material = scene.materials[subset.materialIndex];
+			uint64_t keys[2] = { gg_warm_key(mesh, material), 0 };
+			uint32_t count = 1;
+			// the terrain's chunks switch to the clear coat as the ground gets wet (#286, SetWetPatch): both, so the first rain's or
+			// the first spilt water's pipeline isn't compiled in play (1.2 s, 2026-12-25)
+			if ((material._flags & MaterialComponent::GG_TERRAIN) && (material.shaderType == MaterialComponent::SHADERTYPE_PBR || material.shaderType == MaterialComponent::SHADERTYPE_PBR_CLEARCOAT))
+				keys[count++] = (keys[0] & ~0xFFull) | (uint64_t)(material.shaderType == MaterialComponent::SHADERTYPE_PBR ? MaterialComponent::SHADERTYPE_PBR_CLEARCOAT : MaterialComponent::SHADERTYPE_PBR);
+			for (uint32_t k = 0; k < count; ++k)
 			{
-				gg_warm_key_list.push_back(key);
-				added.push_back(key);
+				if (gg_warm_keys.insert(keys[k]).second)
+				{
+					gg_warm_key_list.push_back(keys[k]);
+					added.push_back(keys[k]);
+				}
 			}
 		}
 	}
@@ -7992,6 +8019,15 @@ void UpdatePerFrameData(
 	frameCB.gg_rotorwash_mesh = XMFLOAT4(std::max(0.0f, gg_rotorwash_mesh_lean), std::max(0.0f, gg_rotorwash_mesh_flutter), 0, 0);
 	frameCB.gg_brdf = XMFLOAT4(wi::math::saturate(gg_multiscatter), std::max(0.0f, gg_sun_horizon_ease), 0, 0);
 	frameCB.gg_rain_rings = XMFLOAT4(std::max(0.0f, gg_rain_rings_ground), std::max(0.0f, gg_rain_rings_tops), wi::math::saturate(gg_rain_rings_density), gg_rain_tops_own ? 1.0f : 0.0f);
+	frameCB.gg_wet_patch_count = 0;
+	for (const GGWetPatch& patch : gg_wet_patches)
+	{
+		if (patch.amount <= 0)
+			continue;
+		frameCB.gg_wet_patch_at[frameCB.gg_wet_patch_count] = XMFLOAT4(patch.pos.x, patch.pos.y, patch.pos.z, 1.0f / std::max(patch.radius, 1.0f));
+		frameCB.gg_wet_patch_look[frameCB.gg_wet_patch_count] = XMFLOAT4(std::min(patch.amount, 1.0f), 1.0f / std::max(patch.height, 1.0f), wi::math::saturate(patch.drops), 0);
+		frameCB.gg_wet_patch_count++;
+	}
 	frameCB.gg_rain_skymap_index = -1;
 	frameCB.gg_froxel_index = -1; // GG (#263): filled after GG_FroxelFogPrepare (GG_FroxelFogFrameCB)
 	if (gg_rain_rings_ground > 0 || gg_rain_rings_tops > 0)

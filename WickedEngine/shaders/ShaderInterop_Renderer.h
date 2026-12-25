@@ -1503,6 +1503,14 @@ struct alignas(16) FrameCB
 	float gg_froxel_pad0;
 	float2 gg_froxel_uvscale;
 	float2 gg_froxel_pad1;
+	// GG: the wet patches (Lua SetWetPatch: water spilt on dry ground), how many, then each one's place and 1 / its radius, and
+	// its amount, 1 / its height and the drops still falling on it (ggTerrainWetHF.hlsli GGWetPatchAt); last, so nothing before moves
+	uint gg_wet_patch_count;
+	uint gg_wet_patch_pad0;
+	uint gg_wet_patch_pad1;
+	uint gg_wet_patch_pad2;
+	float4 gg_wet_patch_at[8];
+	float4 gg_wet_patch_look[8];
 };
 
 enum SHADERCAMERA_OPTIONS

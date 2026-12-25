@@ -75,16 +75,19 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	float3 gg_baseN = surface.N;
 	float gg_base_roughness = surface.roughness;
 	[branch]
-	if (GetFrame().gg_rain_rings.y > 0 && GetFrame().gg_rain_rings.w > 0 && !surface.material.IsGGTerrain() && !surface.IsWeaponShadow())
+	if (((GetFrame().gg_rain_rings.y > 0 && GetFrame().gg_rain_rings.w > 0) || GetFrame().gg_wet_patch_count > 0) && !surface.material.IsGGTerrain() && !surface.IsWeaponShadow())
 	{
 		const float3 gg_Ngeo = normalize(surface.facenormal);
-		const float gg_film = GGRainTopFilm(surface.P, gg_Ngeo) * saturate(GetFrame().gg_rain_rings.y);
+		const GGWetSpill gg_spill = GGWetPatchTop(surface.P, gg_Ngeo);
+		const float gg_film = max(GetFrame().gg_rain_rings.w > 0 ? GGRainTopFilm(surface.P, gg_Ngeo) * saturate(GetFrame().gg_rain_rings.y) : 0, gg_spill.wet);
 		[branch]
 		if (gg_film > 0)
 		{
 			float gg_dark;
 			gg_base_roughness = lerp(gg_base_roughness, GGRainTopRoughness(gg_base_roughness, gg_dark), 0.85 * gg_film);
 			gg_baseN = normalize(lerp(gg_baseN, gg_Ngeo, gg_film * 0.5 * (1 - GetScene().terrain.gg_puddle_look.x)));
+			gg_base_roughness = lerp(gg_base_roughness, 0.02, gg_spill.pool);
+			gg_baseN = normalize(lerp(gg_baseN, gg_Ngeo, gg_spill.pool));
 		}
 	}
 #ifdef CLEARCOAT
@@ -113,6 +116,16 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 			gg_coat = max(gg_coat, gg_pd);
 			gg_coat_roughness = lerp(gg_coat_roughness, 0.02, gg_pd);
 			gg_coat_N = normalize(lerp(gg_coat_N, GGTerrainPuddleNormal(surface.P, surface.facenormal, GetFrame().time), gg_pd));
+		}
+		// and the water standing in a wet patch (SetWetPatch)
+		float3 gg_poolN;
+		const float gg_pool = GGWetPatchPool(surface.P, surface.facenormal, gg_wr, GetFrame().time, gg_poolN);
+		[branch]
+		if (gg_pool > gg_pd)
+		{
+			gg_coat = max(gg_coat, gg_pool);
+			gg_coat_roughness = lerp(gg_coat_roughness, 0.02, gg_pool);
+			gg_coat_N = normalize(lerp(gg_coat_N, gg_poolN, gg_pool));
 		}
 	}
 	[branch]

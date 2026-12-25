@@ -1241,7 +1241,7 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	float3 gg_ringN = 0;
 #if defined(OBJECTSHADER_USE_NORMAL) && !defined(PREPASS)
 	[branch]
-	if (GetScene().terrain.gg_wetness > 0 && material.IsGGTerrain())
+	if ((GetScene().terrain.gg_wetness > 0 || GetFrame().gg_wet_patch_count > 0) && material.IsGGTerrain())
 	{
 		const ShaderTerrain gg_t = GetScene().terrain;
 		const float2 gg_wetresp = GGTerrainWetResponse(surface.P);
@@ -1252,6 +1252,16 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 			[branch]
 			if (gg_puddle > 0)
 				gg_puddleN = GGTerrainPuddleNormal(surface.P, input.nor, GetFrame().time);
+			// water standing in a wet patch (SetWetPatch), as a puddle
+			float3 gg_poolN;
+			const float gg_pool = GGWetPatchPool(surface.P, input.nor, gg_wetresp.x, GetFrame().time, gg_poolN);
+			[branch]
+			if (gg_pool > gg_puddle)
+			{
+				gg_puddle = gg_pool;
+				gg_puddleN = gg_poolN;
+				gg_damp = 0;
+			}
 			// #298: the rain's rings on the wet ground outside the puddles, as the puddles' (none under cover)
 			[branch]
 			if (GetFrame().gg_rain_rings.x > 0 && gg_puddle < 1)
@@ -1305,27 +1315,48 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	}
 	// #298: the tops open to the rain (a roof, a pavement): facing up and lying on the highest surface the sky map holds there,
 	// while the ground is wet, take the rain by their own roughness (GGRainTopRoughness: darker, glossier, its bumps half
-	// filled) and the rain's rings in it, a ring a thinner film still, smoother than round it
+	// filled) and the rain's rings in it, a ring a thinner film still, smoother than round it. Water spilt on them
+	// (SetWetPatch) the same without the rings, whatever is over them
 	[branch]
-	if (GetFrame().gg_rain_rings.y > 0 && GetScene().terrain.gg_wetness > 0 && !material.IsGGTerrain() && input.nor.y > 0.8 && !material.IsWeaponShadow())
+	if (((GetFrame().gg_rain_rings.y > 0 && GetScene().terrain.gg_wetness > 0) || GetFrame().gg_wet_patch_count > 0) && !material.IsGGTerrain() && input.nor.y > 0.8 && !material.IsWeaponShadow())
 	{
 		const float gg_open = GGRainTopFilm(surface.P, input.nor);
+		const GGWetSpill gg_spill = GGWetPatchTop(surface.P, input.nor);
+		const float gg_film = max(gg_open * saturate(GetFrame().gg_rain_rings.y), gg_spill.wet);
 		[branch]
-		if (gg_open > 0)
+		if (gg_film > 0)
 		{
-			const float gg_film = gg_open * saturate(GetFrame().gg_rain_rings.y);
 			float gg_dark;
 			const float gg_wetrough = GGRainTopRoughness(surface.roughness, gg_dark);
-			surface.albedo *= 1 - gg_dark * gg_film;
+			surface.albedo *= 1 - min(gg_dark * GGWetPatchDark(gg_spill.wet), 0.6) * gg_film;
 			surface.roughness = lerp(surface.roughness, gg_wetrough, 0.85 * gg_film);
 			// the sky map's reflection dimmed as the road's water coat has it (darker at night, gg_wet_coat_sky); not a metal's,
 			// whose reflection is all its colour
 			if (GetFrame().gg_rain_rings.w > 0)
 				surface.gg_env_sky = lerp(1, GetScene().terrain.gg_wet_coat_sky, gg_film * (1 - saturate((max3(surface.f0) - 0.08) * 5)));
 			surface.N = normalize(lerp(surface.N, normalize(input.nor), gg_film * 0.5 * (1 - GetScene().terrain.gg_puddle_look.x)));
-			gg_ringN = GGRainRingNormal(surface.P, input.nor, GetFrame().time, GetFrame().gg_rain_rings.y * gg_open, GetFrame().gg_rain_rings.z, gg_ringW);
-			surface.roughness = lerp(surface.roughness, 0.05, 0.8 * gg_ringW);
-			surface.N = normalize(lerp(surface.N, gg_ringN, gg_ringW));
+			[branch]
+			if (gg_open > 0)
+			{
+				gg_ringN = GGRainRingNormal(surface.P, input.nor, GetFrame().time, GetFrame().gg_rain_rings.y * gg_open, GetFrame().gg_rain_rings.z, gg_ringW);
+				surface.roughness = lerp(surface.roughness, 0.05, 0.8 * gg_ringW);
+				surface.N = normalize(lerp(surface.N, gg_ringN, gg_ringW));
+			}
+			// water standing in a wet patch: a near mirror over the darkened stone, the drops still falling in its normal
+			[branch]
+			if (gg_spill.pool > 0)
+			{
+				float3 gg_poolN = normalize(input.nor);
+				[branch]
+				if (gg_spill.drops > 0)
+				{
+					float gg_dropW;
+					gg_poolN = GGRainRingNormal(surface.P, input.nor, GetFrame().time, gg_spill.drops, 1, gg_dropW);
+				}
+				surface.albedo *= 1 - GetScene().terrain.gg_puddle_look.z * gg_spill.pool;
+				surface.roughness = lerp(surface.roughness, 0.02, gg_spill.pool);
+				surface.N = normalize(lerp(surface.N, gg_poolN, gg_spill.pool));
+			}
 		}
 	}
 #endif // OBJECTSHADER_USE_NORMAL && !PREPASS
