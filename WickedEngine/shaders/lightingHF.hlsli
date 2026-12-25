@@ -797,7 +797,7 @@ inline half3 EnvironmentReflection_Global(in Surface surface)
 	half mipcount16f = half(mipcount);
 
 	half MIP = surface.roughness * mipcount16f;
-	envColor = cubemap.SampleLevel(sampler_linear_clamp, surface.R, MIP).rgb * surface.F;
+	envColor = cubemap.SampleLevel(sampler_linear_clamp, surface.R, MIP).rgb * surface.F * surface.gg_env_sky;
 
 #ifdef SHEEN
 	envColor *= surface.sheen.albedoScaling;
@@ -914,7 +914,7 @@ inline half4 EnvironmentReflection_Local(in TextureCube<half4> cubemap, in Surfa
 
 	// Sample cubemap texture:
 	half MIP = surface.roughness * mipcount16f;
-	half3 envColor = cubemap.SampleLevel(sampler_linear_clamp, R_parallaxCorrected, MIP).rgb * surface.F;
+	half3 envColor = cubemap.SampleLevel(sampler_linear_clamp, R_parallaxCorrected, MIP).rgb * surface.F * surface.gg_env_sky;
 
 #ifdef SHEEN
 	envColor *= surface.sheen.albedoScaling;

@@ -115,6 +115,7 @@ struct Surface
 	half NdotV;				// cos(angle between normal and view vector)
 	half3 R;				// reflection vector
 	half3 F;				// fresnel term computed from NdotV, includes multi-scatter compensation
+	half gg_env_sky;		// GG: the share of the sky and probe maps the base reflects (#298: a wet pavement's or roof's at night, as the road's coat)
 	half multiscatter;		// GG (Janos accaa68f): 1/E - 1, the specular energy lost to single scattering (E the directional albedo at f0 1), times gg_brdf.x (0 off)
 
 #ifdef SURFACE_LOAD_MIPCONE
@@ -169,6 +170,7 @@ struct Surface
 		is_backface = false;
 		gi_applied = false;
 		capsuleshadow_disabled = true;
+		gg_env_sky = 1;
 		gg_weapon_shadow = false; // GGMAX 2.14 — must default OFF for every init()-only path
 
 		uid_validate = 0;

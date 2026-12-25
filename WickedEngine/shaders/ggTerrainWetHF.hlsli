@@ -164,4 +164,63 @@ inline float3 GGRainRingNormal(float3 P, float3 Ngeo, float time, float k, float
 	return normalize(normalize(Ngeo) + float3(-gg_g.x, 0, -gg_g.y));
 }
 
+// GG (#298): #284's sky map (FrameCB gg_rain_skymap_index, -1 none) read for the rain's rings: the highest top at the four
+// corners of p's texel, lowest of them (covered) or as they are (the top itself)
+inline float GGRainSkyMapAt(float2 xz)
+{
+	const float2 uv = (xz - GetFrame().gg_rain_skymap.xy) * GetFrame().gg_rain_skymap.z;
+	return bindless_textures_float[descriptor_index(GetFrame().gg_rain_skymap_index)].SampleLevel(sampler_point_clamp, uv, 0) * GetFrame().gg_rain_skyheight.y + GetFrame().gg_rain_skyheight.x;
+}
+// the share of the rain kept off p by something over it (a deck, a roof, a tree's crown in the map): 0 open, 1 covered; 0
+// without the map
+inline float GGRainCovered(float3 p)
+{
+	[branch]
+	if (GetFrame().gg_rain_skymap_index < 0)
+		return 0;
+	const float texel = GetFrame().gg_rain_skyheight.z;
+	const float margin = GetFrame().gg_rain_skyheight.w;
+	float low = 1e30;
+	[unroll]
+	for (uint k = 0; k < 4; k++)
+		low = min(low, GGRainSkyMapAt(p.xz + float2((k & 1) ? texel : -texel, (k & 2) ? texel : -texel)));
+	return saturate((low - p.y - margin) / margin);
+}
+// a top open to the rain: p lies on the highest surface the map holds over it (within the margin: a roof, a pavement on the
+// terrain), so nothing loose, moving or under cover takes rings (a car's roof, a soldier, the gun stand well over the map's
+// height there); 0 without the map
+inline float GGRainTopOpen(float3 p)
+{
+	[branch]
+	if (GetFrame().gg_rain_skymap_index < 0)
+		return 0;
+	const float margin = GetFrame().gg_rain_skyheight.w;
+	const float h = GGRainSkyMapAt(p.xz);
+	return saturate(2 - abs(p.y - h) / margin);
+}
+
+// #298: how open to the rain a surface other than the terrain is (a roof, a pavement): facing up and lying on the highest
+// surface the sky map holds there, while the ground is wet; 0 none
+inline float GGRainTopFilm(float3 P, float3 Ngeo)
+{
+	[branch]
+	if (GetFrame().gg_rain_rings.y <= 0 || GetScene().terrain.gg_wetness <= 0 || Ngeo.y <= 0.8)
+		return 0;
+	return saturate(GetScene().terrain.gg_wetness) * saturate((Ngeo.y - 0.8) * 10) * GGRainTopOpen(P);
+}
+// how the rain leaves such a surface, by its own roughness: a smooth one (tile, metal, polished stone) carries a glossy film
+// (gg_puddle_look.y, as the road's), a rough one (stone, concrete) soaks it up, darker with a dull sheen, never rougher than it
+// is dry. gg_rain_rings.w 0: every one glossy whatever its own (as first built)
+inline float GGRainTopRoughness(float own, out float dark)
+{
+	const float gg_gloss = max(0.08, GetScene().terrain.gg_puddle_look.y);
+	dark = 0.3;
+	[branch]
+	if (GetFrame().gg_rain_rings.w <= 0)
+		return gg_gloss;
+	const float gg_soak = smoothstep(0.25, 0.75, own);
+	dark = lerp(0.2, 0.4, gg_soak);
+	return min(own, lerp(gg_gloss, 0.45, gg_soak));
+}
+
 #endif // GG_TERRAIN_WET_HF

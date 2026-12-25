@@ -381,6 +381,20 @@ half3 GetAtmosphereTransmittance(float3 worldPosition, float3 worldDirection, At
 	return TransmittanceToSun;
 }
 
+// GG: the sun's light on a surface or in the fog falls to exactly 0 where its ray meets the planet, a step at dawn and dusk
+// (0.6 degrees under the horizon at street height, more from higher up); eased over the last gg_brdf.y (the sine of an angle)
+// above that cut instead; 0 the step
+inline float GGHorizonEase(AtmosphereParameters atmosphere, float3 planetPos, float3 worldDirection)
+{
+	const float ease = GetFrame().gg_brdf.y;
+	if (ease <= 0)
+		return 1;
+	const float r = length(planetPos);
+	const float s = min(1, atmosphere.bottomRadius / r);
+	const float cut = -sqrt(1 - s * s);
+	return smoothstep(cut, cut + ease, dot(worldDirection, planetPos) / r);
+}
+
 half3 GetAtmosphericLightTransmittance(AtmosphereParameters atmosphere, float3 worldPosition, half3 worldDirection, Texture2D<half4> transmittanceLutTexture)
 {
 	const float3 planetCenterWorld = atmosphere.planetCenter * SKY_UNIT_TO_M;
@@ -404,6 +418,7 @@ half3 GetAtmosphericLightTransmittance(AtmosphereParameters atmosphere, float3 w
 	}
 
 	half3 atmosphereTransmittance = GetAtmosphereTransmittance(planetCenterToWorldPos, worldDirection, atmosphere, transmittanceLutTexture);
+	atmosphereTransmittance *= (half)GGHorizonEase(atmosphere, planetCenterToWorldPos, worldDirection);
 	return atmosphereTransmittance;
 }
 

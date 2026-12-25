@@ -1400,6 +1400,9 @@ namespace wi::renderer
 	extern bool gg_froxel_replace_shafts;
 	extern bool gg_froxel_force_sun;
 	extern bool gg_froxel_height_medium;
+	extern bool gg_froxel_haze_ease;
+	extern float gg_sun_horizon_ease;
+	extern bool gg_rain_tops_own;
 	extern float gg_froxel_medium, gg_froxel_boost_scale, gg_froxel_g, gg_froxel_intensity, gg_froxel_albedo, gg_froxel_near, gg_froxel_range, gg_froxel_tail, gg_froxel_fog_scale;
 	extern uint32_t gg_froxel_taps, gg_froxel_debug;
 	extern bool gg_froxel_temporal; // stage 3a: jittered samples blended with the last frame's grid (the new frame's share, the cut)

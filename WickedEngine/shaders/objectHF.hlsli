@@ -712,41 +712,6 @@ inline bool GGInKillBoxClip(float3 p)
 	return false;
 }
 
-// GG (#298): #284's sky map (FrameCB gg_rain_skymap_index, -1 none) read for the rain's rings: the highest top at the four
-// corners of p's texel, lowest of them (covered) or as they are (the top itself)
-inline float GGRainSkyMapAt(float2 xz)
-{
-	const float2 uv = (xz - GetFrame().gg_rain_skymap.xy) * GetFrame().gg_rain_skymap.z;
-	return bindless_textures_float[descriptor_index(GetFrame().gg_rain_skymap_index)].SampleLevel(sampler_point_clamp, uv, 0) * GetFrame().gg_rain_skyheight.y + GetFrame().gg_rain_skyheight.x;
-}
-// the share of the rain kept off p by something over it (a deck, a roof, a tree's crown in the map): 0 open, 1 covered; 0
-// without the map
-inline float GGRainCovered(float3 p)
-{
-	[branch]
-	if (GetFrame().gg_rain_skymap_index < 0)
-		return 0;
-	const float texel = GetFrame().gg_rain_skyheight.z;
-	const float margin = GetFrame().gg_rain_skyheight.w;
-	float low = 1e30;
-	[unroll]
-	for (uint k = 0; k < 4; k++)
-		low = min(low, GGRainSkyMapAt(p.xz + float2((k & 1) ? texel : -texel, (k & 2) ? texel : -texel)));
-	return saturate((low - p.y - margin) / margin);
-}
-// a top open to the rain: p lies on the highest surface the map holds over it (within the margin: a roof, a pavement on the
-// terrain), so nothing loose, moving or under cover takes rings (a car's roof, a soldier, the gun stand well over the map's
-// height there); 0 without the map
-inline float GGRainTopOpen(float3 p)
-{
-	[branch]
-	if (GetFrame().gg_rain_skymap_index < 0)
-		return 0;
-	const float margin = GetFrame().gg_rain_skyheight.w;
-	const float h = GGRainSkyMapAt(p.xz);
-	return saturate(2 - abs(p.y - h) / margin);
-}
-
 #ifdef EARLY_DEPTH_STENCIL
 [earlydepthstencil]
 #endif // EARLY_DEPTH_STENCIL
@@ -1339,18 +1304,24 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 		}
 	}
 	// #298: the tops open to the rain (a roof, a pavement): facing up and lying on the highest surface the sky map holds there,
-	// while the ground is wet, take the wet ground's film (darker, glossier, its bumps half filled: gg_puddle_look as the
-	// terrain's) and the rain's rings in it, a ring a thinner film still, smoother than round it
+	// while the ground is wet, take the rain by their own roughness (GGRainTopRoughness: darker, glossier, its bumps half
+	// filled) and the rain's rings in it, a ring a thinner film still, smoother than round it
 	[branch]
 	if (GetFrame().gg_rain_rings.y > 0 && GetScene().terrain.gg_wetness > 0 && !material.IsGGTerrain() && input.nor.y > 0.8 && !material.IsWeaponShadow())
 	{
-		const float gg_open = saturate(GetScene().terrain.gg_wetness) * saturate((input.nor.y - 0.8) * 10) * GGRainTopOpen(surface.P);
+		const float gg_open = GGRainTopFilm(surface.P, input.nor);
 		[branch]
 		if (gg_open > 0)
 		{
 			const float gg_film = gg_open * saturate(GetFrame().gg_rain_rings.y);
-			surface.albedo *= 1 - 0.3 * gg_film;
-			surface.roughness = lerp(surface.roughness, max(0.08, GetScene().terrain.gg_puddle_look.y), 0.85 * gg_film);
+			float gg_dark;
+			const float gg_wetrough = GGRainTopRoughness(surface.roughness, gg_dark);
+			surface.albedo *= 1 - gg_dark * gg_film;
+			surface.roughness = lerp(surface.roughness, gg_wetrough, 0.85 * gg_film);
+			// the sky map's reflection dimmed as the road's water coat has it (darker at night, gg_wet_coat_sky); not a metal's,
+			// whose reflection is all its colour
+			if (GetFrame().gg_rain_rings.w > 0)
+				surface.gg_env_sky = lerp(1, GetScene().terrain.gg_wet_coat_sky, gg_film * (1 - saturate((max3(surface.f0) - 0.08) * 5)));
 			surface.N = normalize(lerp(surface.N, normalize(input.nor), gg_film * 0.5 * (1 - GetScene().terrain.gg_puddle_look.x)));
 			gg_ringN = GGRainRingNormal(surface.P, input.nor, GetFrame().time, GetFrame().gg_rain_rings.y * gg_open, GetFrame().gg_rain_rings.z, gg_ringW);
 			surface.roughness = lerp(surface.roughness, 0.05, 0.8 * gg_ringW);

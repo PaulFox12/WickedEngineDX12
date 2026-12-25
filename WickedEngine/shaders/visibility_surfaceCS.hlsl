@@ -70,6 +70,23 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 #endif // UNLIT || INTERIORMAPPING
 
 	// Write out sampleable attributes for post processing into textures:
+	// GG (#298): a roof or pavement wet from the rain, as the object shader draws it, so SSR traces the wet surface (its rings left
+	// out, as the wet ground's outside the puddles)
+	float3 gg_baseN = surface.N;
+	float gg_base_roughness = surface.roughness;
+	[branch]
+	if (GetFrame().gg_rain_rings.y > 0 && GetFrame().gg_rain_rings.w > 0 && !surface.material.IsGGTerrain() && !surface.IsWeaponShadow())
+	{
+		const float3 gg_Ngeo = normalize(surface.facenormal);
+		const float gg_film = GGRainTopFilm(surface.P, gg_Ngeo) * saturate(GetFrame().gg_rain_rings.y);
+		[branch]
+		if (gg_film > 0)
+		{
+			float gg_dark;
+			gg_base_roughness = lerp(gg_base_roughness, GGRainTopRoughness(gg_base_roughness, gg_dark), 0.85 * gg_film);
+			gg_baseN = normalize(lerp(gg_baseN, gg_Ngeo, gg_film * 0.5 * (1 - GetScene().terrain.gg_puddle_look.x)));
+		}
+	}
 #ifdef CLEARCOAT
 	// Clearcoat must write out the top layer's normal and roughness to match the specs:
 	// GG: where the coat covers the surface (a material's coat over half), the base's elsewhere. GameGuru's terrain takes the
@@ -106,12 +123,12 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	}
 	else
 	{
-		output_normal[pixel] = encode_oct(surface.N);
-		output_roughness[pixel] = surface.roughness;
+		output_normal[pixel] = encode_oct(gg_baseN);
+		output_roughness[pixel] = gg_base_roughness;
 	}
 #else
-	output_normal[pixel] = encode_oct(surface.N);
-	output_roughness[pixel] = surface.roughness;
+	output_normal[pixel] = encode_oct(gg_baseN);
+	output_roughness[pixel] = gg_base_roughness;
 #endif // CLEARCOAT
 
 

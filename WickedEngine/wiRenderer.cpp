@@ -266,6 +266,14 @@ float gg_rain_rings_ground = 0.0f;
 float gg_rain_rings_tops = 0.0f;
 float gg_rain_rings_density = 1.0f;
 float gg_rain_rings_margin = 16.0f;
+// GG (#298): a roof or pavement takes the rain by its own roughness (GGRainTopRoughness: rough stone dull and darker, tile and
+// metal glossy), its sky reflection dimmed at night as the road's coat; off, every one the same glossy film as first built (the
+// user, run 2968: grey stone tile like glass). Into FrameCB gg_rain_rings.w. Harness SET_RAINRINGS own=
+bool gg_rain_tops_own = true;
+// GG: the sun's light on surfaces and in the fog eased out over this much (the sine of an angle: 1.5 degrees) above where its ray
+// meets the planet, in place of a step to 0 at dawn and dusk (the user, run 2968). Into FrameCB gg_brdf.y; 0 the step. Harness
+// SET_SUNEASE
+float gg_sun_horizon_ease = 0.026f;
 
 // GG: the vehicles' boxes a plant's pixels are clipped inside (objectHF.hlsli GGInKillBoxClip), into FrameCB each frame
 static XMFLOAT4 gg_killbox_clip[GG_KILLBOX_CLIP_MAX * 2] = {};
@@ -7975,8 +7983,8 @@ void UpdatePerFrameData(
 		frameCB.gg_weapon_skyvis_index = device->GetDescriptorIndex(&ggSkyVisPoint, SubresourceType::SRV);
 	frameCB.gg_local_light_ceiling = std::max(0.0f, gg_local_light_ceiling);
 	frameCB.gg_rotorwash_mesh = XMFLOAT4(std::max(0.0f, gg_rotorwash_mesh_lean), std::max(0.0f, gg_rotorwash_mesh_flutter), 0, 0);
-	frameCB.gg_brdf = XMFLOAT4(wi::math::saturate(gg_multiscatter), 0, 0, 0);
-	frameCB.gg_rain_rings = XMFLOAT4(std::max(0.0f, gg_rain_rings_ground), std::max(0.0f, gg_rain_rings_tops), wi::math::saturate(gg_rain_rings_density), 0);
+	frameCB.gg_brdf = XMFLOAT4(wi::math::saturate(gg_multiscatter), std::max(0.0f, gg_sun_horizon_ease), 0, 0);
+	frameCB.gg_rain_rings = XMFLOAT4(std::max(0.0f, gg_rain_rings_ground), std::max(0.0f, gg_rain_rings_tops), wi::math::saturate(gg_rain_rings_density), gg_rain_tops_own ? 1.0f : 0.0f);
 	frameCB.gg_rain_skymap_index = -1;
 	frameCB.gg_froxel_index = -1; // GG (#263): filled after GG_FroxelFogPrepare (GG_FroxelFogFrameCB)
 	if (gg_rain_rings_ground > 0 || gg_rain_rings_tops > 0)
@@ -23132,6 +23140,10 @@ bool gg_froxel_force_sun = false;
 bool gg_froxel_height_medium = true;
 float gg_froxel_medium = 0.01f;
 float gg_froxel_boost_scale = 0.002f;
+// GG: the near haze by the sun's height: it dims everything past its range by 8%, sky and all, so with the sun's flag switching at
+// dawn or a volume of smoke drawn at night it came and went in a frame; none without the sun, in over 4.5 to 0.5 degrees under
+// the horizon, whole with the sun up. Harness SET_FROXELFOG hazeease=0 as before
+bool gg_froxel_haze_ease = true;
 float gg_froxel_g = 0.66f;
 float gg_froxel_intensity = 1.0f;
 float gg_froxel_albedo = 1.0f;
@@ -23166,6 +23178,7 @@ static std::vector<GGFroxelVolume> ggFroxelVolumeFrame; // this frame's, from th
 static std::vector<uint32_t> ggFroxelLightFrame; // this frame's lights, packed for the shader (spot in the top bit)
 static std::vector<uint32_t> ggFroxelTakenLights; // the scene's light indices taken from their beams, sorted
 static bool ggFroxelSunTaken = false;
+static float ggFroxelHazeShare = 1.0f;
 // this frame's: decided on the main thread before the lists are recorded (GG_FroxelFogPrepare), as the shafts' gate after FSR
 // is recorded in another list; the sun's index among the visible directional lights and its boost; the grid and constants
 // the scatter used, which the apply (in the same list) takes again
@@ -23184,6 +23197,7 @@ bool GG_FroxelFogPrepare(const Visibility& vis)
 {
 	ggFroxelActive = false;
 	ggFroxelSunTaken = false;
+	ggFroxelHazeShare = gg_froxel_haze_ease && !gg_froxel_force_sun && !gg_froxel_lights_fog ? 0.0f : 1.0f;
 	ggFroxelVolumeFrame.clear();
 	ggFroxelLightFrame.clear();
 	ggFroxelTakenLights.clear();
@@ -23213,6 +23227,11 @@ bool GG_FroxelFogPrepare(const Visibility& vis)
 			ggFroxelSunIndex = (uint32_t)type_idx;
 			ggFroxelSunBoost = light.IsVolumetricsEnabled() ? light.volumetric_boost : 0.0f;
 			ggFroxelSunTaken = true;
+			if (ggFroxelHazeShare < 1.0f)
+			{
+				const float t = wi::math::saturate((light.direction.y + 0.0785f) / (0.0785f - 0.0087f)); // the sines of 4.5 and 0.5 degrees
+				ggFroxelHazeShare = t * t * (3.0f - 2.0f * t);
+			}
 			break;
 		}
 	}
@@ -23423,7 +23442,7 @@ void GG_FroxelFog(XMUINT2 resolution, CommandList cmd)
 	cb.froxel_z_near = n;
 	cb.froxel_z_range = R;
 	cb.froxel_log_ratio_rcp = 1.0f / std::log(R / n);
-	cb.froxel_medium = std::max(0.0f, gg_froxel_medium + ggFroxelSunBoost * gg_froxel_boost_scale);
+	cb.froxel_medium = std::max(0.0f, gg_froxel_medium + ggFroxelSunBoost * gg_froxel_boost_scale) * ggFroxelHazeShare;
 	cb.froxel_g = std::max(-0.95f, std::min(0.95f, gg_froxel_g));
 	cb.froxel_intensity = std::max(0.0f, gg_froxel_intensity);
 	cb.froxel_albedo = std::max(0.0f, gg_froxel_albedo);
