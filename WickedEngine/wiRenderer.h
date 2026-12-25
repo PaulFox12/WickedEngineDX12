@@ -92,6 +92,7 @@ namespace wi::renderer
 	// harness SET_TREESKYVIS; they read no AO, so without it a tree under a bridge deck keeps the open sky's light)
 	extern bool gg_tree_skyvis;
 	extern int gg_skyvis_upsample; // GG: 1 the half resolution share taken up by depth, 0 plain bilinear
+	extern int gg_skyvis_spread; // GG: 1 a quarter of the directions a frame, averaged over frames, 0 all of them every frame
 	extern float gg_weapon_skyvis_drop;
 	// GG: the most one point or spot light adds to a surface's diffuse colour, scene units after the albedo, 0 none (Lua
 	// SetLocalLightCeiling, the game's end puts it back to 0)

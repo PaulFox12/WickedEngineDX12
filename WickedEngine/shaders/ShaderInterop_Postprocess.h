@@ -210,7 +210,7 @@ CBUFFER(GGSkyVisCB, CBSLOT_MSAO)
 	float4 ggsky_map; // the height map's x and z at its corner, 1 / its width in world units, its mips
 	float4 ggsky_height; // the height of 0, the height of 1 less that, a texel's width, the height over a point that covers it
 	float4 ggsky_march; // the first step, the reach, each step's growth, the start's push out of the pixel's own building
-	float4 ggsky_look; // strength, the share of the hidden sky's light the bounce gives back, the gun's drop (its point pass), 1 the apply's fetch by depth
+	float4 ggsky_look; // strength, the share of the hidden sky's light the bounce gives back, the gun's drop (its point pass) or 1 a quarter of the directions a frame (the march), 1 the apply's fetch by depth
 	uint2 ggsky_resolution; // the half resolution target's size
 	float2 ggsky_resolution_rcp;
 	int ggsky_map_index;

@@ -810,6 +810,9 @@ bool gg_tree_skyvis = true; // on by default since the user's look (2026-12-15)
 // 2026-12-15: 22-25% more change left after the line-up with the trees' share on); it took none of that away (17.40 against
 // 17.36) and cost 0.13 ms (night5, 2026-12-16), so off until a look says otherwise (harness SET_SKYVISUPSAMPLE)
 int gg_skyvis_upsample = 0;
+// GG: a quarter of #284's 16 directions marched a frame, the four quarters taken in turn by the pixels of each 2x2 and by the
+// frame, averaged over frames before the blur (1), or all 16 at every pixel every frame (0, as before; harness SET_SKYVISSPREAD)
+int gg_skyvis_spread = 1;
 float gg_weapon_skyvis_drop = 20.0f;
 float gg_local_light_ceiling = 0.0f;
 // GG (#41): the rotor wash's lean on wind materials (gg_rotorwash_lean in globals.hlsli): world units at wind weight 1 at the field's
@@ -2248,6 +2251,10 @@ static uint32_t ggFroxelFrame = 0;
 static Texture ggSkyMap; // GG: GameGuru's height map of the level's tops, with max mips (GG_SkyMap_Set)
 static Texture ggSkyVisHalf; // GG: the share of the sky seen at half resolution
 static Texture ggSkyVisTemp; // GG: the blur's own half resolution texture
+static Texture ggSkyVisQuarter; // GG: a quarter of the directions' answer this frame (gg_skyvis_spread)
+static Texture ggSkyVisHistory[2]; // GG: and its average over frames, this frame's and the last's in turn
+static int ggSkyVisHistoryIndex = 0;
+static uint64_t ggSkyVisHistoryFrame = 0; // the frame the average was last written, 0 none
 static Shader ggSkyVisibilityPointCS; // GG: the share seen where the camera stands, for the gun in hand (gg_weapon_skyvis)
 // GG: the sun's cascades as last drawn and its direction, for GG_SunShadowAt
 static float4x4 gg_sunCascadeVP[8];
@@ -23778,6 +23785,10 @@ void GG_SkyMap_Clear()
 	}
 	ggSkyVisHalf = {};
 	ggSkyVisTemp = {};
+	ggSkyVisQuarter = {};
+	ggSkyVisHistory[0] = {};
+	ggSkyVisHistory[1] = {};
+	ggSkyVisHistoryFrame = 0;
 	gg_skyvis_ms = 0;
 }
 bool GG_SkyMap_Ready()
@@ -23825,6 +23836,30 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 		else
 			device->SetName(&ggSkyVisTemp, "ggSkyVisTemp");
 	}
+	// the quarters' textures, 16 bits so an average of small steps doesn't stop short
+	bool spread = gg_skyvis_spread != 0 && ggVolumetricTemporalCS.IsValid() && ggSkyVisTemp.IsValid() && lineardepth.IsValid();
+	if (spread && (!ggSkyVisQuarter.IsValid() || ggSkyVisQuarter.desc.width != halfWidth || ggSkyVisQuarter.desc.height != halfHeight))
+	{
+		TextureDesc desc;
+		desc.width = halfWidth;
+		desc.height = halfHeight;
+		desc.format = Format::R16_UNORM;
+		desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+		desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
+		ggSkyVisHistoryFrame = 0;
+		spread = device->CreateTexture(&desc, nullptr, &ggSkyVisQuarter) && device->CreateTexture(&desc, nullptr, &ggSkyVisHistory[0]) && device->CreateTexture(&desc, nullptr, &ggSkyVisHistory[1]);
+		if (spread)
+		{
+			device->SetName(&ggSkyVisQuarter, "ggSkyVisQuarter");
+			device->SetName(&ggSkyVisHistory[0], "ggSkyVisHistory");
+			device->SetName(&ggSkyVisHistory[1], "ggSkyVisHistory");
+		}
+		else
+			ggSkyVisQuarter = {};
+	}
+	// the first frame, and one after a gap, takes all 16: there is no average to lean on
+	const bool history = spread && ggSkyVisHistoryFrame != 0 && ggSkyVisHistoryFrame + 4 >= device->GetFrameCount();
+	const Texture& marched = spread ? ggSkyVisQuarter : ggSkyVisHalf;
 	auto range = wi::profiler::BeginRangeGPU("Sky Visibility", cmd);
 	device->EventBegin("GG_SkyVisibility", cmd);
 	{
@@ -23847,7 +23882,7 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 	cb.ggsky_height.w = 250.0f; // a point is under cover where the map stands over it by more than this (about 6 m)
 	// from 4 m out, each step 35% farther, pushed a texel and a half out of the pixel's own building
 	cb.ggsky_march = XMFLOAT4(157.0f, std::max(gg_skyvis_reach, 200.0f), 1.35f, ggSkyMapHeight.z * 1.5f);
-	cb.ggsky_look = XMFLOAT4(gg_skyvis_strength, gg_skyvis_bounce, 0, gg_skyvis_upsample != 0 ? 1.0f : 0.0f);
+	cb.ggsky_look = XMFLOAT4(gg_skyvis_strength, gg_skyvis_bounce, history ? 1.0f : 0.0f, gg_skyvis_upsample != 0 ? 1.0f : 0.0f);
 	cb.ggsky_resolution = XMUINT2(halfWidth, halfHeight);
 	cb.ggsky_resolution_rcp = XMFLOAT2(1.0f / (float)halfWidth, 1.0f / (float)halfHeight);
 	cb.ggsky_map_index = device->GetDescriptorIndex(&ggSkyMap, SubresourceType::SRV);
@@ -23857,11 +23892,19 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 	device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGSkyVisCB), cmd);
 
 	device->BindComputeShader(&ggSkyVisibilityCS, cmd);
-	device->Barrier(GPUBarrier::Image(&ggSkyVisHalf, ggSkyVisHalf.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-	device->BindUAV(&ggSkyVisHalf, 0, cmd);
+	device->Barrier(GPUBarrier::Image(&marched, marched.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+	device->BindUAV(&marched, 0, cmd);
 	device->Dispatch((halfWidth + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, (halfHeight + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, 1, cmd);
-	device->Barrier(GPUBarrier::Image(&ggSkyVisHalf, ResourceState::UNORDERED_ACCESS, ggSkyVisHalf.desc.layout), cmd);
-	if (ggSkyVisTemp.IsValid() && lineardepth.IsValid())
+	device->Barrier(GPUBarrier::Image(&marched, ResourceState::UNORDERED_ACCESS, marched.desc.layout), cmd);
+	if (spread)
+	{
+		ggSkyVisHistoryIndex = 1 - ggSkyVisHistoryIndex;
+		GG_TemporalFilter(ggSkyVisQuarter, ggSkyVisHistory[1 - ggSkyVisHistoryIndex], ggSkyVisHistory[ggSkyVisHistoryIndex], history, gg_ao_temporal_blend, cmd);
+		ggSkyVisHistoryFrame = device->GetFrameCount();
+		Postprocess_Blur_Bilateral(ggSkyVisHistory[ggSkyVisHistoryIndex], lineardepth, ggSkyVisTemp, ggSkyVisHalf, cmd, 1.2f, -1, -1, true);
+		device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGSkyVisCB), cmd);
+	}
+	else if (ggSkyVisTemp.IsValid() && lineardepth.IsValid())
 	{
 		Postprocess_Blur_Bilateral(ggSkyVisHalf, lineardepth, ggSkyVisTemp, ggSkyVisHalf, cmd, 1.2f, -1, -1, true);
 		device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGSkyVisCB), cmd);

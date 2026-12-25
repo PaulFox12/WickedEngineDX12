@@ -4,7 +4,7 @@
 // GG: the share of the sky a point sees past the buildings and hills round it (#284, 2026-12-10, after Ben Houston's fork).
 // GameGuru draws the level's static meshes and its terrain from above into a height map once (GGSkyMap.cpp: the highest
 // top in each texel of about 2 m, with a chain of max mips so a coarse step can't step over a thin tower). Each half
-// resolution pixel marches 16 directions out over it from 4 m to the reach, keeps each one's highest horizon, and weighs
+// resolution pixel marches 16 directions (four a frame, averaged) out over it from 4 m to the reach, keeps each one's highest horizon, and weighs
 // the sky left above them by its normal (cosine). The apply pass multiplies the AO by it: the AO darkens a few metres round
 // each pixel on screen, this the buildings out to 256 m whether they are on screen or not. The hidden share keeps the part
 // of the sky's light the facades bounce back (ggsky_look.y). With the trees' weight above 0 (#291, 2026-12-11) the map has
@@ -117,8 +117,12 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	float seenOpenT = 0;
 	float seenCoveredT = 0;
 	float open = 0;
+	// a quarter of the directions a frame (gg_skyvis_spread): four a right angle apart, each pixel of a 2x2 another four and
+	// each frame the next, so the blur holds all 16 and so does any pixel's average over four frames
+	const uint stride = ggsky_look.z > 0 ? 4 : 1;
+	const uint first = ggsky_look.z > 0 ? (((DTid.x & 1) + (DTid.y & 1) * 2 + GetFrame().frame_count) & 3) : 0;
 	[loop]
-	for (uint i = 0; i < GG_SKY_DIRECTIONS; i++)
+	for (uint i = first; i < GG_SKY_DIRECTIONS; i += stride)
 	{
 		float2 d;
 		sincos((i + 0.5) * (2 * PI / GG_SKY_DIRECTIONS), d.y, d.x);
@@ -187,7 +191,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	}
 	// a surface facing down takes little of the sky's light whatever stands round it: its share kept nearer 1 as the part of
 	// the sky its normal faces shrinks (a wall faces half of an upward face's, and is taken in full)
-	const float faces = saturate(open / (GG_SKY_DIRECTIONS * 0.5) * 3);
+	const float faces = saturate(open * stride / (GG_SKY_DIRECTIONS * 0.5) * 3);
 	float seen = open > 1e-5 ? saturate(lerp(seenOpen, seenCovered, covered) / open) : 1;
 	if (trees)
 	{
