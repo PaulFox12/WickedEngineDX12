@@ -152,31 +152,39 @@ namespace wi::primitive
 		if (intersects(ray.origin))
 			return true;
 
-		XMFLOAT3 MIN = getMin();
-		XMFLOAT3 MAX = getMax();
+		float tmin = ray.TMin;
+		float tmax = ray.TMax;
 
-		float tx1 = (MIN.x - ray.origin.x) * ray.direction_inverse.x;
-		float tx2 = (MAX.x - ray.origin.x) * ray.direction_inverse.x;
-
-		float tmin = std::min(tx1, tx2);
-		float tmax = std::max(tx1, tx2);
-		if (ray.TMax < tmin || ray.TMin > tmax)
+		// GGMAX: a ray level with an axis is between the box's two faces there all along or never. Its infinite inverse made
+		//  0 * infinity for a ray running exactly in a face's plane, and the box was missed (a ray straight down a wall's edge)
+		if (ray.direction.x != 0)
+		{
+			const float tx1 = (_min.x - ray.origin.x) * ray.direction_inverse.x;
+			const float tx2 = (_max.x - ray.origin.x) * ray.direction_inverse.x;
+			tmin = std::max(tmin, std::min(tx1, tx2));
+			tmax = std::min(tmax, std::max(tx1, tx2));
+		}
+		else if (ray.origin.x < _min.x || ray.origin.x > _max.x)
 			return false;
 
-		float ty1 = (MIN.y - ray.origin.y) * ray.direction_inverse.y;
-		float ty2 = (MAX.y - ray.origin.y) * ray.direction_inverse.y;
-
-		tmin = std::max(tmin, std::min(ty1, ty2));
-		tmax = std::min(tmax, std::max(ty1, ty2));
-		if (ray.TMax < tmin || ray.TMin > tmax)
+		if (ray.direction.y != 0)
+		{
+			const float ty1 = (_min.y - ray.origin.y) * ray.direction_inverse.y;
+			const float ty2 = (_max.y - ray.origin.y) * ray.direction_inverse.y;
+			tmin = std::max(tmin, std::min(ty1, ty2));
+			tmax = std::min(tmax, std::max(ty1, ty2));
+		}
+		else if (ray.origin.y < _min.y || ray.origin.y > _max.y)
 			return false;
 
-		float tz1 = (MIN.z - ray.origin.z) * ray.direction_inverse.z;
-		float tz2 = (MAX.z - ray.origin.z) * ray.direction_inverse.z;
-
-		tmin = std::max(tmin, std::min(tz1, tz2));
-		tmax = std::min(tmax, std::max(tz1, tz2));
-		if (ray.TMax < tmin || ray.TMin > tmax)
+		if (ray.direction.z != 0)
+		{
+			const float tz1 = (_min.z - ray.origin.z) * ray.direction_inverse.z;
+			const float tz2 = (_max.z - ray.origin.z) * ray.direction_inverse.z;
+			tmin = std::max(tmin, std::min(tz1, tz2));
+			tmax = std::min(tmax, std::max(tz1, tz2));
+		}
+		else if (ray.origin.z < _min.z || ray.origin.z > _max.z)
 			return false;
 
 		return tmax >= tmin;

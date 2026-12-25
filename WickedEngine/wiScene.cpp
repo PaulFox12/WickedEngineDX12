@@ -9033,10 +9033,9 @@ namespace wi::scene
 				{
 					Ray ray_local = Ray(rayOrigin_local, rayDirection_local);
 
-					mesh->bvh.Intersects(ray_local, 0, [&](uint32_t index) {
-						const AABB& leaf = mesh->bvh_leaf_aabbs[index];
-						const uint32_t triangleIndex = leaf.layerMask;
-						const uint32_t subsetIndex = leaf.userdata;
+					mesh->bvh.Intersects(ray_local, [&](uint32_t index) {
+						uint32_t subsetIndex, triangleIndex;
+						mesh->bvh.Decode(index, subsetIndex, triangleIndex);
 						const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
 						if (subset.indexCount == 0)
 							return;
@@ -9344,10 +9343,9 @@ namespace wi::scene
 				{
 					Ray ray_local = Ray(rayOrigin_local, rayDirection_local);
 
-					mesh->bvh.Intersects(ray_local, 0, [&](uint32_t index) {
-						const AABB& leaf = mesh->bvh_leaf_aabbs[index];
-						const uint32_t triangleIndex = leaf.layerMask;
-						const uint32_t subsetIndex = leaf.userdata;
+					mesh->bvh.Intersects(ray_local, [&](uint32_t index) {
+						uint32_t subsetIndex, triangleIndex;
+						mesh->bvh.Decode(index, subsetIndex, triangleIndex);
 						const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
 						if (subset.indexCount == 0)
 							return;
@@ -9547,9 +9545,8 @@ namespace wi::scene
 					Ray ray_local = Ray(rayOrigin_local, rayDirection_local);
 
 					mesh->bvh.IntersectsFirst(ray_local, [&](uint32_t index) {
-						const AABB& leaf = mesh->bvh_leaf_aabbs[index];
-						const uint32_t triangleIndex = leaf.layerMask;
-						const uint32_t subsetIndex = leaf.userdata;
+						uint32_t subsetIndex, triangleIndex;
+						mesh->bvh.Decode(index, subsetIndex, triangleIndex);
 						const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
 						if (subset.indexCount == 0)
 							return false;
@@ -9853,10 +9850,9 @@ namespace wi::scene
 					XMStoreFloat(&radius_local, XMVector3Length(XMVector3TransformNormal(XMLoadFloat(&sphere.radius), objectMatInverse)));
 					Sphere sphere_local = Sphere(center_local, radius_local);
 
-					mesh->bvh.Intersects(sphere_local, 0, [&](uint32_t index) {
-						const AABB& leaf = mesh->bvh_leaf_aabbs[index];
-						const uint32_t triangleIndex = leaf.layerMask;
-						const uint32_t subsetIndex = leaf.userdata;
+					mesh->bvh.Intersects(sphere_local, [&](uint32_t index) {
+						uint32_t subsetIndex, triangleIndex;
+						mesh->bvh.Decode(index, subsetIndex, triangleIndex);
 						const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
 						if (subset.indexCount == 0)
 							return;
@@ -10163,10 +10159,9 @@ namespace wi::scene
 					XMStoreFloat(&radius_local, XMVector3Length(XMVector3TransformNormal(XMLoadFloat(&sphere.radius), objectMatInverse)));
 					Sphere sphere_local = Sphere(center_local, radius_local);
 
-					mesh->bvh.Intersects(sphere_local, 0, [&](uint32_t index) {
-						const AABB& leaf = mesh->bvh_leaf_aabbs[index];
-						const uint32_t triangleIndex = leaf.layerMask;
-						const uint32_t subsetIndex = leaf.userdata;
+					mesh->bvh.Intersects(sphere_local, [&](uint32_t index) {
+						uint32_t subsetIndex, triangleIndex;
+						mesh->bvh.Decode(index, subsetIndex, triangleIndex);
 						const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
 						if (subset.indexCount == 0)
 							return;
@@ -10593,10 +10588,9 @@ namespace wi::scene
 					XMStoreFloat(&radius_local, XMVector3Length(XMVector3TransformNormal(XMLoadFloat(&capsule.radius), objectMat_Inverse)));
 					AABB capsule_local_aabb = Capsule(base_local, tip_local, radius_local).getAABB();
 
-					mesh->bvh.Intersects(capsule_local_aabb, 0, [&](uint32_t index){
-						const AABB& leaf = mesh->bvh_leaf_aabbs[index];
-						const uint32_t triangleIndex = leaf.layerMask;
-						const uint32_t subsetIndex = leaf.userdata;
+					mesh->bvh.Intersects(capsule_local_aabb, [&](uint32_t index){
+						uint32_t subsetIndex, triangleIndex;
+						mesh->bvh.Decode(index, subsetIndex, triangleIndex);
 						const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
 						if (subset.indexCount == 0)
 							return;
@@ -11026,10 +11020,9 @@ namespace wi::scene
 					XMStoreFloat(&radius_local, XMVector3Length(XMVector3TransformNormal(XMLoadFloat(&capsule.radius), objectMat_Inverse)));
 					AABB capsule_local_aabb = Capsule(base_local, tip_local, radius_local).getAABB();
 
-					mesh->bvh.Intersects(capsule_local_aabb, 0, [&](uint32_t index) {
-						const AABB& leaf = mesh->bvh_leaf_aabbs[index];
-						const uint32_t triangleIndex = leaf.layerMask;
-						const uint32_t subsetIndex = leaf.userdata;
+					mesh->bvh.Intersects(capsule_local_aabb, [&](uint32_t index) {
+						uint32_t subsetIndex, triangleIndex;
+						mesh->bvh.Decode(index, subsetIndex, triangleIndex);
 						const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
 						if (subset.indexCount == 0)
 							return;

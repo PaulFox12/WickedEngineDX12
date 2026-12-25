@@ -856,8 +856,7 @@ namespace wi::scene
 
 		wi::vector<wi::graphics::RaytracingAccelerationStructure> BLASes; // one BLAS per LOD
 
-		wi::vector<wi::primitive::AABB> bvh_leaf_aabbs;
-		wi::BVH bvh;
+		wi::TriangleBVH bvh; // GGMAX (#300): a tree of triangles in a fifth of the memory of a BVH and a box a triangle
 
 		struct SubsetClusterRange
 		{
@@ -886,7 +885,7 @@ namespace wi::scene
 		// Enable disable CPU-side BVH acceleration structure
 		//	true: BVH will be built immediately if it doesn't exist yet
 		//	false: BVH will be deleted immediately if it exists
-		void SetBVHEnabled(bool value) { if (value) { _flags |= BVH_ENABLED; if (!bvh.IsValid()) { BuildBVH(); } } else { _flags &= ~BVH_ENABLED; bvh = {}; bvh_leaf_aabbs.clear(); } }
+		void SetBVHEnabled(bool value) { if (value) { _flags |= BVH_ENABLED; if (!bvh.IsValid()) { BuildBVH(); } } else { _flags &= ~BVH_ENABLED; bvh = {}; } }
 
 		// Disable quantization of position GPU data. You can use this if you notice inaccuracy in positions.
 		//	This should be enabled for connecting meshes like terrain chunks if their AABB is not consistent with each other

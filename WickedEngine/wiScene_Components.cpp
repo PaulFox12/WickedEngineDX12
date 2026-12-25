@@ -1884,10 +1884,14 @@ namespace wi::scene
 	}
 	void MeshComponent::BuildBVH()
 	{
-		bvh_leaf_aabbs.clear();
+		wi::vector<AABB> boxes; // a triangle's box each, for the build only
 		uint32_t first_subset = 0;
 		uint32_t last_subset = 0;
 		GetLODSubsetRange(0, first_subset, last_subset);
+		size_t total = 0;
+		for (uint32_t subsetIndex = first_subset; subsetIndex < last_subset; ++subsetIndex)
+			total += subsets[subsetIndex].indexCount / 3;
+		boxes.reserve(total);
 		for (uint32_t subsetIndex = first_subset; subsetIndex < last_subset; ++subsetIndex)
 		{
 			const MeshComponent::MeshSubset& subset = subsets[subsetIndex];
@@ -1906,10 +1910,10 @@ namespace wi::scene
 				AABB aabb = wi::primitive::AABB(wi::math::Min(p0, wi::math::Min(p1, p2)), wi::math::Max(p0, wi::math::Max(p1, p2)));
 				aabb.layerMask = triangleIndex;
 				aabb.userdata = subsetIndex;
-				bvh_leaf_aabbs.push_back(aabb);
+				boxes.push_back(aabb);
 			}
 		}
-		bvh.Build(bvh_leaf_aabbs.data(), (uint32_t)bvh_leaf_aabbs.size());
+		bvh.Build(boxes.data(), (uint32_t)boxes.size(), first_subset, last_subset - first_subset);
 	}
 	void MeshComponent::ComputeNormals(COMPUTE_NORMALS compute)
 	{
@@ -2331,10 +2335,7 @@ namespace wi::scene
 	}
 	size_t MeshComponent::GetMemoryUsageBVH() const
 	{
-		return
-			bvh.nodes.size() * sizeof(BVH::Node) +
-			bvh.leaf_indices.size() * sizeof(uint32_t) +
-			bvh_leaf_aabbs.size() * sizeof(wi::primitive::AABB);
+		return bvh.GetMemoryUsage();
 	}
 	size_t MeshComponent::GetClusterCount() const
 	{

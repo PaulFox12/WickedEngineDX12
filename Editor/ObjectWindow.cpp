@@ -796,9 +796,8 @@ void ObjectWindow::Create(EditorComponent* _editor)
 									Ray ray_local = Ray(rayOrigin_local, rayDirection_local);
 
 									hit = mesh->bvh.IntersectsFirst(ray_local, [&](uint32_t index) {
-										const AABB& leaf = mesh->bvh_leaf_aabbs[index];
-										const uint32_t triangleIndex = leaf.layerMask;
-										const uint32_t subsetIndex = leaf.userdata;
+										uint32_t subsetIndex, triangleIndex;
+										mesh->bvh.Decode(index, subsetIndex, triangleIndex);
 										const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
 										if (subset.indexCount == 0)
 											return false;
@@ -862,7 +861,6 @@ void ObjectWindow::Create(EditorComponent* _editor)
 				if (!meshcomponent->IsBVHEnabled())
 				{
 					meshcomponent->bvh = {};
-					meshcomponent->bvh_leaf_aabbs = {};
 				}
 			}
 		}

@@ -1158,10 +1158,8 @@ namespace wi::terrain
 				}
 				else if (!gg_chunk_bvh && chunk_mesh->bvh.IsValid())
 				{
-					// GG: the grid walk's turn (gg_chunk_bvh): the BVH's memory given back, not only its leaf boxes cleared
+					// GG: the grid walk's turn (gg_chunk_bvh): the BVH's memory given back
 					chunk_mesh->SetBVHEnabled(false);
-					chunk_mesh->bvh = wi::BVH();
-					wi::vector<wi::primitive::AABB>().swap(chunk_mesh->bvh_leaf_aabbs);
 				}
 			}
 			else
