@@ -139,6 +139,12 @@ namespace wi
 		uint32_t gg_area_version = ~0u;
 		const wi::graphics::Texture* grass_edge_texture = nullptr;
 
+		// GG: finer ground lying on the emitter (non-serialized; xHairGGGround in ShaderInterop_HairParticle.h), set by the
+		// game each frame it changes: gg_ground_side tiles a side (0 none), each tile's vertex positions' descriptor (~0u none)
+		uint32_t gg_ground_side = 0;
+		XMFLOAT4 gg_ground_at = XMFLOAT4(0, 0, 1, 1);
+		wi::vector<uint32_t> gg_ground;
+
 		// GGMAX 1.74 MERGED GRASS (non-serialized). Set grass_type = GG_HAIR_GRASS_MERGED and fill
 		// grass_types[] to have ONE system represent every painted type in a terrain chunk: the
 		// simulate CS resolves each strand's type from the paint mask and indexes this table

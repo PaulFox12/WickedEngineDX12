@@ -713,6 +713,9 @@ namespace wi
 			hcb.xHairGGAmbient = hair.grass_type != 0 ? gg_grass_ambient : 1.0f;
 			hcb.xHairGGSubsurface = hair.grass_type != 0 ? gg_grass_subsurface : 1.0f;
 			hcb.xHairGGDirect = hair.grass_type != 0 ? gg_grass_direct : 1.0f;
+			hcb.xHairGGGroundSide = hair.gg_ground_side <= GG_HAIR_GROUND_SIDE && hair.gg_ground.size() >= hair.gg_ground_side * hair.gg_ground_side ? hair.gg_ground_side : 0;
+			hcb.xHairGGGroundAt = hair.gg_ground_at;
+			if (hcb.xHairGGGroundSide > 0) std::memcpy(hcb.xHairGGGround, hair.gg_ground.data(), hcb.xHairGGGroundSide * hcb.xHairGGGroundSide * sizeof(uint32_t));
 			if (gg_grass_draw_empty) hcb.xHairFlags |= HAIR_FLAG_GG_DRAW_EMPTY;
 			if (gg_grass_hidden_sim) hcb.xHairFlags |= HAIR_FLAG_GG_HIDDEN_SIM;
 

@@ -101,6 +101,33 @@ bool GGInShape(float3 p, uint first, uint count)
 	return false;
 }
 
+// GG: the finer ground at p, both in the emitter's space: p's height becomes its own there, n its slope over half a metre
+// (over a single cell the blades would point every way on broken ground)
+void GGFineGround(inout float3 p, inout half3 n)
+{
+	const float2 at = (p.xz - xHairGGGroundAt.xy) / xHairGGGroundAt.z;
+	const int2 tile = (int2)floor(at);
+	if (any(tile < 0) || any(tile >= (int)xHairGGGroundSide))
+		return;
+	const uint k = (uint)tile.y * xHairGGGroundSide + (uint)tile.x;
+	const uint gg_descriptor = xHairGGGround[k >> 2u][k & 3u];
+	if (gg_descriptor == ~0u)
+		return;
+	Buffer<float4> ground = bindless_buffers_float4[descriptor_index((int)gg_descriptor)];
+	const int cells = (int)xHairGGGroundAt.w;
+	const float2 c = min(frac(at) * cells, cells - 0.001);
+	const int2 i = (int2)c;
+	const float2 f = c - i;
+	const int w = cells + 1, v = i.y * w + i.x;
+	const float h00 = ground[v].y, h10 = ground[v + 1].y, h01 = ground[v + w].y, h11 = ground[v + w + 1].y;
+	// the tile's own two triangles
+	p.y = f.x + f.y <= 1 ? h00 + f.x * (h10 - h00) + f.y * (h01 - h00) : h11 + (1 - f.x) * (h01 - h11) + (1 - f.y) * (h10 - h11);
+	const int2 a = max(i - 1, 0), b = min(i + 2, cells);
+	const float dx = (ground[i.y * w + a.x].y - ground[i.y * w + b.x].y) / (b.x - a.x);
+	const float dz = (ground[a.y * w + i.x].y - ground[b.y * w + i.x].y) / (b.y - a.y);
+	n = (half3)normalize(float3(dx, xHairGGGroundAt.z / cells, dz));
+}
+
 RWStructuredBuffer<PatchSimulationData> simulationBuffer : register(u0);
 RWBuffer<float4> vertexBuffer_POS : register(u1);
 RWBuffer<float4> vertexBuffer_UVS : register(u2);
@@ -189,6 +216,12 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 		float3 P2 = mul(xHairBaseMeshUnormRemap.GetMatrix(), float4(pos2, 1)).xyz;
 		target = (half3)normalize(cross(P2 - P0, P1 - P0));
 	}
+	const float3 gg_emitted = position; // what the strand's random look goes by, whatever the ground on it
+	[branch]
+	if (xHairGGGroundSide != 0u)
+	{
+		GGFineGround(position, target);
+	}
 	half3 tangent = normalize(mul(half3(hemispherepoint_cos(rng.next_float(), rng.next_float()).xy, 0), get_tangentspace(target)));
 	half3 binormal = cross(target, tangent);
 	half strand_length = attribute_at_bary(length0, length1, length2, bary);
@@ -198,7 +231,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 	half gg_ring = 0;
 	float2 gg_ring_dir = float2(1, 0);
 	
-	const uint currentFrame = uint(noise_gradient_3D(position * xHairUniformity) * 1000) % xHairAtlasRectCount;
+	const uint currentFrame = uint(noise_gradient_3D(gg_emitted * xHairUniformity) * 1000) % xHairAtlasRectCount;
 	const HairParticleAtlasRect atlas_rect = xHairAtlasRects[currentFrame];
 	
 	// Transform particle by the emitter object matrix:

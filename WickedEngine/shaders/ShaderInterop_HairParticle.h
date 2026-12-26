@@ -110,6 +110,9 @@ struct HairParticleAtlasRect
 // (d.x c - d.z s, d.y, d.x s + d.z c) for d = p - centre, the turn GameGuru's flat areas and an object's angle Y use
 #define GG_HAIR_SHAPE_FLOAT4S 2
 
+// GG: the most tiles of finer ground a side (xHairGGGround)
+#define GG_HAIR_GROUND_SIDE 6
+
 #define GG_HAIR_MAX_GRASS_TYPES 88
 #define GG_HAIR_GRASS_MERGED 0xFFFFFFFFu   // xHairGrassType sentinel meaning "this system owns every type"
 
@@ -213,7 +216,13 @@ CBUFFER(HairParticleCB, CBSLOT_OTHER_HAIRPARTICLE)
 	float xHairGGAmbient;
 	float xHairGGSubsurface;
 	float xHairGGDirect;
-	float xHairGGPad1;
+	uint xHairGGGroundSide; // the finer ground (below): its tiles a side, 0 none
+
+	// GG: finer ground lying on the emitter (GameGuru's fine sculpted ground, #294): a square of tiles a side, each a mesh of its
+	// own with a grid of vertices, or none. A strand on one stands on it, not on the emitter under it. The corner's x and z in
+	// the emitter's space, a tile's width, its cells a side; then a tile's vertex positions (a descriptor, ~0 no tile), x first
+	float4 xHairGGGroundAt;
+	uint4 xHairGGGround[(GG_HAIR_GROUND_SIDE * GG_HAIR_GROUND_SIDE + 3) / 4];
 
 	HairParticleAtlasRect xHairAtlasRects[64];
 
