@@ -472,6 +472,10 @@ namespace wi::terrain
 		wi::allocator::shared_ptr<VirtualTexture> vt;
 		wi::vector<uint16_t> heightmap_data;
 		wi::graphics::Texture heightmap;
+		// GGMAX: the game's fine ground tiles drawn on the chunk (ShaderTerrainChunk's gg_fine), empty with none; the game sets
+		// them each frame they change
+		wi::vector<uint32_t> gg_fine;
+		uint32_t gg_fine_cells = 0;
 
 		void enable_blendmap_layer(size_t materialIndex)
 		{

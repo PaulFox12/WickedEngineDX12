@@ -3,15 +3,23 @@
 #include "ShaderInterop.h"
 #include "ShaderInterop_Renderer.h"
 
+// GGMAX: GameGuru's fine sculpted ground (#294) lies on a chunk in tiles, this many a side
+#define GG_TERRAIN_FINE_SIDE 6
+
 struct ShaderTerrainChunk
 {
 	int heightmap;
 	uint materialID;
+	// GGMAX: the drawn fine tiles on the chunk, for a model blended into the ground (ggTerrainBlendHF.hlsli): their cells a
+	// side (0 no tiles), and each one's vertex positions (a descriptor, ~0 no tile there), x first
+	uint gg_fine_cells;
+	uint gg_fine[GG_TERRAIN_FINE_SIDE * GG_TERRAIN_FINE_SIDE];
 
 	void init()
 	{
 		heightmap = -1;
 		materialID = 0;
+		gg_fine_cells = 0;
 	}
 };
 struct alignas(16) ShaderTerrain

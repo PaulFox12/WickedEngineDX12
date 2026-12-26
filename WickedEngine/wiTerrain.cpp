@@ -3178,6 +3178,11 @@ namespace wi::terrain
 						const auto& chunk_data = it->second;
 						shader_chunk.heightmap = device->GetDescriptorIndex(&chunk_data.heightmap, SubresourceType::SRV);
 						shader_chunk.materialID = (uint)scene->materials.GetIndex(chunk_data.entity);
+						if (chunk_data.gg_fine.size() == arraysize(shader_chunk.gg_fine))
+						{
+							shader_chunk.gg_fine_cells = chunk_data.gg_fine_cells;
+							std::memcpy(shader_chunk.gg_fine, chunk_data.gg_fine.data(), sizeof(shader_chunk.gg_fine));
+						}
 					}
 
 					const uint idx = (x + chunk_buffer_range) + (y + chunk_buffer_range) * (chunk_buffer_range * 2 + 1);

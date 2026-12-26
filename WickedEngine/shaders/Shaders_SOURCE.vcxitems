@@ -36,6 +36,7 @@
     <None Include="$(MSBuildThisFileDirectory)imageHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)lensrainHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)ggTerrainPaintHF.hlsli" />
+    <None Include="$(MSBuildThisFileDirectory)ggTerrainBlendHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)ggTerrainRockHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)impostorHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)lightingHF.hlsli" />
