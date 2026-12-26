@@ -1864,6 +1864,40 @@ namespace wi::scene
 			gg_hairkill_parent = gg_prev_parent;
 		}
 
+		// GG: the last object takes a removed one's slot, so the arrays kept by slot (boxes, matrices, occlusion history) follow
+		// it: a ray cast before the next Update meets each object at its own box
+		{
+			if (objects.Contains(entity))
+			{
+				const size_t slot = objects.GetIndex(entity);
+				const size_t last = objects.GetCount() - 1;
+				auto follow = [&](auto& stream, const auto& none) {
+					if (slot >= stream.size())
+						return;
+					if (keep_sorted)
+					{
+						stream.erase(stream.begin() + slot);
+						return;
+					}
+					if (last < stream.size())
+					{
+						if (slot != last)
+							stream[slot] = stream[last];
+						stream.resize(last);
+					}
+					else
+					{
+						stream[slot] = none; // the object moved in is newer than the last Update: nothing known of it yet
+					}
+				};
+				follow(aabb_objects, AABB());
+				follow(matrix_objects, wi::math::IDENTITY_MATRIX);
+				follow(matrix_objects_prev, wi::math::IDENTITY_MATRIX);
+				follow(gg_matrix_entities, INVALID_ENTITY);
+				follow(occlusion_results_objects, OcclusionResult());
+			}
+		}
+
 		for (auto& entry : componentLibrary.entries)
 		{
 			if (keep_sorted)
