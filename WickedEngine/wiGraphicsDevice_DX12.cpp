@@ -274,6 +274,16 @@ void gg_vram_released(const void* allocation)
 	gg_vram_pending->erase(allocation);
 }
 
+// GG: the bytes destroyed and still held, waiting for the frames after which they are let go (AllocationHandler::Update). A
+// level's load draws few frames, so it asks this to know when to draw some
+unsigned long long GG_GetVRAMPending()
+{
+	std::scoped_lock lck(gg_vram_mutex);
+	unsigned long long total = 0;
+	if (gg_vram_pending != nullptr) for (auto& x : *gg_vram_pending) total += x.second.bytes;
+	return total;
+}
+
 // Aggregate totals for the harness GET_PERF_DATA VRAM line (no file IO).
 void GG_GetVRAMTotals(unsigned long long* out_census, unsigned long long* out_default_heap,
 	unsigned long long* out_driver_usage, unsigned long long* out_driver_budget, unsigned int* out_count)
