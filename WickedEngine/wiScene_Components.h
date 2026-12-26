@@ -961,6 +961,13 @@ namespace wi::scene
 		// GG: a terrain chunk's vertices per side: its vertices are a square grid, row by row along x, its first LOD the grid's
 		// quads as two triangles each (wiTerrain's ChunkIndices), so a ray walks the cells it crosses and needs no BVH. 0: not one
 		uint32_t gg_grid_width = 0;
+		// GG: the parts of such a chunk a finer mesh is drawn in place of (GameGuru's fine sculpting): a bit for each of its
+		// 6 x 6 blocks of cells, row by row along x. Its first subset then holds the other cells only, after the whole grid's
+		// triangles, which stay first in the indices (rays and grass read those)
+		uint64_t gg_grid_holes = 0;
+		// GG: a terrain mesh whose LOD goes by these bounds in place of its own (that finer mesh: its chunk's, so both change together)
+		bool gg_lod_by_box = false;
+		wi::primitive::AABB gg_lod_box;
 
 		size_t GetMemoryUsageCPU() const;
 		size_t GetMemoryUsageGPU() const;

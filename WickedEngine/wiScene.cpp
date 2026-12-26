@@ -6655,11 +6655,12 @@ namespace wi::scene
 					else if (gg_chunk_material != nullptr && (gg_chunk_material->_flags & MaterialComponent::GG_TERRAIN))
 					{
 						// GG: a terrain chunk, by its nearest point (gg_terrain_lod_step)
-						const float step = gg_terrain_lod_step > 0 ? gg_terrain_lod_step : std::max(aabb._max.x - aabb._min.x, aabb._max.z - aabb._min.z);
+						const AABB& box = mesh.gg_lod_by_box ? mesh.gg_lod_box : aabb;
+						const float step = gg_terrain_lod_step > 0 ? gg_terrain_lod_step : std::max(box._max.x - box._min.x, box._max.z - box._min.z);
 						const XMFLOAT3 nearest = XMFLOAT3(
-							wi::math::Clamp(camera.Eye.x, aabb._min.x, aabb._max.x),
-							wi::math::Clamp(camera.Eye.y, aabb._min.y, aabb._max.y),
-							wi::math::Clamp(camera.Eye.z, aabb._min.z, aabb._max.z));
+							wi::math::Clamp(camera.Eye.x, box._min.x, box._max.x),
+							wi::math::Clamp(camera.Eye.y, box._min.y, box._max.y),
+							wi::math::Clamp(camera.Eye.z, box._min.z, box._max.z));
 						const float dist = wi::math::Distance(camera.Eye, nearest);
 						uint32_t lod = 0;
 						if (dist > step) lod = 1;
@@ -8635,11 +8636,15 @@ namespace wi::scene
 		if (first_subset >= mesh.subsets.size())
 			return false;
 		const MeshComponent::MeshSubset& subset = mesh.subsets[first_subset];
-		if (subset.indexCount != uint32_t((W - 1) * (W - 1) * 6) || mesh.indices.size() < size_t(subset.indexOffset) + subset.indexCount)
+		// a chunk with finer meshes in it draws the rest of its cells only: the whole grid is still first in its indices
+		const uint32_t grid_offset = mesh.gg_grid_holes != 0 ? 0 : subset.indexOffset;
+		const uint32_t grid_count = uint32_t((W - 1) * (W - 1) * 6);
+		if ((mesh.gg_grid_holes == 0 && subset.indexCount != grid_count) || mesh.indices.size() < size_t(grid_offset) + grid_count)
 			return false;
+		const int block = std::max(1, (W - 1) / 6);
 		// the layout the walk assumes, checked: quad (x 0, z 0) is topLeft, lowerLeft, lowerRight then topLeft, lowerRight, topRight, and the
 		// quads go along z first (the second is x 0, z 1)
-		const uint32_t* idx = mesh.indices.data() + subset.indexOffset;
+		const uint32_t* idx = mesh.indices.data() + grid_offset;
 		const uint32_t w = (uint32_t)W;
 		if (idx[0] != w || idx[1] != 0 || idx[2] != 1 || idx[3] != w || idx[4] != 1 || idx[5] != w + 1 || idx[6] != 2 * w || idx[7] != w)
 			return false;
@@ -8697,12 +8702,13 @@ namespace wi::scene
 			const float hmax = std::max(std::max(h0, h1), std::max(h2, h3)) + margin;
 			const float ya = o.y + d.y * tCell;
 			const float yb = o.y + d.y * tOut;
-			if (!(std::min(ya, yb) > hmax || std::max(ya, yb) < hmin))
+			const bool hole = mesh.gg_grid_holes != 0 && ((mesh.gg_grid_holes >> (std::min(5, j / block) * 6 + std::min(5, i / block))) & 1ull) != 0;
+			if (!hole && !(std::min(ya, yb) > hmax || std::max(ya, yb) < hmin))
 			{
 				const float before = bestDistance;
 				const uint32_t q = uint32_t(i) * uint32_t(W - 1) + uint32_t(j);
-				intersect_triangle(first_subset, subset.indexOffset, q * 2);
-				intersect_triangle(first_subset, subset.indexOffset, q * 2 + 1);
+				intersect_triangle(first_subset, grid_offset, q * 2);
+				intersect_triangle(first_subset, grid_offset, q * 2 + 1);
 				if (bestDistance < before)
 					return true;
 			}

@@ -128,7 +128,13 @@ namespace wi
 		mesh.GetLODSubsetRange(0, first_subset, last_subset);
 		for (uint32_t subsetIndex = first_subset; subsetIndex < last_subset; ++subsetIndex)
 		{
-			const MeshComponent::MeshSubset& subset = mesh.subsets[subsetIndex];
+			MeshComponent::MeshSubset subset = mesh.subsets[subsetIndex];
+			if (mesh.gg_grid_holes != 0 && mesh.gg_grid_width > 1)
+			{
+				// GG: a terrain chunk with finer meshes in it: grass over all of it (MeshComponent::gg_grid_holes)
+				subset.indexOffset = 0;
+				subset.indexCount = (mesh.gg_grid_width - 1) * (mesh.gg_grid_width - 1) * 6;
+			}
 			for (size_t i = 0; i < subset.indexCount; i += 3)
 			{
 				const uint32_t i0 = mesh.indices[subset.indexOffset + i + 0];
