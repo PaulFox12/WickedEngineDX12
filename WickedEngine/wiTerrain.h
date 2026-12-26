@@ -165,7 +165,7 @@ namespace wi::terrain
 		float rock_tile = 1181.1f;
 		float rock_breakup = 0.5f;
 		float rock_variation = 0.6f;
-		float rock_close = 0;			// steep faces covered whole and given finer detail near the eye, 0 to 1 (harness SET_ROCKCLOSE)
+		float rock_close = 1;			// steep faces covered whole and given finer detail near the eye, 0 to 1 (harness SET_ROCKCLOSE)
 		float bumpiness = 1;
 
 		// GameGuru's height rings round the player for the tessellated chunks (ShaderTerrain gg_rings): the texture array
