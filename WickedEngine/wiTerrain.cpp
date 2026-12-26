@@ -1588,8 +1588,10 @@ namespace wi::terrain
 
 						mesh.vertex_positions[index] = XMFLOAT3(x, height, z);
 						mesh.vertex_normals[index] = normal;
-						XMStoreFloat4(&mesh.vertex_tangents[index], T);
-						mesh.vertex_tangents[index].w = 1;
+						// GG: the texture runs u along x and v against z (gg_terrain_sample). T is the cell's diagonal, and as the
+						// tangent it turned every normal map 45 degrees round and over
+						XMStoreFloat4(&mesh.vertex_tangents[index], XMVectorSubtract(corners[1], corners[0]));
+						mesh.vertex_tangents[index].w = -1;
 						const XMFLOAT2 uv = XMFLOAT2(x * chunk_scale_rcp * chunk_width_rcp + 0.5f, z * chunk_scale_rcp * chunk_width_rcp + 0.5f);
 						mesh.vertex_uvset_0[index] = uv;
 

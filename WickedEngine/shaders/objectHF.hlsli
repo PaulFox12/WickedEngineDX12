@@ -498,6 +498,9 @@ struct VertexSurface
 		tangent = input.GetTangent();
 		tangent.xyz = mul(input.GetInstance().transformRaw.GetMatrixAdjoint(), tangent.xyz);
 		tangent.xyz = any(tangent.xyz) ? normalize(tangent.xyz) : 0;
+		// GG: a mirrored part (a frame with a negative scale) turns the texture's v over against the cross of the two
+		if (determinant((float3x3)input.GetInstance().transformRaw.GetMatrix()) < 0)
+			tangent.w = -tangent.w;
 #else
 		tangent = 0;
 #endif // !OBJECTSHADER_LAYOUT_GG_SUPERQUICK
@@ -904,6 +907,16 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	[branch]
 	if (GetFrame().gg_debugvis == 52 && material.IsGGTerrain())
 		return float4(0.25, 0.32, 0.18, 1);
+	// GG: 62, normal maps read as before 2026-12-26: the ground's by the chunks' diagonal tangents, a model's by one handedness
+	[branch]
+	if (GetFrame().gg_debugvis == 62)
+	{
+		if (material.IsGGTerrain())
+			surface.T = half4(normalize(float3(1, (input.nor.z - input.nor.x) / max(0.01, input.nor.y), -1)), 1);
+		else
+			surface.T.w = -1;
+		TBN = float3x3(surface.T.xyz, cross(surface.T.xyz, input.nor) * surface.T.w, input.nor);
+	}
 #endif // PREPASS
 
 #ifdef PARALLAXOCCLUSIONMAPPING

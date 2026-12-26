@@ -503,6 +503,8 @@ struct Surface
 			t2.xyz = any(t2.xyz) ? normalize(t2.xyz) : 0;
 			T = attribute_at_bary(t0, t1, t2, bary);
 			T.w = T.w < 0 ? -1 : 1;
+			if (determinant((float3x3)inst.transformRaw.GetMatrix()) < 0) // GG: a mirrored part, as objectHF
+				T.w = -T.w;
 			half3 bitangent = cross(T.xyz, Nunnormalized) * T.w;
 			TBN = half3x3(T.xyz, bitangent, Nunnormalized); // unnormalized TBN! http://www.mikktspace.com/
 			
