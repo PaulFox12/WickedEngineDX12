@@ -6966,6 +6966,7 @@ namespace wi::scene
 				}
 
 				aabb.layerMask = layerMask;
+				aabb.userdata = object.filterMask; // GG: what kind of object the box is (a terrain chunk), read without the object
 
 				// GGMAX DIAG (temporary, 2026-07-25 corruption hunt): corrupt-geometry tripwire.
 				// If an object's world AABB goes absurd (NaN / island-scale radius / stratospheric
