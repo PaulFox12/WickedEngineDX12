@@ -183,6 +183,10 @@ float3 RayMarch(float3 P, float3 V, float roughness, float jitter, out bool vali
 		if (sampleDepth > samplePos.z)
 		{
 			samplePos = BinarySearch(samplePos, V, level);
+			if (postprocess.params0.y > 0)
+			{
+				sampleDepth = samplePos.z; // GG: the ray's own depth there, for ValidateHit
+			}
 			break;
 		}
 
@@ -209,11 +213,34 @@ float CalculateEdgeVignette(float2 hitPixel)
 	return attenuation;
 }
 
+// GG: how far in front of the camera a depth is, in world units
+float GGViewDistance(float z)
+{
+	const float n = GetCamera().z_near;
+	const float f = GetCamera().z_far;
+	return n * f / max(z * (f - n) + n, 1e-6);
+}
+
 float ValidateHit(float3 hit, float hitDepth, float2 prevHitUV)
 {
 	float vignetteHit = CalculateEdgeVignette(hit.xy);
 	float vignetteHitPrev = CalculateEdgeVignette(prevHitUV);
 	float vignette = min(vignetteHit, vignetteHitPrev);
+
+	// GG: the ray's depth against the half size cell it met, not against one full size pixel in it, and the tolerance the 1.5
+	// metres it was made as (60 of our units, not 1.5) and more the farther off: on far ground, slopes and leaves the next pixel
+	// is 60 to 270 units away, and the sky's depth rounds to tens of units, so good hits were kept or lost at random (bright
+	// blotches in the puddles, params0.y gg_ssr_celltest). The cell's own depth range counts too, but not a silhouette's whole gap
+	if (postprocess.params0.y > 0)
+	{
+		const float2 cell = texture_depth_hierarchy.Load(int3(hit.xy * postprocess.resolution, 0));
+		const float rayDistance = GGViewDistance(hit.z);
+		const float cellNear = GGViewDistance(cell.r);
+		const float cellRange = min(GGViewDistance(cell.g) - cellNear, rayDistance * 0.05);
+		const float tolerance = 60 + rayDistance * 0.02;
+		const float past = max(rayDistance - cellNear - cellRange, cellNear - rayDistance);
+		return vignette * (1.0 - smoothstep(tolerance * 0.5, tolerance, past));
+	}
 
 	float3 surfaceViewPosition = reconstruct_position(hit.xy, hitDepth, GetCamera().inverse_projection);
 	float3 hitViewPosition = reconstruct_position(hit.xy, hit.z, GetCamera().inverse_projection);

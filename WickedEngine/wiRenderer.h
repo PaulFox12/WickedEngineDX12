@@ -78,6 +78,9 @@ namespace wi::renderer
 	// GG: a NaN or infinite screen-space reflection is written as none (1, the default; 0 as before): one lit the scene
 	// past the half float's top and bloomed white
 	extern int gg_ssr_nanguard;
+	// GG: a screen-space reflection's hit is judged against the depth cell its ray met, by a tolerance that grows with the
+	// distance (1, the default; 0 as before, one pixel within 1.5 units: far hits were kept or lost at random)
+	extern int gg_ssr_celltest;
 	extern float gg_skyvis_strength;
 	extern float gg_skyvis_bounce;
 	extern float gg_skyvis_reach;

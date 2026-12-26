@@ -816,6 +816,7 @@ float gg_ssgi_count_strength = 1.0f;
 // GG: the sky's light held back by the buildings and hills round a point (#284, off by default; harness SET_SKYVIS)
 int gg_skyvis_on = 0;
 int gg_ssr_nanguard = 1;
+int gg_ssr_celltest = 1;
 float gg_skyvis_strength = 1.0f;
 float gg_skyvis_bounce = 0.25f;
 float gg_skyvis_reach = 10000.0f; // 256 m
@@ -21190,6 +21191,7 @@ void Postprocess_SSR(
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	ssr_roughness_cutoff = roughnessCutoff;
 	ssr_frame = (float)res.frame;
+	postprocess.params0.y = (float)gg_ssr_celltest; // GG: ssr_raytraceCS ValidateHit
 
 	// Factor to scale ratio between hierarchy and trace pass
 	postprocess.params1.x = (float)postprocess.resolution.x / (float)res.texture_depth_hierarchy.GetDesc().width;
