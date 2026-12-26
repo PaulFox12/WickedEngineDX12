@@ -73,6 +73,20 @@ void gg_AddRockSide(inout GGRockSurface rock, ShaderMaterial m, SamplerState sam
 	rock.normal += normalize(dirU * tangentNormal.x + dirV * tangentNormal.y + N * tangentNormal.z) * weight;
 }
 
+// how alike the texture's colour here is to its colour as a whole: what a small tile of it adds over a big one
+float3 gg_RockDetailSide(ShaderMaterial m, SamplerState samp, float2 uv, float2 uvDX, float2 uvDY, float3 dirU, float3 dirV, float3 N, inout float3 normal, float weight)
+{
+	Texture2D tex = bindless_textures[descriptor_index(m.textures[BASECOLORMAP].texture_descriptor)];
+	const float3 whole = tex.SampleLevel(samp, uv, 16).rgb;
+	const float3 here = tex.SampleGrad(samp, uv, uvDX, uvDY).rgb;
+	float2 n = 0;
+	[branch]
+	if (m.textures[NORMALMAP].IsValid())
+		n = bindless_textures[descriptor_index(m.textures[NORMALMAP].texture_descriptor)].SampleGrad(samp, uv, uvDX, uvDY).rg * 2 - 1;
+	normal += (normalize(dirU - N * dot(N, dirU)) * n.x + normalize(dirV - N * dot(N, dirV)) * n.y) * weight;
+	return clamp(here / max(whole, 0.02), 0.35, 2.2) * weight;
+}
+
 // the rock over the surface where the terrain is steep: geometricNormal the mesh's normal, posDX and posDY the world
 // position's derivatives (taken outside any branch); N, baseColor and surfaceMap (occlusion, roughness, metalness) as the
 // terrain's virtual texture gave them, before the surface is made from them
@@ -80,6 +94,9 @@ void gg_terrain_rock(ShaderTerrain t, SamplerState samp, float3 worldPos, float3
 {
 	const float3 N = normalize(geometricNormal);
 	float slope = 1 - abs(N.y);
+	// the virtual texture is stretched 2.5 times down a face at 0.6 and 4 times at 0.75: with
+	// gg_rock_close a face that steep takes the rock whole whatever the level's strength, or the smeared ground shows through
+	const float cover = lerp(t.gg_rock_strength, 1, smoothstep(0.5, 0.75, slope) * t.gg_rock_close);
 
 	// the edge broken up: the slope moved by a noise in world space (about 8 m and 3 m across, the height mixed in so it
 	// varies down a face too), so the rock runs unevenly into the ground above and below a face rather than along a line;
@@ -135,6 +152,22 @@ void gg_terrain_rock(ShaderTerrain t, SamplerState samp, float3 worldPos, float3
 	rock.roughness /= sampled;
 	rock.metalness /= sampled;
 	float3 rockNormal = normalize(rock.normal);
+
+	// close by, a big tile is a blur (60 m across on a level made for mountains): the same texture again at 7.6 m a tile,
+	// as what it adds over its own mean, full to 20 m and gone by 76
+	const float detail = t.gg_rock_close > 0 && t.gg_rock_scale < 1.0 / 600.0 && m.textures[BASECOLORMAP].IsValid() ? t.gg_rock_close * (1 - smoothstep(800, 3000, distance(worldPos, GetCamera().position))) : 0;
+	[branch]
+	if (detail > 0)
+	{
+		const float ds = 1.0 / 300.0;
+		float3 ratio = 0, bump = 0;
+		float w = 0;
+		[branch] if (weights.x > 0.05) { ratio += gg_RockDetailSide(m, samp, float2(worldPos.z, -worldPos.y) * ds, float2(posDX.z, -posDX.y) * ds, float2(posDY.z, -posDY.y) * ds, float3(0, 0, 1), float3(0, -1, 0), N, bump, weights.x); w += weights.x; }
+		[branch] if (weights.y > 0.05) { ratio += gg_RockDetailSide(m, samp, float2(worldPos.x, -worldPos.z) * ds, float2(posDX.x, -posDX.z) * ds, float2(posDY.x, -posDY.z) * ds, float3(1, 0, 0), float3(0, 0, -1), N, bump, weights.y); w += weights.y; }
+		[branch] if (weights.z > 0.05) { ratio += gg_RockDetailSide(m, samp, float2(worldPos.x, -worldPos.y) * ds, float2(posDX.x, -posDX.y) * ds, float2(posDY.x, -posDY.y) * ds, float3(1, 0, 0), float3(0, -1, 0), N, bump, weights.z); w += weights.z; }
+		rock.color *= lerp(1, ratio / w, detail);
+		rockNormal = normalize(rockNormal + bump / w * detail);
+	}
 	rockNormal = normalize(lerp(N, rockNormal, t.gg_bumpiness));
 
 	// where it starts, the rock's raised parts (light in its occlusion) show first and its cracks fill last; the edge
@@ -144,7 +177,7 @@ void gg_terrain_rock(ShaderTerrain t, SamplerState samp, float3 worldPos, float3
 	const float top = max(rockWeight, groundWeight) - (0.2 + 0.3 * t.gg_rock_breakup);
 	rockWeight = max(rockWeight - top, 0);
 	groundWeight = max(groundWeight - top, 0);
-	const float amount = rockWeight / (rockWeight + groundWeight) * t.gg_rock_strength;
+	const float amount = rockWeight / (rockWeight + groundWeight) * cover;
 
 	baseColor.rgb = (half3)lerp((float3)baseColor.rgb, rock.color, amount);
 	surfaceMap.r = (half)lerp(surfaceMap.r, rock.occlusion, amount);

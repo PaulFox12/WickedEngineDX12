@@ -3393,6 +3393,7 @@ namespace wi::terrain
 			shader_terrain.gg_rock_scale = 1.0f / pb.rock_tile;
 			shader_terrain.gg_rock_breakup = pb.rock_breakup;
 			shader_terrain.gg_rock_variation = pb.rock_variation;
+			shader_terrain.gg_rock_close = pb.rock_close;
 			shader_terrain.gg_bumpiness = pb.bumpiness;
 		}
 

@@ -78,7 +78,7 @@ struct alignas(16) ShaderTerrain
 	int gg_hollow_rings;
 	float gg_hollow;
 	float gg_hollow_radius;
-	int gg_hollow_padding;
+	float gg_rock_close;	// Steep Rock close by (ggTerrainRockHF.hlsli): a face over about 60 degrees covered whole, finer detail near the eye; 0 off
 
 	void init()
 	{
@@ -117,7 +117,7 @@ struct alignas(16) ShaderTerrain
 		gg_hollow_rings = -1;
 		gg_hollow = 0;
 		gg_hollow_radius = 0;
-		gg_hollow_padding = 0;
+		gg_rock_close = 0;
 	}
 };
 
