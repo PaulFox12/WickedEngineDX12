@@ -1327,7 +1327,9 @@ enum FRAME_OPTIONS
 	OPTION_BIT_TRANSPARENTSHADOWS_ENABLED = 1 << 1,
 	OPTION_BIT_VXGI_ENABLED = 1 << 2,
 	OPTION_BIT_VXGI_REFLECTIONS_ENABLED = 1 << 3,
-	OPTION_BIT_GG_BEAM_DEPTH = 1 << 5, // GG: the lamps' beams marched to the depth they are laid on by (gg_beam_depth_matched)
+	// GG: the lamps' beams marched to the depth they are laid on by (gg_beam_depth_matched). Not bit 5: GameGuru's own shaders
+	// took that for their old simple sky, and its trees and far ground faded into a flat sky (2026-12-26)
+	OPTION_BIT_GG_BEAM_DEPTH = 1 << 4,
 	OPTION_BIT_REALISTIC_SKY = 1 << 6,
 	OPTION_BIT_HEIGHT_FOG = 1 << 7,
 	OPTION_BIT_RAYTRACED_SHADOWS = 1 << 8,
