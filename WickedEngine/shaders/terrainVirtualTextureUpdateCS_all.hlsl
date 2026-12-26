@@ -183,7 +183,20 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		}
 
 		// the road markings over the ground, as the four-pass bake
-		const float4 gg_mark = gg_terrain_markings(blendmap_buffer, gg_block, uv, push.resolution_rcp);
+		float4 gg_band;
+		const float4 gg_mark = gg_terrain_markings(blendmap_buffer, gg_block, uv, push.resolution_rcp, gg_band);
+		// a worn road's surface under its lines (#233)
+		[branch]
+		if (gg_band.x > 0)
+		{
+			const float gg_size = asfloat(blendmap_buffer.Load(gg_block + 24));
+			const float2 gg_world = asfloat(blendmap_buffer.Load2(gg_block + 16)) + (uv - 0.5) * gg_size;
+			const GGRoadWear gg_wear = gg_road_wear(gg_world, max(gg_size * push.resolution_rcp, 0.01), gg_band);
+			total_base.rgb = total_base.rgb * (half3)gg_wear.keep + (half3)gg_wear.add;
+			total_normal = lerp(total_normal, 0.5, (half)gg_wear.smooth_normal);
+			total_surface.r *= (half)gg_wear.shade;
+			total_surface.g = (half)lerp(saturate(total_surface.g + gg_wear.rougher), 0.95, gg_wear.cover);
+		}
 		[branch]
 		if (gg_mark.x > 0)
 		{

@@ -71,16 +71,19 @@ float4 gg_BSplineWeights(float f)
 // paint from the texel's distance to it (rounded ends, so pieces meet without a seam), anti-aliased over the texel so a
 // line holds at any distance, dashed along the line by its phase, worn in patches; the strongest piece's colour. None
 // where a texel is wider than a metre (a line there is too thin to show). The block's words 46 and 47: on, the markings
-// buffer (wi::terrain::GGPaintBlend::markings). Returns x the paint (0-1), yzw its colour
-float4 gg_terrain_markings(ByteAddressBuffer buf, uint block, float2 uv, float texel_uv)
+// buffer (wi::terrain::GGPaintBlend::markings). Returns x the paint (0-1), yzw its colour. band: a worn road's surface
+// here (a piece whose dash is below 0, #233): the wear (0 none), how far across the road (-1 to 1), how far along it, its
+// half width (its lanes each way in the sign bit's place: over 1 lane negative)
+float4 gg_terrain_markings(ByteAddressBuffer buf, uint block, float2 uv, float texel_uv, out float4 band)
 {
 	float4 o = 0;
+	band = 0;
 	if (buf.Load(block + 46 * 4) == 0)
 		return o;
 	const float2 origin = asfloat(buf.Load2(block + 16));
 	const float size = asfloat(buf.Load(block + 24));
 	const float texel = max(size * texel_uv, 0.01);
-	if (texel > 39.37)
+	if (texel > 400)
 		return o;
 	ByteAddressBuffer marks = bindless_buffers[descriptor_index(buf.Load(block + 47 * 4))];
 	const float cell = asfloat(marks.Load(0));
@@ -106,6 +109,19 @@ float4 gg_terrain_markings(ByteAddressBuffer buf, uint block, float2 uv, float t
 		const float len = length(piece);
 		const float2 dir = len > 0.001 ? piece / len : float2(1, 0);
 		const float2 ap = world - a;
+		[branch]
+		if (line_shape.y < 0)
+		{
+			// a band ends square (a little over, more toward its edge, so bands meeting on a bend leave no wedge)
+			const float reach = dot(ap, dir);
+			const float across = dot(ap, float2(-dir.y, dir.x)) / line_shape.x;
+			const float over = 2 + abs(across) * line_shape.x * 0.1;
+			if (abs(across) < 1 && reach > -over && reach < len + over && colour_wear.w > band.x)
+				band = float4(colour_wear.w, across, line_shape.w + reach, line_shape.z > 1 ? -line_shape.x : line_shape.x);
+			continue;
+		}
+		if (texel > 39.37)
+			continue;
 		const float along = clamp(dot(ap, dir), 0, len);
 		const float dist = length(ap - dir * along);
 		float cover = saturate((line_shape.x - dist) / texel + 0.5);
@@ -127,6 +143,184 @@ float4 gg_terrain_markings(ByteAddressBuffer buf, uint block, float2 uv, float t
 		if (cover > o.x)
 			o = float4(cover, colour_wear.rgb);
 	}
+	return o;
+}
+
+// how far p is from the nearest border between the cells round points scattered one to a unit square (cracks)
+float2 gg_stamp_hash2(int2 c)
+{
+	return float2(gg_stamp_hash(c), gg_stamp_hash(c + int2(137, 911)));
+}
+float gg_stamp_border(float2 p)
+{
+	const int2 n = int2(floor(p));
+	const float2 f = p - floor(p);
+	int2 nearest = 0;
+	float2 to_nearest = 0;
+	float best = 8;
+	int x, y;
+	for (y = -1; y <= 1; y++)
+	{
+		for (x = -1; x <= 1; x++)
+		{
+			const float2 r = float2(x, y) + gg_stamp_hash2(n + int2(x, y)) - f;
+			const float d = dot(r, r);
+			if (d < best)
+			{
+				best = d;
+				to_nearest = r;
+				nearest = int2(x, y);
+			}
+		}
+	}
+	best = 8;
+	for (y = -2; y <= 2; y++)
+	{
+		for (x = -2; x <= 2; x++)
+		{
+			const int2 g = nearest + int2(x, y);
+			const float2 r = float2(g) + gg_stamp_hash2(n + g) - f;
+			const float2 between = r - to_nearest;
+			const float d = dot(between, between);
+			if (d > 0.00001)
+				best = min(best, dot(0.5 * (to_nearest + r), between / sqrt(d)));
+		}
+	}
+	return best;
+}
+
+// the nearest of points scattered one to a unit square: its own number (0-1), and how far p is from it
+float2 gg_stamp_stone(float2 p)
+{
+	const int2 n = int2(floor(p));
+	const float2 f = p - floor(p);
+	float2 best = float2(0, 8);
+	for (int y = -1; y <= 1; y++)
+	{
+		for (int x = -1; x <= 1; x++)
+		{
+			const int2 c = n + int2(x, y);
+			const float2 r = float2(x, y) + gg_stamp_hash2(c) - f;
+			const float d = dot(r, r);
+			if (d < best.y)
+				best = float2(gg_stamp_hash(c + int2(29, 613)), d);
+		}
+	}
+	return float2(best.x, sqrt(best.y));
+}
+
+// GG: a worn road's surface (#233), from its band (gg_terrain_markings): the sun and dust fade it in patches of a few
+// metres, the wheels keep their tracks darker, cracks run through it and craze where it is worst, tar repairs lie square to
+// the road, dust and grit gather along its edges, and past a wear of a half or so the gravel shows through. The ground's
+// colour is times keep plus add; its roughness goes to rough by cover and moves by rougher; occlusion times shade
+struct GGRoadWear
+{
+	float3 keep;
+	float3 add;
+	float cover;	// the share of the surface that is dust, grit or gravel now
+	float rougher;
+	float shade;
+	float smooth_normal;	// the ground's bumps flattened by this (tar)
+};
+GGRoadWear gg_road_wear(float2 world, float texel, float4 band)
+{
+	GGRoadWear o;
+	o.keep = 1;
+	o.add = 0;
+	o.cover = 0;
+	o.rougher = 0;
+	o.shade = 1;
+	o.smooth_normal = 0;
+	const float half_width = abs(band.w);
+	const float side = abs(band.y);
+	// all of it eased off over the last 30 cm to the road's edge, where the paint's own soft edge is
+	const float wear = band.x * saturate((1 - side) * half_width / 12);
+	if (wear <= 0)
+		return o;
+	const float wide = gg_stamp_noise(world / 230 + 5.7) * 0.6 + gg_stamp_noise(world / 74 + 31.1) * 0.4;
+	const float fine = gg_stamp_noise(world / 19 + 11.9) * 0.6 + gg_stamp_noise(world / 5.3 + 2.3) * 0.4;
+
+	// tar repairs: a chance of one in each 9 m or so of each side of the road, more the more worn, their own darker smoother
+	// surface with a line of sealant round them
+	const float2 lot = float2(band.z / 354, band.y >= 0 ? 0 : 1);
+	const int2 lot_cell = int2(floor(lot.x), lot.y + 40);
+	float tar = 0, sealant = 0;
+	if (gg_stamp_hash(lot_cell) < band.x * 0.55)
+	{
+		const float2 a = gg_stamp_hash2(lot_cell + int2(53, 7)), b = gg_stamp_hash2(lot_cell + int2(11, 301));
+		const float2 centre = float2(lerp(0.3, 0.7, a.x), lerp(0.3, 0.7, a.y));
+		const float2 reach = float2(lerp(0.09, 0.26, b.x), lerp(0.13, 0.27, b.y));
+		const float2 d = (abs(float2(lot.x - floor(lot.x), side) - centre) - reach) * float2(354, half_width) + (fine - 0.5) * 3;
+		const float edge = max(d.x, d.y);
+		tar = saturate(0.5 - edge / max(texel, 1));
+		sealant = saturate(1.5 - abs(edge) / max(texel, 1.6)) * saturate(3.2 / texel);
+	}
+
+	// faded and dusty in patches, the wheels' tracks less so
+	const float lanes = band.w < 0 ? 2 : 1;
+	const float in_lane = frac(side * lanes);
+	const float track = saturate(1 - abs(abs(in_lane - 0.5) - 0.27) / 0.11);
+	const float fade = smoothstep(1 - wear * 1.05, 1.42 - wear * 1.05, wide + (fine - 0.5) * 0.16 - track * 0.12) * (1 - tar * 0.85);
+	const float bleached = fade * 0.42;
+	o.keep = 1 - bleached;
+	o.add = float3(0.245, 0.235, 0.215) * (0.82 + fine * 0.36) * bleached;
+	o.rougher = fade * 0.1 - track * wear * 0.06;
+	o.keep *= 1 - track * wear * 0.12;
+
+	// the repairs, darker than what they patch
+	o.keep = lerp(o.keep, o.keep * 0.52, tar);
+	o.add *= 1 - tar * 0.4;
+	o.keep *= 1 - sealant * 0.45;
+	o.add *= 1 - sealant * 0.45;
+	o.rougher -= tar * 0.12 + sealant * 0.1;
+	o.smooth_normal = tar * 0.45;
+
+	// cracks: long ones 1.5 m or so apart, and a crazed mesh of small ones where it is worst
+	[branch]
+	if (texel < 10)
+	{
+		const float2 bent = world + (float2(gg_stamp_noise(world / 13), gg_stamp_noise(world / 13 + 57.1)) - 0.5) * 11;
+		const float where = gg_stamp_noise(world / 150 + 83.3) * 0.7 + fine * 0.3;
+		const float some = smoothstep(1 - wear * 1.1, 1.25 - wear * 1.1, where);
+		float crack = 0;
+		[branch]
+		if (some > 0)
+		{
+			const float width = lerp(0.18, 0.62, wear) * (0.45 + fine);
+			crack = saturate((width - gg_stamp_border(bent / 61) * 61) / texel + 0.5) * saturate(2 * width / texel) * some;
+		}
+		const float worst = smoothstep(1.32 - wear * 0.85, 1.5 - wear * 0.85, gg_stamp_noise(world / 105 + 141.7) * 0.8 + wide * 0.2);
+		[branch]
+		if (worst > 0)
+		{
+			const float width = 0.3 * (0.4 + fine);
+			crack = max(crack, saturate((width - gg_stamp_border(bent / 11.5 + 3.7) * 11.5) / texel + 0.5) * saturate(2 * width / texel) * worst);
+		}
+		crack *= 1 - tar * 0.9;
+		o.keep *= 1 - crack * 0.78;
+		o.add *= 1 - crack * 0.78;
+		o.rougher += crack * 0.2;
+		o.shade = 1 - crack * 0.6;
+	}
+
+	// dust and grit along its edges, and the gravel where the surface has gone
+	const float grit = smoothstep(0.84, 1.02, side + (wide - 0.5) * 0.14 + (fine - 0.5) * 0.08) * wear * 0.62;
+	const float gone_at = 1.06 - saturate((wear - 0.5) * 2) * 0.33;
+	const float hole = smoothstep(gone_at, gone_at + 0.045, gg_stamp_noise(world / 47 + 211.3) * 0.86 + fine * 0.2) * (1 - tar);
+	// its stones about 3 cm across, each its own shade, dark between them; one even shade where they are finer than the texture
+	float stones = 0.9;
+	[branch]
+	if (hole > 0 && texel < 1.5)
+	{
+		const float2 stone = gg_stamp_stone(world / 1.3);
+		stones = lerp(stones, (0.66 + stone.x * 0.68) * (1.12 - 0.5 * smoothstep(0.3, 0.75, stone.y)), saturate(3 - 2 * texel));
+	}
+	const float loose = max(grit, hole);
+	const float3 gravel = float3(0.215, 0.185, 0.15) * lerp(0.86, stones, hole);
+	o.keep *= 1 - loose;
+	o.add = o.add * (1 - loose) + gravel * loose;
+	o.cover = loose;
+	o.shade *= 1 - hole * 0.25;
 	return o;
 }
 

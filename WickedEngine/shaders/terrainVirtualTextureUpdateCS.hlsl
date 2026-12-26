@@ -257,7 +257,26 @@ void main(uint3 DTid : SV_DispatchThreadID)
 
 		// GGMAX: GameGuru's road markings over the ground (ggTerrainPaintHF.hlsli): the paint's colour, smoother, not metal,
 		// keeping a little of the ground's bumps, as its DX11 page shader painted them
-		const float4 gg_mark = gg_terrain_markings(blendmap_buffer, push.blendmap_buffer_offset + push.blendmap_layers * sizeof(uint), uv, push.resolution_rcp);
+		float4 gg_band;
+		const float4 gg_mark = gg_terrain_markings(blendmap_buffer, push.blendmap_buffer_offset + push.blendmap_layers * sizeof(uint), uv, push.resolution_rcp, gg_band);
+		// a worn road's surface under its lines (#233)
+		[branch]
+		if (gg_band.x > 0)
+		{
+			const float gg_size = asfloat(blendmap_buffer.Load(push.blendmap_buffer_offset + push.blendmap_layers * sizeof(uint) + 24));
+			const float2 gg_world = asfloat(blendmap_buffer.Load2(push.blendmap_buffer_offset + push.blendmap_layers * sizeof(uint) + 16)) + (uv - 0.5) * gg_size;
+			const GGRoadWear gg_wear = gg_road_wear(gg_world, max(gg_size * push.resolution_rcp, 0.01), gg_band);
+#ifdef UPDATE_BASECOLORMAP
+			total_color.rgb = total_color.rgb * (half3)gg_wear.keep + (half3)gg_wear.add;
+#endif // UPDATE_BASECOLORMAP
+#ifdef UPDATE_NORMALMAP
+			total_color.rg = lerp(total_color.rg, 0.5, (half)gg_wear.smooth_normal);
+#endif // UPDATE_NORMALMAP
+#ifdef UPDATE_SURFACEMAP
+			total_color.r *= (half)gg_wear.shade;
+			total_color.g = (half)lerp(saturate(total_color.g + gg_wear.rougher), 0.95, gg_wear.cover);
+#endif // UPDATE_SURFACEMAP
+		}
 		[branch]
 		if (gg_mark.x > 0)
 		{
