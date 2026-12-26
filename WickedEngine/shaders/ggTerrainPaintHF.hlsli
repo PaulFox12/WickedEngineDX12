@@ -143,6 +143,27 @@ float4 gg_terrain_markings(ByteAddressBuffer buf, uint block, float2 uv, float t
 		if (cover > o.x)
 			o = float4(cover, colour_wear.rgb);
 	}
+	// the craters over the lines (MakeCrater): worn away in patches across each bowl as the stamps are there (gg_terrain_stamps)
+	const uint stamps_word = buf.Load(block + 51 * 4);
+	[branch]
+	if (o.x > 0 && stamps_word != 0)
+	{
+		ByteAddressBuffer stamps = bindless_buffers[descriptor_index(stamps_word - 1)];
+		const uint craters_at = stamps.Load(32);
+		const uint craters = min(stamps.Load(40), 256u);
+		float wear = 0;
+		for (uint q = 0; q < craters; q++)
+		{
+			const float4 cr = asfloat(stamps.Load4(craters_at + q * 16));
+			const float r = length(world - cr.xy) / max(cr.z, 1);
+			wear = max(wear, saturate(1 - r * r) * saturate(cr.w / 40));
+		}
+		if (wear > 0)
+		{
+			const float n = gg_stamp_noise(world / 36) * 0.65 + gg_stamp_noise(world / 11 + 17.3) * 0.35;
+			o.x *= saturate((n - wear * 1.15 + 0.1) / 0.12);
+		}
+	}
 	return o;
 }
 
