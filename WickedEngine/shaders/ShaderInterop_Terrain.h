@@ -73,6 +73,12 @@ struct alignas(16) ShaderTerrain
 	// (0 the coat's own), z how much a puddle darkens the ground under it (0.55 before), w the damp ring round a puddle, in its
 	// noise's units (0 none)
 	float4 gg_puddle_look;
+	// GGMAX: the ground's hollows holding water first (#257, GGTerrainHollow): GameGuru's height rings (gg_ring_centers, -1
+	// none), how much a unit of hollow adds to the puddles' noise (0 off), and how far round the ground is compared, in units
+	int gg_hollow_rings;
+	float gg_hollow;
+	float gg_hollow_radius;
+	int gg_hollow_padding;
 
 	void init()
 	{
@@ -108,6 +114,10 @@ struct alignas(16) ShaderTerrain
 		gg_tess_shadow_offset = 0;
 		gg_puddle = float4(0, 0, 0, 0);
 		gg_puddle_look = float4(0, 0, 0.55, 0);
+		gg_hollow_rings = -1;
+		gg_hollow = 0;
+		gg_hollow_radius = 0;
+		gg_hollow_padding = 0;
 	}
 };
 

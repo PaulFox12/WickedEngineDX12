@@ -22,11 +22,49 @@ inline float gg_puddle_noise(float2 q)
 	const int2 c = (int2)i;
 	return lerp(lerp(gg_puddle_hash(c), gg_puddle_hash(c + int2(1, 0)), f.x), lerp(gg_puddle_hash(c + int2(0, 1)), gg_puddle_hash(c + int2(1, 1)), f.x), f.y);
 }
-// GGMAX: the puddles' noise at P, two octaves at SetTerrainPuddles' scale: high where water stands longest
+// GGMAX: how far the ground at P lies under the ground gg_hollow_radius round it (a hollow, over 0) or over it (a hump, under
+// 0), as a step of the puddles' noise: from the finest of GameGuru's height rings that holds the place and all round it, so a
+// crater, a dip in a road or sculpted ruts count as they are now; 0 past the rings fine enough to tell, and on level ground
+inline float GGTerrainHollow(float3 P)
+{
+	const ShaderTerrain gg_t = GetScene().terrain;
+	[branch]
+	if (gg_t.gg_hollow_rings < 0 || gg_t.gg_hollow <= 0)
+		return 0;
+	Texture2DArray gg_tex = bindless_textures2DArray[descriptor_index(gg_t.gg_hollow_rings)];
+	float gg_res, gg_res_h, gg_slices;
+	gg_tex.GetDimensions(gg_res, gg_res_h, gg_slices);
+	const float gg_r = gg_t.gg_hollow_radius;
+	float gg_step = gg_t.gg_ring_seg0;
+	for (uint gg_i = 0; gg_i < gg_t.gg_ring_count && gg_step <= gg_r * 0.75; ++gg_i, gg_step *= 2)
+	{
+		const float4 gg_pair = gg_t.gg_ring_centers[gg_i >> 1];
+		const float2 gg_c = (gg_i & 1) ? gg_pair.zw : gg_pair.xy;
+		const float gg_half = gg_res * 0.5 * gg_step;
+		const float gg_tx = (P.x - (gg_c.x - gg_half)) / gg_step;
+		const float gg_tz = (P.z - (gg_c.y - gg_half)) / gg_step;
+		const float gg_margin = gg_r / gg_step + 3;
+		if (gg_tx < gg_margin || gg_tx > gg_res - gg_margin || gg_tz < gg_margin || gg_tz > gg_res - gg_margin)
+			continue;
+		const float2 gg_uv = float2(gg_tx + 0.5, gg_res - gg_tz + 0.5) / gg_res;
+		const float gg_d = gg_r / (gg_step * gg_res);
+		float gg_round = gg_tex.SampleLevel(sampler_linear_clamp, float3(gg_uv + float2(gg_d, 0), gg_i), 0).r;
+		gg_round += gg_tex.SampleLevel(sampler_linear_clamp, float3(gg_uv + float2(0.5, 0.866) * gg_d, gg_i), 0).r;
+		gg_round += gg_tex.SampleLevel(sampler_linear_clamp, float3(gg_uv + float2(-0.5, 0.866) * gg_d, gg_i), 0).r;
+		gg_round += gg_tex.SampleLevel(sampler_linear_clamp, float3(gg_uv - float2(gg_d, 0), gg_i), 0).r;
+		gg_round += gg_tex.SampleLevel(sampler_linear_clamp, float3(gg_uv + float2(-0.5, -0.866) * gg_d, gg_i), 0).r;
+		gg_round += gg_tex.SampleLevel(sampler_linear_clamp, float3(gg_uv + float2(0.5, -0.866) * gg_d, gg_i), 0).r;
+		const float gg_here = gg_tex.SampleLevel(sampler_linear_clamp, float3(gg_uv, gg_i), 0).r;
+		return clamp((gg_round / 6 - gg_here) * gg_t.gg_hollow, -0.45, 0.45);
+	}
+	return 0;
+}
+// GGMAX: the puddles' noise at P, two octaves at SetTerrainPuddles' scale, more in a hollow and less on a hump: high where
+// water stands longest
 inline float GGTerrainPatchNoise(float3 P)
 {
 	const float2 gg_q = P.xz * GetScene().terrain.gg_puddle.y;
-	return gg_puddle_noise(gg_q) * 0.65 + gg_puddle_noise(gg_q * 2.7 + 17.3) * 0.35;
+	return saturate(gg_puddle_noise(gg_q) * 0.65 + gg_puddle_noise(gg_q * 2.7 + 17.3) * 0.35 + GGTerrainHollow(P));
 }
 // GGMAX: the ground drying in patches (Lua SetTerrainDryPatches, the puddles' w): the wetness at a spot of noise n while the
 // ground as a whole is at wetness w. The noise's middle (0.25 to 0.75, nearly all of it) is spread over the drying: a spot is

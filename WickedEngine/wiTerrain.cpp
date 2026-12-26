@@ -25,6 +25,9 @@ namespace wi::terrain
 	// the ground's bumps and at least 0.18 rough, a puddle darkening the ground 0.25, a damp ring 0.05 wide round it. As
 	// before: 0, 0, 0.55, 0 (the whole wet road a flat mirror, the puddles dark patches on it, the user's run of 2026-12-16)
 	XMFLOAT4 gg_puddle_look = XMFLOAT4(0.6f, 0.18f, 0.25f, 0.05f);
+	// GGMAX: the ground's hollows holding the puddles first (#257, harness SET_PUDDLEHOLLOW): what a unit under the ground
+	// round it adds to the puddles' noise (0 the noise alone, as before), and how far round, in units
+	XMFLOAT2 gg_puddle_hollow = XMFLOAT2(0.25f, 150.0f);
 	// GGMAX 2.53: generation-center override (see wiTerrain.h) — written by the game's
 	// Terrain Generator each frame it is open; auto-cleared by the GGTerrainWicked bridge
 	// whenever the generator is not the active mode.
@@ -3360,6 +3363,18 @@ namespace wi::terrain
 			shader_terrain.gg_wet_coat_sky = std::max(0.0f, std::min(pb.wet_coat_sky, 1.0f));
 			shader_terrain.gg_puddle_look = XMFLOAT4(std::max(0.0f, std::min(gg_puddle_look.x, 1.0f)), std::max(0.0f, std::min(gg_puddle_look.y, 1.0f)),
 				std::max(0.0f, std::min(gg_puddle_look.z, 1.0f)), std::max(0.0f, std::min(gg_puddle_look.w, 0.5f)));
+			// the hollows, from the height rings, whatever the tessellation
+			const int gg_hollow_srv = (pb.rings != nullptr && pb.rings->IsValid()) ? device->GetDescriptorIndex(pb.rings, SubresourceType::SRV) : -1;
+			if (gg_puddle_hollow.x > 0 && gg_hollow_srv >= 0 && pb.ring_count > 0 && pb.ring_seg0 > 0)
+			{
+				shader_terrain.gg_hollow_rings = gg_hollow_srv;
+				shader_terrain.gg_hollow = gg_puddle_hollow.x;
+				shader_terrain.gg_hollow_radius = std::max(gg_puddle_hollow.y, 20.0f);
+				shader_terrain.gg_ring_count = std::min(pb.ring_count, 10u);
+				shader_terrain.gg_ring_seg0 = pb.ring_seg0;
+				for (uint32_t i = 0; i < 5; ++i)
+					shader_terrain.gg_ring_centers[i] = XMFLOAT4(pb.ring_centers[i * 2][0], pb.ring_centers[i * 2][1], pb.ring_centers[i * 2 + 1][0], pb.ring_centers[i * 2 + 1][1]);
+			}
 			// the puddles, and in w the share of the drying done in patches, which reads the puddles' noise at their scale
 			if (pb.puddle_amount > 0 || pb.dry_patches > 0)
 				shader_terrain.gg_puddle = XMFLOAT4(std::max(0.0f, std::min(pb.puddle_amount, 2.0f)), 1.0f / std::max(pb.puddle_scale, 20.0f), std::max(0.0f, std::min(pb.puddle_ripples, 1.0f)), std::max(0.0f, std::min(pb.dry_patches, 1.0f)));
