@@ -2112,6 +2112,11 @@ struct DelayedShadowCascadeState
 	uint32_t dedicatedCount = ~0u;
 };
 static DelayedShadowCascadeState delayedShadowState;
+int gg_sun_cams_once = 1; // GG: the sun's shadow maps drawn with the matrices the lighting reads them with (GGSunCams)
+bool gg_sun_cams_check = false;
+uint32_t gg_sun_cams_frames = 0, gg_sun_cams_apart = 0, gg_sun_cams_midframe = 0;
+float gg_sun_cams_worst_depth = 0, gg_sun_cams_worst_texels = 0;
+static uint64_t gg_perFrameDataFrame = ~0ull; // the device's frame count as UpdatePerFrameData last ran
 
 RaytracingPipelineState RTPSO_reflection;
 
@@ -5132,6 +5137,65 @@ inline void CreateDirLightShadowCams(const LightComponent& light, CameraComponen
 	}
 
 }
+// GG: the sun's shadow cameras as UpdatePerFrameData gave them to the lighting, kept for DrawShadowmaps to draw the maps
+// with. It worked them out a second time, on another thread and after the upscaler had run, and far from the world's origin
+// the two could come out a texel apart along the light: every sunlit surface then lay in its own shadow for that frame
+struct GGSunCams
+{
+	const void* vis = nullptr;
+	wi::ecs::Entity light = wi::ecs::INVALID_ENTITY;
+	uint32_t count = 0;
+	SHCAM cams[16];
+};
+static GGSunCams gg_sunCams[4];
+static uint32_t gg_sunCamsNext = 0;
+static void gg_SunCamsKeep(const Visibility& vis, wi::ecs::Entity light, const SHCAM* shcams, uint32_t count)
+{
+	GGSunCams* slot = nullptr;
+	for (GGSunCams& s : gg_sunCams)
+		if (s.vis == &vis && s.light == light) slot = &s;
+	if (slot == nullptr) slot = &gg_sunCams[gg_sunCamsNext++ % arraysize(gg_sunCams)];
+	slot->vis = &vis;
+	slot->light = light;
+	slot->count = count <= arraysize(slot->cams) ? count : 0;
+	for (uint32_t c = 0; c < slot->count; ++c)
+		slot->cams[c] = shcams[c];
+}
+// the kept cameras over a second working out of them; what the two differ by counted with gg_sun_cams_check on
+static void gg_SunCamsTake(const Visibility& vis, wi::ecs::Entity light, SHCAM* shcams, uint32_t count, int rect_w)
+{
+	for (const GGSunCams& s : gg_sunCams)
+	{
+		if (s.vis != &vis || s.light != light || s.count != count || count == 0)
+			continue;
+		if (gg_sun_cams_check)
+		{
+			bool apart = false;
+			const XMVECTOR eye = vis.camera->GetEye();
+			for (uint32_t c = 0; c < count; ++c)
+			{
+				XMFLOAT4X4 vp;
+				XMStoreFloat4x4(&vp, shcams[c].view_projection);
+				XMFLOAT3 d;
+				XMStoreFloat3(&d, XMVectorAbs(XMVectorSubtract(XMVector3Transform(eye, s.cams[c].view_projection), XMVector3Transform(eye, shcams[c].view_projection))));
+				const float zscale = std::sqrt(vp._13 * vp._13 + vp._23 * vp._23 + vp._33 * vp._33);
+				const float depth = zscale > 0 ? d.z / zscale : 0.0f;
+				const float texels = std::max(d.x, d.y) * 0.5f * float(rect_w);
+				if (depth > 0.01f || texels > 0.01f) apart = true;
+				gg_sun_cams_worst_depth = std::max(gg_sun_cams_worst_depth, depth);
+				gg_sun_cams_worst_texels = std::max(gg_sun_cams_worst_texels, texels);
+			}
+			gg_sun_cams_frames++;
+			if (apart) gg_sun_cams_apart++;
+		}
+		if (gg_sun_cams_once != 0)
+		{
+			for (uint32_t c = 0; c < count; ++c)
+				shcams[c] = s.cams[c];
+		}
+		return;
+	}
+}
 inline void CreateCubemapCameras(const XMFLOAT3& position, float zNearP, float zFarP, SHCAM* shcams, size_t shcam_count)
 {
 	assert(shcam_count == 6);
@@ -7771,6 +7835,7 @@ void UpdatePerFrameData(
 	// GGMAX 1.67: latch last frame's main-camera poly count (all of last frame's render
 	// jobs completed before this frame's update began, so this is a clean frame boundary):
 	gg_polycount_frame = gg_polycount_accum.exchange(0, std::memory_order_relaxed);
+	gg_perFrameDataFrame = device->GetFrameCount();
 
 	// Calculate volumetric cloud shadow data:
 	if (vis.scene->weather.IsVolumetricClouds() && vis.scene->weather.IsVolumetricCloudsCastShadow())
@@ -8512,6 +8577,7 @@ void UpdatePerFrameData(
 			{
 				SHCAM* shcams = (SHCAM*)alloca(sizeof(SHCAM) * cascade_count);
 				CreateDirLightShadowCams(light, *vis.camera, shcams, cascade_count, shadow_rect, vis.scene->character_dedicated_shadows.data(), vis.scene->character_dedicated_shadows.size());
+				gg_SunCamsKeep(vis, vis.scene->lights.GetEntity(lightIndex), shcams, cascade_count);
 
 				//GGMAX delayed shadow cascades: decide per-cascade refresh and freeze
 				//the matrices of skipped cascades so shaders sample them with the
@@ -11489,9 +11555,13 @@ void DrawShadowmaps(
 	//layout is stable, the atlas is LOADED instead of cleared, every rect that
 	//renders this frame clears itself with a scissored draw, and skipped
 	//directional cascades keep last frame's contents.
+	// GG: this frame's by UpdatePerFrameData's own count: a command list submitted since (a readback, a shot) moves the
+	// device's on, and the held cascades were then drawn with this frame's matrices and read with their old ones
+	if (gg_sun_cams_check && gg_perFrameDataFrame != device->GetFrameCount())
+		gg_sun_cams_midframe++;
 	const bool ggDelayedShadows = delayedShadowCascadesEnabled
 		&& delayedShadowState.active
-		&& delayedShadowState.decisionFrame == device->GetFrameCount();
+		&& delayedShadowState.decisionFrame == (gg_sun_cams_once != 0 ? gg_perFrameDataFrame : device->GetFrameCount());
 	// GG Phase 2 static-cache: persist the atlas when the local layout is unchanged so cached local
 	// shadows survive. A full clear from EITHER the sun's delayed cascades OR a local structural change
 	// forces everything to re-render this frame (consistent). When caching is off this is byte-identical
@@ -11628,6 +11698,7 @@ void DrawShadowmaps(
 			Rect* scissors = (Rect*)alloca(sizeof(Rect) * cascade_count);
 			SHCAM* shcams = (SHCAM*)alloca(sizeof(SHCAM) * cascade_count);
 			CreateDirLightShadowCams(light, *vis.camera, shcams, cascade_count, shadow_rect, vis.scene->character_dedicated_shadows.data(), vis.scene->character_dedicated_shadows.size());
+			gg_SunCamsTake(vis, vis.scene->lights.GetEntity(lightIndex), shcams, cascade_count, shadow_rect.w);
 
 			// GGMAX far-cascade caster cull (ported from the DX11 build): objects only shadow into the
 			// near cascades. GGMAX 1.59: dedicated-aware — dedicated slots (raw indices < count) are

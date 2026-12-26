@@ -264,6 +264,10 @@ namespace wi::renderer
 	extern int gg_sun_shadow_taps;
 	// GG: the sun's soft shadows by distance from the caster (#292): the penumbra's width per unit of distance between caster
 	// and receiver (0 off, the default; the real sun 0.0093) and its cap in shadow atlas texels (1-32, default 8)
+	extern int gg_sun_cams_once; // GG: the sun's shadow maps drawn with the matrices the lighting reads them with
+	extern bool gg_sun_cams_check; // GG: count the frames whose second working out differed, and by how much
+	extern uint32_t gg_sun_cams_frames, gg_sun_cams_apart, gg_sun_cams_midframe;
+	extern float gg_sun_cams_worst_depth, gg_sun_cams_worst_texels;
 	extern float gg_sun_pcss;
 	extern float gg_sun_pcss_cap;
 	// GG: geometric specular anti-aliasing's strength in the object shader (#275; 0 off, the default; 1 the paper's)
