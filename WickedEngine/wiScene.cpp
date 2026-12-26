@@ -5954,6 +5954,7 @@ namespace wi::scene
 				geometry.vb_col = mesh.vb_col.descriptor_srv;
 				geometry.vb_uvs = mesh.vb_uvs.descriptor_srv;
 				geometry.vb_atl = mesh.vb_atl.descriptor_srv;
+				geometry.gg_vb_foot = mesh.gg_foot_srv;
 				// GGMAX 3.92: a held mesh did not swap, so so_pre names the half from BEFORE the last
 				// dispatch - a stale pose, which would read as a large constant vertex velocity on a
 				// character that is not moving. Point previous at current instead: zero motion, which

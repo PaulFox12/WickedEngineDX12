@@ -280,6 +280,7 @@ namespace wi::renderer
 	// float4 a box (the centre and the cos of its yaw, then the half sizes and the sin), up to GG_KILLBOX_CLIP_MAX; 0 none
 	void SetKillBoxClip(const XMFLOAT4* pShapes, uint32_t count);
 	uint32_t GetKillBoxClipCount();
+	extern int gg_killbox_clip_pieces; // 1: a plant's pieces hidden from where they meet a box on; 0 only the pixels inside one
 	extern int gg_killbox_clip_debug; // 1: every alpha-tested pixel in a box is cut, marked or not (a test lever)
 	// GGMAX 2.28: per-frame count of objects the DIRECTIONAL cascade cull selected as casters.
 	// The executed-check for gg_shadow_caster_extrude — VISIBLE_OBJECTS cannot see the effect,

@@ -638,7 +638,7 @@ struct alignas(32) ShaderGeometry
 	int vb_bou;
 
 	int ib_reorder;
-	int padding0;
+	int gg_vb_foot; // GG: where each vertex's piece of a plant stands (GGPlantFeet.h), -1 none
 	int padding1;
 	int padding2;
 
@@ -655,6 +655,7 @@ struct alignas(32) ShaderGeometry
 		vb_pre = -1;
 		vb_clu = -1;
 		vb_bou = -1;
+		gg_vb_foot = -1;
 		materialIndex = 0;
 		meshletOffset = 0;
 		meshletCount = 0;
@@ -671,7 +672,6 @@ struct alignas(32) ShaderGeometry
 		indexOffset = 0;
 		indexCount = 0;
 
-		padding0 = 0;
 		padding1 = 0;
 		padding2 = 0;
 	}

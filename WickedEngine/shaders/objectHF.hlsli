@@ -712,6 +712,36 @@ inline bool GGInKillBoxClip(float3 p)
 	return false;
 }
 
+// GG: true when the line from a plant piece's foot to p touches one of those boxes: a piece standing under a car goes whole,
+// and one reaching across it goes from where it meets the car on, so no tip is left hanging in the air past it. The boxes
+// reach GG_KILLBOX_CLIP_BELOW further down, as a car's body starts above the ground its wheels stand on
+static const float GG_KILLBOX_CLIP_BELOW = 48.0;
+inline bool GGKillBoxClipPiece(float3 foot, float3 p)
+{
+	const uint count = min(GetFrame().gg_killbox_clip_count & 0xFFu, (uint)GG_KILLBOX_CLIP_MAX);
+	for (uint i = 0; i < count; ++i)
+	{
+		const float4 c = GetFrame().gg_killbox_clip[i * 2];
+		const float4 h = GetFrame().gg_killbox_clip[i * 2 + 1];
+		const float3 da = foot - c.xyz;
+		const float3 db = p - c.xyz;
+		const float3 a = float3(da.x * c.w - da.z * h.w, da.y, da.x * h.w + da.z * c.w);
+		const float3 b = float3(db.x * c.w - db.z * h.w, db.y, db.x * h.w + db.z * c.w);
+		const float3 lo = float3(-h.x, -h.y - GG_KILLBOX_CLIP_BELOW, -h.z);
+		float3 d = b - a;
+		d = select(abs(d) < 0.001, 0.001, d);
+		const float3 t0 = (lo - a) / d;
+		const float3 t1 = (h.xyz - a) / d;
+		const float3 tn = min(t0, t1);
+		const float3 tf = max(t0, t1);
+		const float enter = max(tn.x, max(tn.y, tn.z));
+		const float leave = min(tf.x, min(tf.y, tf.z));
+		if (enter <= leave && leave >= 0 && enter <= 1)
+			return true;
+	}
+	return false;
+}
+
 #ifdef EARLY_DEPTH_STENCIL
 [earlydepthstencil]
 #endif // EARLY_DEPTH_STENCIL
@@ -1894,8 +1924,23 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	[branch]
 	// (the count's top bit, harness KILLBOX_CLIP debug 1: every alpha-tested pixel in a box is cut, marked or not)
 	if (((material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_KILLBOXCLIP) || (GetFrame().gg_killbox_clip_count & 0x80000000u))
-		&& (GetFrame().gg_killbox_clip_count & 0xFFu) > 0 && GGInKillBoxClip(surface.P))
-		coverage = 0;
+		&& (GetFrame().gg_killbox_clip_count & 0xFFu) > 0)
+	{
+#ifdef PREPASS
+		// (the depth prepass decides what is drawn: the colour pass draws only where it wrote its depth)
+		[branch]
+		if (GetMesh().gg_vb_foot >= 0 && (GetFrame().gg_killbox_clip_count & 0x40000000u) == 0)
+		{
+			const uint gg_vertex = bindless_buffers_uint[descriptor_index(GetMesh().ib)][input.primitiveID * 3];
+			const float3 gg_foot = bindless_buffers_float4[descriptor_index(GetMesh().gg_vb_foot)][gg_vertex].xyz;
+			if (GGKillBoxClipPiece(mul(meshinstance.transformRaw.GetMatrix(), float4(gg_foot, 1)).xyz, surface.P))
+				coverage = 0;
+		}
+		else
+#endif // PREPASS
+		if (GGInKillBoxClip(surface.P))
+			coverage = 0;
+	}
 #else
 	coverage = AlphaToCoverage(color.a, alphatest, dithering, input.pos); // opaque soft alpha test (MSAA, temporal AA support)
 #endif // TRANSPARENT

@@ -296,6 +296,7 @@ float gg_sun_horizon_ease = 0.026f;
 // GG: the vehicles' boxes a plant's pixels are clipped inside (objectHF.hlsli GGInKillBoxClip), into FrameCB each frame
 static XMFLOAT4 gg_killbox_clip[GG_KILLBOX_CLIP_MAX * 2] = {};
 static uint32_t gg_killbox_clip_count = 0;
+int gg_killbox_clip_pieces = 1; // a plant's pieces hidden from where they meet a box on (GGPlantFeet.h); 0 only the pixels inside one
 int gg_killbox_clip_debug = 0; // harness KILLBOX_CLIP debug 1: every alpha-tested pixel in a box is cut, marked or not
 void SetKillBoxClip(const XMFLOAT4* pShapes, uint32_t count)
 {
@@ -8276,7 +8277,7 @@ void UpdatePerFrameData(
 		frameCB.entityarray_descriptor = device->GetDescriptorIndex(&vis.entityBuffer, SubresourceType::SRV);
 		frameCB.matrixarray_descriptor = device->GetDescriptorIndex(&vis.matrixBuffer, SubresourceType::SRV);
 		frameCB.gg_sun_shadow_taps = std::max(1, std::min(8, gg_sun_shadow_taps));
-		frameCB.gg_killbox_clip_count = gg_killbox_clip_count | (gg_killbox_clip_debug ? 0x80000000u : 0u); // GG: the vehicles' boxes plants are clipped inside
+		frameCB.gg_killbox_clip_count = gg_killbox_clip_count | (gg_killbox_clip_debug ? 0x80000000u : 0u) | (gg_killbox_clip_pieces ? 0u : 0x40000000u); // GG: the vehicles' boxes plants are clipped inside
 		for (uint32_t i = 0; i < gg_killbox_clip_count * 2; ++i)
 		{
 			frameCB.gg_killbox_clip[i] = gg_killbox_clip[i];

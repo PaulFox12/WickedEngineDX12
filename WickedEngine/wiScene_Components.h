@@ -777,6 +777,8 @@ namespace wi::scene
 		// Non-serialized attributes:
 		wi::primitive::AABB aabb;
 		wi::graphics::GPUBuffer generalBuffer; // index buffer + all static vertex buffers
+		wi::graphics::GPUBuffer gg_footBuffer; // GG: where each vertex's piece of a plant stands (GGPlantFeet.h), for SetKillBoxClip
+		int gg_foot_srv = -1;
 		wi::graphics::GPUBuffer streamoutBuffer; // all dynamic vertex buffers
 		wi::allocator::PageAllocator::Allocation generalBufferOffsetAllocation;
 		wi::graphics::GPUBuffer generalBufferOffsetAllocationAlias;
