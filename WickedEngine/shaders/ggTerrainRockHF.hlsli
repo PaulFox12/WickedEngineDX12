@@ -7,23 +7,27 @@
 // blends them over the surface, its edge broken up by a noise and the texture at two sizes in patches. The settings are in
 // ShaderTerrain (gg_rock_*), the material GameGuru's rock texture slot's
 
-float gg_RockHash(float2 p)
+// an integer hash of the cell, as gg_stamp_hash: a float one gave neighbouring cells other values for the corner they share
+// once the coordinates ran into the thousands, so the rock's edge and patches broke off in squares
+float gg_RockHash(int2 c)
 {
-	float3 p3 = frac(p.xyx * 0.1031);
-	p3 += dot(p3, p3.yzx + 33.33);
-	return frac((p3.x + p3.y) * p3.z);
+	uint h = (uint)c.x * 73856093u ^ (uint)c.y * 19349663u;
+	h ^= h >> 13;
+	h *= 1274126177u;
+	h ^= h >> 16;
+	return (h & 0xFFFFFF) / 16777216.0;
 }
 
 // value noise, -1 to 1, smooth at a scale of 1
 float gg_RockNoise(float2 p)
 {
-	float2 cell = floor(p);
-	float2 f = frac(p);
+	int2 cell = int2(floor(p));
+	float2 f = p - floor(p);
 	f = f * f * (3 - 2 * f);
 	float a = gg_RockHash(cell);
-	float b = gg_RockHash(cell + float2(1, 0));
-	float c = gg_RockHash(cell + float2(0, 1));
-	float d = gg_RockHash(cell + float2(1, 1));
+	float b = gg_RockHash(cell + int2(1, 0));
+	float c = gg_RockHash(cell + int2(0, 1));
+	float d = gg_RockHash(cell + int2(1, 1));
 	return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y) * 2 - 1;
 }
 
