@@ -101,6 +101,7 @@
 #include "shadingHF.hlsli"
 #include "ggTerrainRockHF.hlsli" // GGMAX: Steep Rock on the terrain's chunks
 #include "ggTerrainWetHF.hlsli" // GGMAX: the wet ground's response (SetTerrainWetness)
+#include "ggPaveWearHF.hlsli" // GG: worn paving (#306)
 
 // DEFINITIONS
 //////////////////
@@ -967,6 +968,20 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	}
 #endif // PREPASS
 
+	// GG: worn paving (#306): each stone shows the face of another of its tile, sampled with the paving's own gradients (the
+	// place in the tile jumps from stone to stone); aged below, once its maps are sampled
+#if !defined(PREPASS) && !defined(TRANSPARENT) && !defined(ENVMAPRENDERING) && !defined(GG_SUPERQUICK) && !defined(WATER) && !defined(INTERIORMAPPING)
+#define GG_PAVEWEAR
+	const bool gg_pave = material.IsGGPave();
+	const float4 gg_pave_dx = ddx(uvsets), gg_pave_dy = ddy(uvsets);
+	const float gg_pave_texel = sqrt(length(cross(ddx(surface.P), ddy(surface.P))));
+	GGPaveStone gg_pave_at = (GGPaveStone)0;
+	float4 gg_pave_uv = uvsets;
+	[branch]
+	if (gg_pave)
+		gg_pave_uv = gg_pave_stone(uvsets.xy, material.userdata, gg_pave_at).xyxy;
+#endif // GG_PAVEWEAR
+
 #if !defined(INTERIORMAPPING) && !defined(GG_SQ_FLAT)
 	// GGMAX 3.34: GG_SQ_FLAT is the no-texture rung and skips this. Nothing downstream of it in
 	// that rung reads a texture either, so the whole sampler path drops out of the shader.
@@ -977,6 +992,12 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	if (material.textures[BASECOLORMAP].IsValid() && (GetFrame().options & OPTION_BIT_DISABLE_ALBEDO_MAPS) == 0 && !(GetFrame().gg_debugvis == 50 && material.IsGGTerrain())) // GG: 50, the terrain's texture reads skipped
 #endif // PREPASS
 	{
+#ifdef GG_PAVEWEAR
+		[branch]
+		if (gg_pave)
+			surface.baseColor *= material.textures[BASECOLORMAP].SampleGrad(sampler_objectshader, gg_pave_uv, gg_pave_dx, gg_pave_dy);
+		else
+#endif // GG_PAVEWEAR
 		surface.baseColor *= material.textures[BASECOLORMAP].Sample(sampler_objectshader, uvsets);
 	}
 #endif // !INTERIORMAPPING && !GG_SQ_FLAT
@@ -1056,6 +1077,12 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	[branch]
 	if (material.textures[NORMALMAP].IsValid() && !(GetFrame().gg_debugvis == 50 && material.IsGGTerrain())) // GG: 50 skips it on the terrain
 	{
+#ifdef GG_PAVEWEAR
+		[branch]
+		if (gg_pave)
+			surface.bumpColor = half3(material.textures[NORMALMAP].SampleGrad(sampler_objectshader, gg_pave_uv, gg_pave_dx, gg_pave_dy).rg, 1);
+		else
+#endif // GG_PAVEWEAR
 		surface.bumpColor = half3(material.textures[NORMALMAP].Sample(sampler_objectshader, uvsets).rg, 1);
 		surface.bumpColor = surface.bumpColor * 2 - 1;
 		// GGMAX 1.63: do NOT pre-scale rg by normal strength here — see the apply site below.
@@ -1078,8 +1105,27 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	[branch]
 	if (material.textures[SURFACEMAP].IsValid() && !(GetFrame().gg_debugvis == 50 && material.IsGGTerrain())) // GG: 50 skips it on the terrain
 	{
+#ifdef GG_PAVEWEAR
+		[branch]
+		if (gg_pave)
+			surfaceMap = material.textures[SURFACEMAP].SampleGrad(sampler_objectshader, gg_pave_uv, gg_pave_dx, gg_pave_dy);
+		else
+#endif // GG_PAVEWEAR
 		surfaceMap = material.textures[SURFACEMAP].Sample(sampler_objectshader, uvsets);
 	}
+#ifdef GG_PAVEWEAR
+	[branch]
+	if (gg_pave)
+	{
+		float3 gg_pave_colour = surface.baseColor.rgb;
+		float3 gg_pave_bump = surface.bumpColor;
+		float4 gg_pave_surface = surfaceMap;
+		gg_pave_age(gg_pave_at, uvsets.xy, surface.P, input.nor.y, gg_pave_texel, material.userdata, gg_pave_colour, gg_pave_bump, gg_pave_surface);
+		surface.baseColor.rgb = half3(gg_pave_colour);
+		surface.bumpColor = half3(gg_pave_bump);
+		surfaceMap = half4(gg_pave_surface);
+	}
+#endif // GG_PAVEWEAR
 #endif // OBJECTSHADER_USE_UVSETS && !GG_SUPERQUICK
 
 #ifdef OBJECTSHADER_USE_EMISSIVE

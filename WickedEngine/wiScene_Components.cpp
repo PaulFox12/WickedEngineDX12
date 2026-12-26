@@ -518,6 +518,10 @@ namespace wi::scene
 		{
 			material.options_stencilref |= SHADERMATERIAL_OPTION_BIT_GG_THINWIRE;
 		}
+		if (_flags & GG_PAVE) // GG: worn paving (#306)
+		{
+			material.options_stencilref |= SHADERMATERIAL_OPTION_BIT_GG_PAVE;
+		}
 
 		material.options_stencilref |= wi::renderer::CombineStencilrefs(engineStencilRef, userStencilRef) << 24u;
 

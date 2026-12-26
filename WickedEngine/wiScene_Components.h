@@ -165,7 +165,10 @@ namespace wi::scene
 			// WickedCall_SetMeshDisableDepth(true) whatever weaponforcedepth is; cleared ONLY where DX11 game code
 			// overwrote shaderType, never by transparency or depth re-enable. Read by RenderMeshes. Keep reserved.
 			// GG: bit 28 here, where Lee has 25 (ours holds GG_TERRAIN)
-			GG_WEAPONSHADER = 1 << 28
+			GG_WEAPONSHADER = 1 << 28,
+			// GG: worn paving (#306: the spline tool's pavements), its stones each their own and aged by their place; its layout,
+			// wear, moss and tile size in userdata.y, z and w (ShaderInterop_Renderer.h)
+			GG_PAVE = 1 << 29
 		};
 		uint32_t _flags = CAST_SHADOW;
 

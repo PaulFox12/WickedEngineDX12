@@ -119,6 +119,9 @@ enum SHADERMATERIAL_OPTIONS
 	// its true share of that width is raised to for its colour (high half, 0 all its own), .w the distance it is gone by; the
 	// next bit down
 	SHADERMATERIAL_OPTION_BIT_GG_THINWIRE = 1 << 20,
+	// GG: worn paving (MaterialComponent::GG_PAVE, #306: the spline tool's pavements; ggPaveWearHF.hlsli): userdata.y how its
+	// tile's stones are laid, .z the wear (low half) and the moss (high half), .w the tile's size; the next bit down
+	SHADERMATERIAL_OPTION_BIT_GG_PAVE = 1 << 19,
 };
 
 #ifndef __cplusplus
@@ -565,6 +568,7 @@ struct alignas(32) ShaderMaterial
 	inline bool IsCapsuleShadowDisabled() { return GetOptions() & SHADERMATERIAL_OPTION_BIT_CAPSULE_SHADOW_DISABLED; }
 	inline bool IsWeaponShadow() { return GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_WEAPON_SHADOW; } // GGMAX 2.14
 	inline bool IsGGTerrain() { return GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_TERRAIN; } // GGMAX: wet ground
+	inline bool IsGGPave() { return GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_PAVE; } // GG: worn paving (#306)
 	inline bool IsUnlit() { return GetShaderType() == SHADERTYPE_UNLIT; }
 
 #endif // __cplusplus
