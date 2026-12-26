@@ -187,6 +187,7 @@ namespace wi
 		mutable int gg_volumetricExtraTemporalIndex = 0;
 		mutable bool gg_volumetricExtraHistoryValid = false;
 		mutable bool gg_volumetricExtraDrawn = false;
+		mutable bool gg_volumetricGridMade = false; // GG: customDraw_VolumetricsGrid's first pass ran this frame
 		// GG: with the volumetric lights drawn after FSR, their glow on the upscaled picture weighted by depth this frame [2]
 		// and averaged over frames [0], [1] in turn; the index of this frame's and whether the other holds a frame yet
 		mutable wi::graphics::Texture gg_rtShaftsDisplay[3];
@@ -532,6 +533,10 @@ namespace wi
 		// resolution, its viewport bound, no depth attached), so it is averaged, upscaled and added with them; depth the scene's
 		// at the render resolution (reversed, single sampled). Runs on frames wi::renderer::gg_volumetric_extra asks for it
 		void (*customDraw_Volumetrics)(const wi::scene::CameraComponent&, const wi::graphics::Texture* depth, uint32_t width, uint32_t height, wi::graphics::CommandList) = nullptr;
+		// GG: or that draw without the target (wi::renderer::gg_volumetric_extra_grid): pass 0 before the transparents, outside a
+		// render pass (it makes its grid), pass 1 over the scene where the target would be added, inside its render pass at the
+		// render resolution; the engine rebinds its state after each
+		void (*customDraw_VolumetricsGrid)(int pass, const wi::scene::CameraComponent&, const wi::graphics::Texture* depth, uint32_t width, uint32_t height, wi::graphics::CommandList) = nullptr;
 		// GGMAX 3.120: a stand-in water surface seen from BELOW, drawn in the ocean's slot (RenderTransparents) - before
 		// the transparent scene, so transparents composite over it as they do over the live ocean. Called only while
 		// the camera is below oceanParameters.waterHeight, inside its own render pass.

@@ -1393,6 +1393,9 @@ namespace wi::renderer
 	// GG: something of GameGuru's draws into the volumetric lights' target this frame (RenderPath3D's customDraw_Volumetrics:
 	// the city's glow in the fog), so the pass runs and is added to the picture with no volumetric light in view
 	extern bool gg_volumetric_extra;
+	// GG: that draw worked out in a grid of its own and laid over the scene at each pixel's depth (customDraw_VolumetricsGrid),
+	// not in the volumetric lights' target
+	extern bool gg_volumetric_extra_grid;
 	// GG: that draw in a target of its own, added before FSR's opaque-only copy, when the beams are added after it
 	extern bool gg_volumetric_extra_own_target;
 	// GG: the sun's volumetric light in the own target, added before FSR's opaque-only copy (#263); the light types
@@ -1450,6 +1453,9 @@ namespace wi::renderer
 	};
 	// GG: the half resolution particles tested against each 2x2 block's nearest depth, so a thin wire in front keeps them behind it
 	extern bool gg_particle_half_nearest;
+	// GG: the lamps' beams (half resolution) marched to the same pixel's depth as the composite judges them by, not the nearest
+	// of the four
+	extern bool gg_beam_depth_matched;
 	// GG (#81): the grass's and GameGuru's trees' sway phases, added up frame by frame (1, default) or time x speed as before
 	// (0); GameGuru sets its trees' sway speed and reads their phases for its tree constants
 	extern int gg_sway_phase_accum;

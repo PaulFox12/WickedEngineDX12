@@ -10,7 +10,9 @@ float4 main(VertexToPixel input) : SV_TARGET
 
 	float2 ScreenCoord = input.pos2D.xy / input.pos2D.w * float2(0.5, -0.5) + 0.5;
 	float4 depths = texture_depth.GatherRed(sampler_point_clamp, ScreenCoord);
-	float depth = max(input.pos.z, max(depths.x, max(depths.y, max(depths.z, depths.w))));
+	// GG: the sample the linear depth's mip 1 keeps, by which the composite lays this on (volumetricLight_DirectionalPS): the
+	// nearest of the four gave the sky beside a wire the wire's short march
+	float depth = (GetFrame().options & OPTION_BIT_GG_BEAM_DEPTH) ? max(input.pos.z, texture_depth[uint2(input.pos.xy) * 2]) : max(input.pos.z, max(depths.x, max(depths.y, max(depths.z, depths.w))));
 	float3 P = reconstruct_position(ScreenCoord, depth);
 	const float3 nearP = GetCamera().frustum_corners.screen_to_nearplane(ScreenCoord);
 	float3 V = nearP - P; // ortho support

@@ -346,14 +346,15 @@ struct VertexInput
 // it): a line under two render pixels wide keeps its place in FSR 3.1's history only while the camera is still, and in a
 // turn it broke into dashes a few pixels long whatever the still radius (2026-12-12: at 15 pixels a frame a wire of 0.5
 // kept 29% of its darkness, of 1.0 79%, of 1.25 93%)
-float gg_thinwire_radius(in ShaderMaterial material, float3 P)
+// covered: how much of the width drawn the wire's own width is (1: drawn as wide as it is), for gg_thinwire_colour
+float gg_thinwire_radius(in ShaderMaterial material, float3 P, out float covered)
 {
 	const ShaderCamera cam = GetCamera();
 	const float d = distance(P, cam.position);
 	const float pixel = d * 2.0 / (abs(cam.projection[1][1]) * (float)max(1u, cam.internal_resolution.y));
 	const float far = asfloat(material.userdata.w);
 	const float keep = far > 0 ? saturate((far - d) / (far * 0.25)) : 1;
-	float least = asfloat(material.userdata.z);
+	float least = f16tof32(material.userdata.z & 0xFFFF);
 	const float moving = material.IsUsingWind() ? 0 : asfloat(material.userdata.x);
 	[branch]
 	if (moving > least)
@@ -367,8 +368,69 @@ float gg_thinwire_radius(in ShaderMaterial material, float3 P)
 			least = lerp(least, moving, smoothstep(1.5, 8.0, length(moved)));
 		}
 	}
-	return max(asfloat(material.userdata.y), least * pixel) * keep;
+	const float own = asfloat(material.userdata.y);
+	const float drawn = max(own, least * pixel);
+	covered = own / max(drawn, 1e-4);
+	return drawn * keep;
 }
+#if defined(OBJECTSHADER_COMPILE_PS) && !defined(PREPASS) && !defined(TRANSPARENT) && !defined(ENVMAPRENDERING)
+// GG: a thin wire's colour where it is drawn wider than it is: a wire a fifth of a pixel across drawn over whole pixels in its
+// own black made the bundles seen from the air thick black ribbons (the user, 2026-12-26). It keeps the width, depth and
+// motion that hold it steady, and shows its own colour only for the share it truly covers (raised to the power in the high
+// half of userdata.z, 0 none of this) over what lies behind it: the last frame's picture (a quarter of the size) at twelve
+// places round the pixel whose depth this frame is well behind the wire, each found where it stood in that frame, so the
+// wire and its neighbours in the bundle don't feed back into it
+float3 gg_thinwire_colour(in ShaderMaterial material, float3 P, float2 uv, float3 wire)
+{
+	const ShaderCamera cam = GetCamera();
+	const float strength = f16tof32(material.userdata.z >> 16);
+	float covered;
+	gg_thinwire_radius(material, P, covered);
+	if (strength <= 0 || covered >= 0.98 || cam.texture_refraction_index < 0)
+		return wire;
+	Texture2D<half4> last = bindless_textures_half4[descriptor_index(cam.texture_refraction_index)];
+	uint2 size;
+	last.GetDimensions(size.x, size.y);
+	const float2 texel = 1.0 / (float2)size;
+	static const float2 places[12] = {
+		float2(3, 1), float2(-1, 3), float2(-3, -1), float2(1, -3),
+		float2(5, -5), float2(5, 5), float2(-5, 5), float2(-5, -5),
+		float2(10, 2), float2(-2, 10), float2(-10, -2), float2(2, -10)
+	};
+	static const float2 corners[4] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(1, 1) };
+	const float own = distance(P, cam.position);
+	const float ownthen = mul(cam.previous_view_projection, float4(P, 1)).w;
+	float4 sum = 0, loose = 0;
+	for (uint i = 0; i < 12; ++i)
+	{
+		const float2 at = uv + places[i] * texel;
+		if (any(at != saturate(at)))
+			continue;
+		const float3 there = reconstruct_position(at, texture_depth.SampleLevel(sampler_point_clamp, at, 0));
+		if (distance(there, cam.position) <= own + 100 + own * 0.003)
+			continue;
+		const float4 was = mul(cam.previous_view_projection, float4(there, 1));
+		if (was.w <= 0)
+			continue;
+		const float2 then = clipspace_to_uv(was.xy / was.w);
+		if (any(then != saturate(then)))
+			continue;
+		const float4 seen = float4(last.SampleLevel(sampler_linear_clamp, then, 0).rgb, 1) * (i < 4 ? 1.0 : i < 8 ? 0.6 : 0.3);
+		loose += seen;
+		// nothing near in any of the picture that sample is made of (a roof's edge beside it, another wire)
+		float nearest = compute_lineardepth(texture_depth_history.SampleLevel(sampler_point_clamp, then, 0));
+		for (uint c = 0; c < 4; ++c)
+			nearest = min(nearest, compute_lineardepth(texture_depth_history.SampleLevel(sampler_point_clamp, then + corners[c] * texel, 0)));
+		if (nearest > ownthen + 100 + ownthen * 0.003)
+			sum += seen;
+	}
+	if (sum.w <= 0)
+		sum = loose;
+	if (sum.w <= 0)
+		return wire;
+	return lerp(sum.rgb / sum.w, wire, pow(covered, strength));
+}
+#endif // OBJECTSHADER_COMPILE_PS && !PREPASS && !TRANSPARENT && !ENVMAPRENDERING
 
 struct VertexSurface
 {
@@ -486,7 +548,8 @@ struct VertexSurface
 		[branch]
 		if (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE)
 		{
-			position.xyz += normal * (gg_thinwire_radius(material, position.xyz) - asfloat(material.userdata.y));
+			float ggCovered;
+			position.xyz += normal * (gg_thinwire_radius(material, position.xyz, ggCovered) - asfloat(material.userdata.y));
 		}
 	}
 };
@@ -1865,6 +1928,15 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 
 
 	ApplyFog(dist, surface.V, color);
+
+#if !defined(PREPASS) && !defined(TRANSPARENT) && !defined(ENVMAPRENDERING)
+	// GG: a thin wire drawn wider than it is shows its own share of what it covers
+	[branch]
+	if (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE)
+	{
+		color.rgb = (half3)gg_thinwire_colour(material, surface.P, ScreenCoord, color.rgb);
+	}
+#endif // !PREPASS && !TRANSPARENT && !ENVMAPRENDERING
 
 #ifdef TRANSPARENT
 	// GG (#263): the froxel fog in front of a transparent surface, which is drawn after the grid's apply pass

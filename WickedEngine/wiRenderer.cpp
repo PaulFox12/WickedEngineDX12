@@ -8050,6 +8050,10 @@ void UpdatePerFrameData(
 	{
 		frameCB.options |= OPTION_BIT_GG_PARTICLE_HALF_NEAREST;
 	}
+	if (gg_beam_depth_matched)
+	{
+		frameCB.options |= OPTION_BIT_GG_BEAM_DEPTH;
+	}
 	if (GetTemporalAAEnabled())
 	{
 		frameCB.options |= OPTION_BIT_TEMPORALAA_ENABLED;
@@ -23210,6 +23214,10 @@ bool gg_volumetric_before_fsr_reactive = true;
 bool gg_volumetric_after_upscale_depth = true;
 bool gg_volumetric_after_upscale_temporal = true;
 bool gg_volumetric_extra = false;
+// GG: the city's glow at each pixel's own depth: at half the render resolution, laid on by a depth taken from another pixel of
+// each four, cables and fences took the glow behind them and the sky beside them lost it (the user, 2026-12-26; harness
+// SET_GLOWGRID 0 is as before)
+bool gg_volumetric_extra_grid = true;
 // GG: with the beams added after FSR's opaque-only copy (gg_volumetric_before_fsr_reactive), GameGuru's draw (the city's
 // glow in the fog) goes to a target of its own and is added before that copy: it is the far fog's lighting, not a
 // transparent, and marked reactive with the beams the whole lit mist lost its history, so a thin wire in front of it
@@ -23227,6 +23235,7 @@ uint32_t gg_volumelights_skip = 0;
 // default before, a telephone wire a pixel across in front of a smoke marker's smoke was missing from the block and the smoke
 // was laid over it (the user's run 2671); the cost is smoke missing in a gap a pixel or two wide between near things
 bool gg_particle_half_nearest = true;
+bool gg_beam_depth_matched = true;
 // GG (#81): the grass's wind and GameGuru's trees sway by a phase added up frame by frame (speed x the frame's time), as
 // Lee's entity trees do since 2026-11-05: time x speed, as before, made every blade and tree rush through its sway for as
 // long as a script eased the wind speed (a speed change of s moved the phase by the game's time x s); 0 = as before

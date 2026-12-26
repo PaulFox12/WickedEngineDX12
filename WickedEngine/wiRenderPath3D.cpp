@@ -587,7 +587,7 @@ namespace wi
 			wi::profiler::EndRange(gg_range);
 		}
 		// GG: a GameGuru draw into the volumetric lights' target (customDraw_Volumetrics) needs the pass with none in view
-		if (wi::renderer::gg_volumetric_extra && customDraw_Volumetrics != nullptr)
+		if (wi::renderer::gg_volumetric_extra && customDraw_Volumetrics != nullptr && !(wi::renderer::gg_volumetric_extra_grid && customDraw_VolumetricsGrid != nullptr))
 		{
 			visibility_main.volumetriclight_request.store(true);
 		}
@@ -2547,6 +2547,18 @@ namespace wi
 
 			RenderVolumetrics(cmd);
 
+			// GG: GameGuru's draw (the city's glow in the fog) in a grid of its own, laid over the scene in RenderTransparents
+			gg_volumetricGridMade = wi::renderer::gg_volumetric_extra && wi::renderer::gg_volumetric_extra_grid && customDraw_VolumetricsGrid != nullptr && camera != nullptr;
+			if (gg_volumetricGridMade)
+			{
+				auto range = wi::profiler::BeginRangeGPU("City Glow Grid", cmd);
+				customDraw_VolumetricsGrid(0, *camera, &depthBuffer_Copy, GetInternalResolution().x, GetInternalResolution().y, cmd);
+				device->GG_InvalidateCommandListState(cmd);
+				wi::renderer::BindCameraCB(*camera, camera_previous, camera_reflection, cmd);
+				wi::renderer::BindCommonResources(cmd);
+				wi::profiler::EndRange(range);
+			}
+
 			RenderTransparents(cmd);
 
 			// Depth buffers expect a non-pixel shader resource state as they are generated on compute queue:
@@ -2931,7 +2943,8 @@ namespace wi
 
 			// GG: GameGuru's draw (the city's glow in the fog) with the beams, or in its own target below when the beams are
 			// added after FSR's opaque-only copy (gg_volumetric_extra_own_target): there it is added before the copy
-			const bool gg_extra = wi::renderer::gg_volumetric_extra && customDraw_Volumetrics != nullptr && camera != nullptr;
+			const bool gg_extra = wi::renderer::gg_volumetric_extra && customDraw_Volumetrics != nullptr && camera != nullptr
+				&& !(wi::renderer::gg_volumetric_extra_grid && customDraw_VolumetricsGrid != nullptr);
 			const bool gg_extra_own = gg_extra && wi::renderer::gg_volumetric_extra_own_target && gg_own_target_ok;
 			if (gg_extra && !gg_extra_own)
 			{
@@ -3267,6 +3280,20 @@ namespace wi
 				wi::renderer::gg_volumetric_upsample_share > 0 ? -1.0f / wi::renderer::gg_volumetric_upsample_share : 1.5f
 			);
 			device->EventEnd(cmd);
+		}
+		// GG: or from its grid, at each pixel's own depth
+		if (gg_volumetricGridMade)
+		{
+			auto range = wi::profiler::BeginRangeGPU("City Glow Apply", cmd);
+			Viewport vpGrid;
+			vpGrid.width = (float)GetInternalResolution().x;
+			vpGrid.height = (float)GetInternalResolution().y;
+			device->BindViewports(1, &vpGrid, cmd);
+			customDraw_VolumetricsGrid(1, *camera, &depthBuffer_Copy, GetInternalResolution().x, GetInternalResolution().y, cmd);
+			device->GG_InvalidateCommandListState(cmd);
+			wi::renderer::BindCameraCB(*camera, camera_previous, camera_reflection, cmd);
+			wi::renderer::BindCommonResources(cmd);
+			wi::profiler::EndRange(range);
 		}
 		// GG (#263): the froxel fog over the scene at each pixel's depth, before FSR's opaque-only copy (scene light, not reactive)
 		wi::renderer::GG_FroxelFogApply(GetInternalResolution(), cmd);

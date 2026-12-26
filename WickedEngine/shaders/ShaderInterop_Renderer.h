@@ -115,8 +115,9 @@ enum SHADERMATERIAL_OPTIONS
 	// FrameCB gg_killbox_clip), so its fronds don't poke through a car parked in it; the next bit down
 	SHADERMATERIAL_OPTION_BIT_GG_KILLBOXCLIP = 1 << 21,
 	// GG: a thin wire (MaterialComponent::GG_THINWIRE, #221: the cables between the poles): drawn opaque at least a set number
-	// of pixels wide, thinned to nothing far off; userdata.y its radius, .z the least radius in pixels, .w the distance it is
-	// gone by (floats); the next bit down
+	// of pixels wide, thinned to nothing far off; userdata.y its radius, .z the least radius in pixels (low half) and the power
+	// its true share of that width is raised to for its colour (high half, 0 all its own), .w the distance it is gone by; the
+	// next bit down
 	SHADERMATERIAL_OPTION_BIT_GG_THINWIRE = 1 << 20,
 };
 
@@ -1322,6 +1323,7 @@ enum FRAME_OPTIONS
 	OPTION_BIT_TRANSPARENTSHADOWS_ENABLED = 1 << 1,
 	OPTION_BIT_VXGI_ENABLED = 1 << 2,
 	OPTION_BIT_VXGI_REFLECTIONS_ENABLED = 1 << 3,
+	OPTION_BIT_GG_BEAM_DEPTH = 1 << 5, // GG: the lamps' beams marched to the depth they are laid on by (gg_beam_depth_matched)
 	OPTION_BIT_REALISTIC_SKY = 1 << 6,
 	OPTION_BIT_HEIGHT_FOG = 1 << 7,
 	OPTION_BIT_RAYTRACED_SHADOWS = 1 << 8,
