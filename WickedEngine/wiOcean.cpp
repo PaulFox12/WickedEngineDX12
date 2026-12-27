@@ -856,6 +856,7 @@ namespace wi
 		blendState = blend_desc;
 
 		blend_desc.render_target[0].blend_enable = false;
+		blend_desc.render_target[0].render_target_write_mask = ColorWrite::DISABLE; // Janos 810308b4: it only counts pixels
 		blendState_occlusionTest = blend_desc;
 
 

@@ -3638,6 +3638,7 @@ void LoadShaders()
 									case RENDERPASS_SHADOW:
 										desc.bs = &blendStates[transparency ? BSTYPE_TRANSPARENTSHADOW : BSTYPE_COLORWRITEDISABLE];
 										break;
+									case RENDERPASS_PREPASS_DEPTHONLY: // Janos 810308b4: depth alone, no colour and no stencil
 									case RENDERPASS_RAINBLOCKER:
 										desc.bs = &blendStates[BSTYPE_COLORWRITEDISABLE];
 										break;
@@ -3695,7 +3696,7 @@ void LoadShaders()
 										desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 										break;
 									case RENDERPASS_RAINBLOCKER:
-										desc.dss = &depthStencils[DSSTYPE_DEFAULT];
+										desc.dss = &depthStencils[DSSTYPE_SHADOW];
 										break;
 									default:
 										// GGMAX 2.09: RENDERPASS_PREPASS lands here. The carve stamps with
@@ -19007,7 +19008,7 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	desc.width = bufferWidth3;
 	desc.height = bufferHeight3;
 	desc.array_size = 16;
-	desc.format = Format::R16_FLOAT;
+	desc.format = Format::R32_FLOAT; // 16 bits banded the AO on distant ground (Janos b7e7fd9e)
 	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled1);
 
 	desc = saved_desc;
@@ -19017,7 +19018,7 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	desc.width = bufferWidth4;
 	desc.height = bufferHeight4;
 	desc.array_size = 16;
-	desc.format = Format::R16_FLOAT;
+	desc.format = Format::R32_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled2);
 
 	desc = saved_desc;
@@ -19027,7 +19028,7 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	desc.width = bufferWidth5;
 	desc.height = bufferHeight5;
 	desc.array_size = 16;
-	desc.format = Format::R16_FLOAT;
+	desc.format = Format::R32_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled3);
 
 	desc = saved_desc;
@@ -19037,7 +19038,7 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	desc.width = bufferWidth6;
 	desc.height = bufferHeight6;
 	desc.array_size = 16;
-	desc.format = Format::R16_FLOAT;
+	desc.format = Format::R32_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled4);
 
 	desc = saved_desc;
@@ -19354,13 +19355,6 @@ void Postprocess_MSAO(
 		};
 		device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-		{
-			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&write_result, write_result.desc.layout, ResourceState::UNORDERED_ACCESS),
-			};
-			device->Barrier(barriers, arraysize(barriers), cmd);
-		}
-
 		if (desc.array_size == 1)
 		{
 			device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_MSAO], cmd);
@@ -19372,14 +19366,22 @@ void Postprocess_MSAO(
 			device->Dispatch((desc.width + 7) / 8, (desc.height + 7) / 8, desc.array_size, cmd);
 		}
 
-		{
-			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&write_result, ResourceState::UNORDERED_ACCESS, write_result.desc.layout),
-			};
-			device->Barrier(barriers, arraysize(barriers), cmd);
-		}
-
 	}; // end of lambda: msao_compute
+
+	// The eight passes write a texture each and read only the depths, so they share their barriers and run side by side (Janos b7e7fd9e)
+	{
+		GPUBarrier barriers[] = {
+			GPUBarrier::Image(&res.texture_ao_merged4, res.texture_ao_merged4.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_ao_hq4, res.texture_ao_hq4.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_ao_merged3, res.texture_ao_merged3.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_ao_hq3, res.texture_ao_hq3.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_ao_merged2, res.texture_ao_merged2.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_ao_hq2, res.texture_ao_hq2.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_ao_merged1, res.texture_ao_merged1.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_ao_hq1, res.texture_ao_hq1.desc.layout, ResourceState::UNORDERED_ACCESS),
+		};
+		device->Barrier(barriers, arraysize(barriers), cmd);
+	}
 
 	msao_compute(res.texture_ao_merged4, res.texture_lineardepth_tiled4);
 	msao_compute(res.texture_ao_hq4, res.texture_lineardepth_downsize4);
@@ -19392,6 +19394,20 @@ void Postprocess_MSAO(
 
 	msao_compute(res.texture_ao_merged1, res.texture_lineardepth_tiled1);
 	msao_compute(res.texture_ao_hq1, res.texture_lineardepth_downsize1);
+
+	{
+		GPUBarrier barriers[] = {
+			GPUBarrier::Image(&res.texture_ao_merged4, ResourceState::UNORDERED_ACCESS, res.texture_ao_merged4.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_hq4, ResourceState::UNORDERED_ACCESS, res.texture_ao_hq4.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_merged3, ResourceState::UNORDERED_ACCESS, res.texture_ao_merged3.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_hq3, ResourceState::UNORDERED_ACCESS, res.texture_ao_hq3.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_merged2, ResourceState::UNORDERED_ACCESS, res.texture_ao_merged2.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_hq2, ResourceState::UNORDERED_ACCESS, res.texture_ao_hq2.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_merged1, ResourceState::UNORDERED_ACCESS, res.texture_ao_merged1.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_hq1, ResourceState::UNORDERED_ACCESS, res.texture_ao_hq1.desc.layout),
+		};
+		device->Barrier(barriers, arraysize(barriers), cmd);
+	}
 
 	auto blur_and_upsample = [&](const Texture& Destination, const Texture& HiResDepth, const Texture& LoResDepth,
 		const Texture* InterleavedAO, const Texture* HighQualityAO, const Texture* HiResAO)
