@@ -23,8 +23,8 @@ CBUFFER(OceanCB, CBSLOT_OTHER_OCEAN)
 	uint xOceanOutWidth;
 
 	uint xOceanOutHeight;
-	uint xOceanDtxAddressOffset;
-	uint xOceanDtyAddressOffset;
+	uint xOceanSecondFieldOffset;	// the second packed FFT field (Dy); the first holds the height (real) and Dx (imaginary), a two-for-one real FFT
+	uint xOcean_padding2;
 	float xOceanTimeScale;
 
 	float xOceanChoppyScale;

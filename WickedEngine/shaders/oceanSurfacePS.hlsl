@@ -241,7 +241,7 @@ GGOceanOut main(PSIn input)
 	float foam_simplex = 0;
 	float foam_voronoi = 0;
 	[branch]
-	if (xOceanFoamAmount > 0) // GG: no foam asked for (SetWaterFoam 0): its noise isn't worked out
+	if (xOceanFoamAmount > 0 && foam_combined > 0.002) // GG: no foam asked for (SetWaterFoam 0), or none here, as over most of the open sea: its noise isn't worked out
 	{
 	foam_simplex += smoothstep(0, 0.8, noise_simplex_2D(foamP * 1 + GetTime()));
 	foam_simplex += smoothstep(0, 0.8, noise_simplex_2D(foamP * 2 + GetTime()));

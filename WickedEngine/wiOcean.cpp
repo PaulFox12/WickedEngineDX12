@@ -217,7 +217,7 @@ namespace wi
 
 		// Put H(t), Dx(t) and Dy(t) into one buffer because CS4.0 allows only 1 UAV at a time
 		buf_desc.stride = sizeof(float2);
-		buf_desc.size = buf_desc.stride * 3 * input_half_size;
+		buf_desc.size = buf_desc.stride * 2 * input_half_size; // H(t) and Dx(t) share one complex field, Dy(t) the second (oceanSimulatorCS)
 		device->CreateBufferZeroed(&buf_desc, &buffer_Float2_Ht);
 
 		// omega
@@ -229,7 +229,7 @@ namespace wi
 		// due to the CS4.0 restriction.
 		// Put Dz, Dx and Dy into one buffer because CS4.0 allows only 1 UAV at a time
 		buf_desc.stride = sizeof(float2);
-		buf_desc.size = buf_desc.stride * 3 * output_size;
+		buf_desc.size = buf_desc.stride * 2 * output_size;
 		device->CreateBufferZeroed(&buf_desc, &buffer_Float_Dxyz);
 
 		TextureDesc tex_desc;
@@ -400,14 +400,12 @@ namespace wi
 		uint32_t input_width = actual_dim + 4;
 		uint32_t output_width = actual_dim;
 		uint32_t output_height = actual_dim;
-		uint32_t dtx_offset = actual_dim * actual_dim;
-		uint32_t dty_offset = actual_dim * actual_dim * 2;
+		uint32_t second_field_offset = actual_dim * actual_dim;
 		cb.xOceanActualDim = actual_dim;
 		cb.xOceanInWidth = input_width;
 		cb.xOceanOutWidth = output_width;
 		cb.xOceanOutHeight = output_height;
-		cb.xOceanDtxAddressOffset = dtx_offset;
-		cb.xOceanDtyAddressOffset = dty_offset;
+		cb.xOceanSecondFieldOffset = second_field_offset;
 
 		cb.xOceanTimeScale = params.time_scale;
 		cb.xOceanChoppyScale = params.choppy_scale;
