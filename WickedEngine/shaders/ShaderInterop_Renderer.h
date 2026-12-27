@@ -1527,6 +1527,7 @@ enum SHADERCAMERA_OPTIONS
 	SHADERCAMERA_OPTION_USE_SHADOW_MASK = 1 << 0,
 	SHADERCAMERA_OPTION_ORTHO = 1 << 1,
 	SHADERCAMERA_OPTION_DEDICATED_SHADOW_LODBIAS = 1 << 2,
+	SHADERCAMERA_OPTION_GG_EYE_RELATIVE = 1 << 3, // GG: meshes placed from the eye, not from the world's origin (gg_eye_relative)
 };
 
 struct alignas(16) ShaderCamera

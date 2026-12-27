@@ -816,6 +816,7 @@ float gg_ssgi_count_strength = 1.0f;
 // GG: the sky's light held back by the buildings and hills round a point (#284, off by default; harness SET_SKYVIS)
 int gg_skyvis_on = 0;
 int gg_ssr_nanguard = 1;
+int gg_eye_relative = 1;
 int gg_ssr_celltest = 1;
 float gg_skyvis_strength = 1.0f;
 float gg_skyvis_bounce = 0.25f;
@@ -17030,6 +17031,11 @@ void BindCameraCB(
 	if (camera.IsOrtho())
 	{
 		shadercam.options |= SHADERCAMERA_OPTION_ORTHO;
+	}
+	else if (gg_eye_relative > 0 && XMVectorGetX(XMVector3Length(XMVector3Transform(XMLoadFloat3(&camera.Eye), camera.GetView()))) < 1.0f)
+	{
+		// GG: only a camera whose view is made from its Eye
+		shadercam.options |= SHADERCAMERA_OPTION_GG_EYE_RELATIVE;
 	}
 
 	XMMATRIX invVP = camera.GetInvViewProjection();

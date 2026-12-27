@@ -443,6 +443,8 @@ struct VertexSurface
 	float4 tangent;
 	half ao;
 	half wet;
+	float3 gg_local; // GG: the position from the instance's own origin, turned and scaled as in the world
+	float3 gg_origin; // GG: the instance's origin in the world
 
 	inline void create(in ShaderMaterial material, in VertexInput input)
 	{
@@ -517,6 +519,11 @@ struct VertexSurface
 		atlas = 0;
 #endif // !OBJECTSHADER_LAYOUT_GG_SUPERQUICK
 
+		{
+			const float4x4 gg_matrix = input.GetInstance().transform.GetMatrix();
+			gg_local = mul((float3x3)gg_matrix, position.xyz);
+			gg_origin = gg_matrix._m03_m13_m23;
+		}
 		position = mul(input.GetInstance().transform.GetMatrix(), position);
 
 		// GGMAX 3.35d: the wetmap. Note GetWetmap carries an upstream comment about an AMD driver
@@ -543,7 +550,9 @@ struct VertexSurface
 				ggWeight = gg_tree_wind_weight(pos_wind.y, input.GetInstance().transform.GetMatrix()[1][1]);
 			}
 			// GGMAX (Lee 11-05): the sway is per TREE now - looked up at the instance origin (see globals.hlsli)
-			position.xyz += sample_wind_object(gg_instance_origin(input.GetInstance().transformRaw), ggWeight, gg_tree_wind_amplitude(ggMatWind));
+			const float3 gg_sway = sample_wind_object(gg_instance_origin(input.GetInstance().transformRaw), ggWeight, gg_tree_wind_amplitude(ggMatWind));
+			position.xyz += gg_sway;
+			gg_local += gg_sway;
 		}
 #endif // DISABLE_WIND
 
@@ -553,7 +562,9 @@ struct VertexSurface
 		if (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE)
 		{
 			float ggCovered;
-			position.xyz += normal * (gg_thinwire_radius(material, position.xyz, ggCovered) - asfloat(material.userdata.y));
+			const float3 gg_out = normal * (gg_thinwire_radius(material, position.xyz, ggCovered) - asfloat(material.userdata.y));
+			position.xyz += gg_out;
+			gg_local += gg_out;
 		}
 	}
 };
@@ -681,7 +692,19 @@ PixelInput vertex_to_pixel_export(VertexInput input)
 #endif // defined(PREPASS) && defined(OBJECTSHADER_USE_PROVOKING_INDEX_BUFFER)
 
 #ifndef OBJECTSHADER_USE_NOCAMERA
-	Out.pos = mul(camera.view_projection, Out.pos);
+	// GG: placed from the eye, by the camera's rotation and projection. The view-projection's last row holds the eye's place
+	// times the zoom, a float that far from the origin steps by 1/32 there, and the upscaler's sub-pixel shift rounds it
+	// another way every frame: at Hanoi a scope at 5.5x was drawn up to 8 pixels to one side and back, 17 frames a round
+	[branch]
+	if (camera.options & SHADERCAMERA_OPTION_GG_EYE_RELATIVE)
+	{
+		const float3 gg_rel = surface.gg_local + (surface.gg_origin - camera.position);
+		Out.pos = mul(camera.projection, float4(mul((float3x3)camera.view, gg_rel), 1));
+	}
+	else
+	{
+		Out.pos = mul(camera.view_projection, Out.pos);
+	}
 #endif // OBJECTSHADER_USE_NOCAMERA
 
 #ifdef OBJECTSHADER_USE_CLIPPLANE

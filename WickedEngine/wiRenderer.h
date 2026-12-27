@@ -78,6 +78,9 @@ namespace wi::renderer
 	// GG: a NaN or infinite screen-space reflection is written as none (1, the default; 0 as before): one lit the scene
 	// past the half float's top and bloomed white
 	extern int gg_ssr_nanguard;
+	// GG: a mesh's corners placed on screen from the eye (1, the default; 0 as before): through the world's origin their
+	// rounding far out changes with the upscaler's sub-pixel shift every frame, and what is near the eye shakes
+	extern int gg_eye_relative;
 	// GG: a screen-space reflection's hit is judged against the depth cell its ray met, by a tolerance that grows with the
 	// distance (1, the default; 0 as before, one pixel within 1.5 units: far hits were kept or lost at random)
 	extern int gg_ssr_celltest;

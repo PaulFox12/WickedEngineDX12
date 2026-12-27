@@ -5747,7 +5747,12 @@ namespace wi::scene
 			//	If a whole transform tree is transformed by some parent (even gltf import does that to convert from RH to LH space)
 			//	then the inverseBindMatrices are not reflected in that because they are not contained in the hierarchy system. 
 			//	But this will correct them too.
-			XMMATRIX R = XMMatrixInverse(nullptr, XMLoadFloat4x4(&transform.world));
+			// GG: the armature's place taken off the bones' first, then its rotation and scale undone: inverted whole, its place
+			// goes through the rotation twice, and far from the origin the bones shook as the armature turned
+			XMMATRIX R = XMLoadFloat4x4(&transform.world);
+			const XMVECTOR ggPlace = XMVectorSetW(R.r[3], 0);
+			R.r[3] = XMVectorSet(0, 0, 0, 1);
+			R = XMMatrixInverse(nullptr, R);
 
 			armature.gpuBoneOffset = skinningAllocator.fetch_add(uint32_t(armature.boneCollection.size() * sizeof(ShaderTransform)));
 			ShaderTransform* gpu_dst = (ShaderTransform*)((uint8_t*)skinningDataMapped + armature.gpuBoneOffset);
@@ -5769,6 +5774,7 @@ namespace wi::scene
 
 				XMMATRIX B = XMLoadFloat4x4(&armature.inverseBindMatrices[boneIndex]);
 				XMMATRIX W = XMLoadFloat4x4(&bone->world);
+				W.r[3] = XMVectorSubtract(W.r[3], ggPlace);
 				XMMATRIX M = B * W * R;
 
 				XMFLOAT4X4 mat;
