@@ -22059,8 +22059,8 @@ void CreateDepthOfFieldResources(DepthOfFieldResources& res, XMUINT2 resolution)
 
 	TextureDesc presort_desc;
 	presort_desc.type = TextureDesc::Type::TEXTURE_2D;
-	presort_desc.width = resolution.x / 2;
-	presort_desc.height = resolution.y / 2;
+	presort_desc.width = std::max(1u, resolution.x / 2);
+	presort_desc.height = std::max(1u, resolution.y / 2);
 	presort_desc.format = Format::R11G11B10_FLOAT;
 	presort_desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 	device->CreateTexture(&presort_desc, nullptr, &res.texture_presort);
@@ -22121,19 +22121,6 @@ void Postprocess_DepthOfField(
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
 
-	device->ClearUAV(&res.texture_tilemax_horizontal, 0, cmd);
-	device->ClearUAV(&res.texture_tilemin_horizontal, 0, cmd);
-	device->ClearUAV(&res.texture_tilemax, 0, cmd);
-	device->ClearUAV(&res.texture_tilemin, 0, cmd);
-	device->ClearUAV(&res.texture_neighborhoodmax, 0, cmd);
-	device->ClearUAV(&res.texture_presort, 0, cmd);
-	device->ClearUAV(&res.texture_prefilter, 0, cmd);
-	device->ClearUAV(&res.texture_main, 0, cmd);
-	device->ClearUAV(&res.texture_alpha1, 0, cmd);
-	device->ClearUAV(&res.texture_postfilter, 0, cmd);
-	device->ClearUAV(&res.texture_alpha2, 0, cmd);
-	device->ClearUAV(&output, 0, cmd);
-
 	PostprocessTileStatistics tile_stats = {};
 	tile_stats.dispatch_earlyexit.ThreadGroupCountX = 0; // shader atomic
 	tile_stats.dispatch_earlyexit.ThreadGroupCountY = 1;
@@ -22155,14 +22142,15 @@ void Postprocess_DepthOfField(
 	}
 
 	const TextureDesc& desc = output.GetDesc();
+	const float resolution_scale = float(desc.height) / 1080.0f;
 
 	PostProcess postprocess;
 	postprocess.resolution.x = desc.width;
 	postprocess.resolution.y = desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
-	dof_cocscale = coc_scale;
-	dof_maxcoc = max_coc;
+	dof_cocscale = coc_scale * resolution_scale;
+	dof_maxcoc = std::min(max_coc * resolution_scale, float(DEPTHOFFIELD_TILESIZE / 2));
 
 	// Compute tile max COC (horizontal):
 	{
@@ -22271,8 +22259,8 @@ void Postprocess_DepthOfField(
 	}
 
 	// Switch to half res:
-	postprocess.resolution.x = desc.width / 2;
-	postprocess.resolution.y = desc.height / 2;
+	postprocess.resolution.x = res.texture_prefilter.GetDesc().width;
+	postprocess.resolution.y = res.texture_prefilter.GetDesc().height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 
@@ -22339,6 +22327,7 @@ void Postprocess_DepthOfField(
 		device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_DEPTHOFFIELD_MAIN_EARLYEXIT], cmd);
+		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 		device->DispatchIndirect(&res.buffer_tile_statistics, offsetof(PostprocessTileStatistics, dispatch_earlyexit), cmd);
 
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_DEPTHOFFIELD_MAIN_CHEAP], cmd);
@@ -22364,10 +22353,12 @@ void Postprocess_DepthOfField(
 	{
 		device->EventBegin("Post filter", cmd);
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_DEPTHOFFIELD_POSTFILTER], cmd);
+		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
 		const GPUResource* resarray[] = {
 			&res.texture_main,
-			&res.texture_alpha1
+			&res.texture_alpha1,
+			&res.texture_neighborhoodmax
 		};
 		device->BindResources(resarray, 0, arraysize(resarray), cmd);
 
@@ -22567,7 +22558,7 @@ void Postprocess_MotionBlur(
 	postprocess.resolution.y = desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
-	motionblur_strength = dt > 0 ? (strength / 60.0f / dt) : 0; // align to shutter speed
+	motionblur_strength = dt > 0 ? (strength * 0.005f / (60.0f * dt)) : 0; // align to shutter speed (100 = 180-degree shutter at 60fps)
 
 	// Compute tile max velocities (horizontal):
 	{
