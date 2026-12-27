@@ -26,6 +26,14 @@ RWTexture2D<float> output_roughness : register(u2);
 RWTexture2D<uint4> output_payload_0 : register(u3);
 RWTexture2D<uint4> output_payload_1 : register(u4);
 
+// GG (#308): a surface's normal as the surface pass leaves it: a raw 0 means none was written (GameGuru's trees), and it is also what a
+// wall facing +Z encodes to, so that one is written a hair off
+half2 gg_written_normal(half3 N)
+{
+	const half2 e = encode_oct(N);
+	return all(abs(e) < 0.001) ? half2(0.002, 0.002) : e;
+}
+
 [numthreads(VISIBILITY_BLOCKSIZE, VISIBILITY_BLOCKSIZE, 1)]
 void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 {
@@ -131,16 +139,16 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	[branch]
 	if (gg_coat > 0.5)
 	{
-		output_normal[pixel] = encode_oct(gg_coat_N);
+		output_normal[pixel] = gg_written_normal(gg_coat_N);
 		output_roughness[pixel] = gg_coat_roughness;
 	}
 	else
 	{
-		output_normal[pixel] = encode_oct(gg_baseN);
+		output_normal[pixel] = gg_written_normal(gg_baseN);
 		output_roughness[pixel] = gg_base_roughness;
 	}
 #else
-	output_normal[pixel] = encode_oct(gg_baseN);
+	output_normal[pixel] = gg_written_normal(gg_baseN);
 	output_roughness[pixel] = gg_base_roughness;
 #endif // CLEARCOAT
 

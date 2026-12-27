@@ -17834,7 +17834,9 @@ void Visibility_Surface(
 	FlushBarriers(cmd);
 
 	device->ClearUAV(&res.texture_normals, 0, cmd);
-	device->ClearUAV(&res.texture_roughness, 0, cmd);
+	// GG (#308): rough where no surface is written (GameGuru's own draws, the trees above all): a 0 there made each a mirror to
+	// the reflections, traced for nothing
+	device->ClearUAV(&res.texture_roughness, 255, cmd);
 	device->ClearUAV(&res.texture_payload_0, 0, cmd);
 	device->ClearUAV(&res.texture_payload_1, 0, cmd);
 	device->Barrier(GPUBarrier::Memory(), cmd);
@@ -17891,7 +17893,9 @@ void Visibility_Surface_Reduced(
 	FlushBarriers(cmd);
 
 	device->ClearUAV(&res.texture_normals, 0, cmd);
-	device->ClearUAV(&res.texture_roughness, 0, cmd);
+	// GG (#308): rough where no surface is written (GameGuru's own draws, the trees above all): a 0 there made each a mirror to
+	// the reflections, traced for nothing
+	device->ClearUAV(&res.texture_roughness, 255, cmd);
 	device->Barrier(GPUBarrier::Memory(), cmd);
 
 	device->BindResource(&res.binned_tiles, 0, cmd);

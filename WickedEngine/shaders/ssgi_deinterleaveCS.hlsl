@@ -47,6 +47,17 @@ float2 gg_depth_normal(uint2 p, uint2 dim, float2 dim_rcp)
 	return encode_oct(N);
 }
 
+// GG (#308): the surface pass's normal, or the depth's where it wrote none (GameGuru's trees: the raw 0 there read as a surface facing
+// +Z, so every leaf gathered its bounced light from one side)
+float2 gg_surface_normal(uint2 p, uint2 dim, float2 dim_rcp)
+{
+	const float2 n = texture_normal[min(p, dim - 1)];
+	[branch]
+	if (all(n == 0))
+		return gg_depth_normal(p, dim, dim_rcp);
+	return n;
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex, uint3 GTid : SV_GroupThreadID, uint3 DTid : SV_DispatchThreadID)
 {
@@ -72,10 +83,10 @@ void main(uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex, uint3 GTid : 
 	}
 	else
 	{
-    shared_normals[destIdx + 0] = pack_half2(texture_normal[min(startST | uint2(0, 0), dim - 1)]);
-    shared_normals[destIdx + 8] = pack_half2(texture_normal[min(startST | uint2(8, 0), dim - 1)]);
-    shared_normals[destIdx + 128] = pack_half2(texture_normal[min(startST | uint2(0, 8), dim - 1)]);
-    shared_normals[destIdx + 136] = pack_half2(texture_normal[min(startST | uint2(8, 8), dim - 1)]);
+    shared_normals[destIdx + 0] = pack_half2(gg_surface_normal(startST | uint2(0, 0), dim, dim_rcp));
+    shared_normals[destIdx + 8] = pack_half2(gg_surface_normal(startST | uint2(8, 0), dim, dim_rcp));
+    shared_normals[destIdx + 128] = pack_half2(gg_surface_normal(startST | uint2(0, 8), dim, dim_rcp));
+    shared_normals[destIdx + 136] = pack_half2(gg_surface_normal(startST | uint2(8, 8), dim, dim_rcp));
 	}
 	
 	const float2 uv0 = float2(startST | uint2(0, 0)) * dim_rcp;

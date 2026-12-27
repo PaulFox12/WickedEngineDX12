@@ -95,7 +95,7 @@ void main(uint2 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	// GG: params0.w flags, set for the last step only: 1 no full-resolution normals (the surface pass skipped for SSGI): the
 	// last step weighs by depth only; 2 the output's alpha is the share of the sky seen (#285), else 1 as stock
 	const uint gg_flags = uint(postprocess.params0.w + 0.5);
-	const bool gg_no_high_normals = (gg_flags & 1u) != 0;
+	const bool gg_no_high_normals = (gg_flags & 1u) != 0 || all(input_normal_high[pixel].rg == 0); // or none written at this pixel (the trees, #308)
 	const float3 N = gg_no_high_normals ? float3(0, 1, 0) : decode_oct(input_normal_high[pixel].rg);
 	
 #if 1
@@ -135,7 +135,8 @@ void main(uint2 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 		
 			float bilateralDepthWeight = 1 - saturate(abs(sampleLinearDepth - linearDepth) * depthThreshold);
 			
-			float bilateralNormalWeight = pow(saturate(dot(sampleN, N)), normalPow) + 0.001;
+			// GG: no power of 0 with no normal here: 0 to the power 0 is NaN, which drew a wall facing +Z black
+			float bilateralNormalWeight = gg_no_high_normals ? 1 : pow(saturate(dot(sampleN, N)), normalPow) + 0.001;
 
 			float weight = bilateralDepthWeight * bilateralNormalWeight;
 			
