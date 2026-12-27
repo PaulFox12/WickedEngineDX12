@@ -2275,6 +2275,41 @@ float3 sample_wind_object_prev(float3 origin, float weight, float amplitude)
 {
 	return gg_object_wind(origin, weight, amplitude, true) + gg_rotorwash_lean(origin, true) * weight;
 }
+// GG (#280): what hangs from a cable (flags, bulbs, lanterns: a thin wire material whose least pixels are under 0): the move of
+// a point of it from where it hangs still. P where it hangs, in the world; weight how far under the line it is, a share of
+// userdata.y world units; userdata.x how much of the wind it takes. It swings about the line with the wind's direction and
+// speed, gusts passing down the street, with a ripple running down and across it, and the rotor wash's force fields throw it
+// about; past three quarters of userdata.w it is drawn up into its line, gone at its end. angle: the swing, for the normal
+bool gg_is_cloth(in ShaderMaterial material)
+{
+	return (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE) && (material.userdata.z & 0x8000);
+}
+float3 gg_cloth_sway(in ShaderMaterial material, float3 P, float weight, bool prev, out float3 lean)
+{
+	lean = 0;
+	[branch]
+	if (weight <= 0)
+		return 0;
+	const float t = prev ? GetFrame().time_previous : GetFrame().time;
+	const float2 rawdir = GetWeather().wind.direction.xz;
+	const float2 d = dot(rawdir, rawdir) > 1e-12 ? rawdir * rsqrt(dot(rawdir, rawdir)) : float2(0.8, 0.6);
+	const float wind = saturate(GetWeather().wind.speed) * asfloat(material.userdata.x);
+	const float gust = 0.5 + 0.3 * sin(t * 0.83 + P.x * 0.0021 - P.z * 0.0017) + 0.2 * sin(t * 1.9 + P.z * 0.0043 + P.x * 0.0012);
+	const float place = P.x * 0.047 + P.z * 0.061;
+	const float ripple = sin(t * 6.1 + place - weight * 2.2) * 0.6 + sin(t * 9.7 + place * 1.7 - weight * 3.1) * 0.4;
+	float2 swing = d * ((0.05 + 0.55 * wind) * gust + (0.03 + 0.20 * wind) * (0.35 + 0.65 * gust) * ripple);
+	swing += gg_rotorwash_lean(P, prev).xz * 0.03;
+	const float amount = length(swing);
+	const float angle = min(amount, 1.35);
+	const float2 way = amount > 1e-4 ? swing / amount : d;
+	float s, c;
+	sincos(angle, s, c);
+	lean = float3(way.x, 0, way.y) * (s / max(c, 0.2));
+	const float down = weight * asfloat(material.userdata.y);
+	const float far = asfloat(material.userdata.w);
+	const float keep = far > 0 ? saturate((far - distance(P, GetCamera().position)) / (far * 0.25)) : 1;
+	return float3(way.x * down * s, down * (1 - c), way.y * down * s) * keep + float3(0, down * (1 - keep), 0);
+}
 float3 gg_instance_origin(ShaderTransform raw)
 {
 	return float3(raw.mat0.w, raw.mat1.w, raw.mat2.w);

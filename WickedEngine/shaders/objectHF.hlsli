@@ -559,7 +559,15 @@ struct VertexSurface
 		// GG: a thin wire's tube pushed out along its normals (they point out from its middle line) to the radius it is drawn
 		// at (#221; to nothing far off); the same in the depth prepass and the main pass (the camera is the same in both)
 		[branch]
-		if (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE)
+		if (gg_is_cloth(material))
+		{
+			float3 ggLean;
+			const float3 ggSwing = gg_cloth_sway(material, position.xyz, pos_wind.w, false, ggLean);
+			position.xyz += ggSwing;
+			gg_local += ggSwing;
+			normal = normalize(normal + float3(0, dot(normal, ggLean), 0));
+		}
+		else if (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE)
 		{
 			float ggCovered;
 			const float3 gg_out = normal * (gg_thinwire_radius(material, position.xyz, ggCovered) - asfloat(material.userdata.y));
@@ -1982,7 +1990,7 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 #if !defined(PREPASS) && !defined(TRANSPARENT) && !defined(ENVMAPRENDERING)
 	// GG: a thin wire drawn wider than it is shows its own share of what it covers
 	[branch]
-	if (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE)
+	if ((material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE) && !gg_is_cloth(material))
 	{
 		color.rgb = (half3)gg_thinwire_colour(material, surface.P, ScreenCoord, color.rgb);
 	}

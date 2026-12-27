@@ -1098,6 +1098,13 @@ struct Surface
 				gg_motion += sample_wind_object_prev(ggOrigin, 1, ggAmpM) * attribute_at_bary(ggWPre.x, ggWPre.y, ggWPre.z, bary)
 					- sample_wind_object(ggOrigin, 1, ggAmpM) * attribute_at_bary(ggWNow.x, ggWNow.y, ggWNow.z, bary);
 			}
+			else if (gg_is_cloth(material))
+			{
+				const float3 ggAt = mul(ggNow, float4(attribute_at_bary(data0.xyz, data1.xyz, data2.xyz, bary), 1)).xyz;
+				const float ggDown = attribute_at_bary(data0.w, data1.w, data2.w, bary);
+				float3 ggLean;
+				gg_motion += gg_cloth_sway(material, ggAt, ggDown, true, ggLean) - gg_cloth_sway(material, ggAt, ggDown, false, ggLean);
+			}
 #endif // SURFACE_LOAD_ENABLE_WIND
 		}
 #endif // SURFACE_LOAD_GG_MOTION
@@ -1134,6 +1141,13 @@ struct Surface
 			pre0 += ggWind * ggW0;
 			pre1 += ggWind * ggW1;
 			pre2 += ggWind * ggW2;
+		}
+		else if (gg_is_cloth(material))
+		{
+			float3 ggLean;
+			pre0 += gg_cloth_sway(material, pre0, data0.w, true, ggLean);
+			pre1 += gg_cloth_sway(material, pre1, data1.w, true, ggLean);
+			pre2 += gg_cloth_sway(material, pre2, data2.w, true, ggLean);
 		}
 		pre = attribute_at_bary(pre0, pre1, pre2, bary);
 #else
@@ -1223,6 +1237,13 @@ struct Surface
 			P1 += ggWind * ggW1;
 			P2 += ggWind * ggW2;
 		}
+		else if (gg_is_cloth(material))
+		{
+			float3 ggLean;
+			P0 += gg_cloth_sway(material, P0, data0.w, false, ggLean);
+			P1 += gg_cloth_sway(material, P1, data1.w, false, ggLean);
+			P2 += gg_cloth_sway(material, P2, data2.w, false, ggLean);
+		}
 #endif // SURFACE_LOAD_ENABLE_WIND
 
 		bary = compute_barycentrics(rayOrigin, rayDirection, P0, P1, P2, hit_depth, is_backface);
@@ -1272,6 +1293,13 @@ struct Surface
 			P0 += ggWind * ggW0;
 			P1 += ggWind * ggW1;
 			P2 += ggWind * ggW2;
+		}
+		else if (gg_is_cloth(material))
+		{
+			float3 ggLean;
+			P0 += gg_cloth_sway(material, P0, data0.w, false, ggLean);
+			P1 += gg_cloth_sway(material, P1, data1.w, false, ggLean);
+			P2 += gg_cloth_sway(material, P2, data2.w, false, ggLean);
 		}
 #endif // SURFACE_LOAD_ENABLE_WIND
 
