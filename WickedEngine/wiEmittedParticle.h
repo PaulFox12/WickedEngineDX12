@@ -84,6 +84,9 @@ namespace wi
 		// GG: make its GPU buffers now, before its first resume (Lua WarmEmitterBuffers spreads this over frames, so a pooled
 		// effect's first use doesn't stall the frame making them); nothing if they exist
 		void GG_MakeBuffers() { CreateSelfBuffers(); }
+		// GG (#315): its living particles into the smoke's shadow map (wi::renderer::GG_SmokeShadow), and whether it is smoke that casts one
+		void GG_DrawSmokeShadow(wi::graphics::CommandList cmd) const;
+		bool GG_CastsSmokeShadow(const wi::scene::MaterialComponent& material) const;
 
 		void UpdateCPU(const wi::scene::TransformComponent& transform, float dt);
 		// GG: after UpdateCPU, on the scene's update. The constants were a buffer of 64 KB each, written in UpdateGPU: a draw recorded on

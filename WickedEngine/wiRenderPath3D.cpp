@@ -1904,6 +1904,7 @@ namespace wi
 					camera_reflection,
 					cmd
 				);
+				wi::renderer::GG_SmokeShadow(visibility_main, cmd); // GG (#315): after the particles' simulation, before anything is lit
 				wi::renderer::RefreshLightmaps(*scene, cmd);
 				wi::renderer::RefreshEnvProbes(visibility_main, cmd);
 				wi::renderer::PaintDecals(*scene, cmd);

@@ -2045,6 +2045,20 @@ namespace wi::renderer
 	extern float gg_contact_bias;
 	extern float gg_contact_gone;		// GG (#309): the distance they are gone by, world units
 
+	// GG (#315): smoke's shadow on what the sun would light through it: how much of the light the thickest takes (0 off), and how far from the
+	// camera the map reaches, world units; gg_smoke_drawn the emitters in it this frame
+	extern float gg_smoke_strength;
+	extern float gg_smoke_reach;
+	extern uint32_t gg_smoke_drawn;
+	void GG_SmokeShadow(const Visibility& vis, wi::graphics::CommandList cmd);
+	void GG_ContactShadow(
+		const wi::graphics::Texture& scenedepth,
+		const wi::graphics::Texture& lineardepth,
+		const wi::graphics::Texture& output,
+		wi::graphics::CommandList cmd,
+		float range,
+		uint32_t samplecount
+	);
 	bool GetScreenSpaceShadowsEnabled();
 	void SetSurfelGIEnabled(bool value);
 	bool GetSurfelGIEnabled();

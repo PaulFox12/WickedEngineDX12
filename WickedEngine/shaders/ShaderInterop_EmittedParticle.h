@@ -167,6 +167,7 @@ static const uint THREADCOUNT_MESH_SHADER = 32;
 
 static const uint ARGUMENTBUFFER_OFFSET_DISPATCHSIMULATION = 0;
 static const uint ARGUMENTBUFFER_OFFSET_DRAWPARTICLES = wi::graphics::AlignTo(ARGUMENTBUFFER_OFFSET_DISPATCHSIMULATION + (3 * 4), IndirectDrawArgsAlignment);
+static const uint ARGUMENTBUFFER_OFFSET_DRAWALIVE = ARGUMENTBUFFER_OFFSET_DRAWPARTICLES + 4 * 4; // GG (#315): every living particle, on screen or not (the smoke's shadow)
 
 // GG: a slot of the shared counter page (a ParticleCounters) and of the shared argument page (the simulation's dispatch
 // arguments, then the draw's), in bytes

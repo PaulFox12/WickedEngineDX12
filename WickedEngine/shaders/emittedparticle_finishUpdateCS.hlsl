@@ -48,4 +48,16 @@ void main( uint3 DTid : SV_DispatchThreadID )
 		indirectBuffers.Store<IndirectDrawArgsInstanced>(args + ARGUMENTBUFFER_OFFSET_DRAWPARTICLES, args_draw);
 #endif // __PSSL__
 	}
+
+	// GG (#315): and one for every living particle, for the smoke's shadow
+	IndirectDrawArgsInstanced args_alive;
+	args_alive.VertexCountPerInstance = 4;
+	args_alive.InstanceCount = counterBuffer.Load(counters + PARTICLECOUNTER_OFFSET_ALIVECOUNT_AFTERSIMULATION);
+	args_alive.StartVertexLocation = 0;
+	args_alive.StartInstanceLocation = 0;
+#ifdef __PSSL__
+	indirectBuffers.TypedStore<IndirectDrawArgsInstanced>(args + ARGUMENTBUFFER_OFFSET_DRAWALIVE, args_alive);
+#else
+	indirectBuffers.Store<IndirectDrawArgsInstanced>(args + ARGUMENTBUFFER_OFFSET_DRAWALIVE, args_alive);
+#endif // __PSSL__
 }

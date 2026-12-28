@@ -22237,6 +22237,7 @@ void Postprocess_DepthOfField(
 		const uint32_t gg_index = (uint32_t)(device->GetDescriptorIndex(&res.gg_focus, SubresourceType::SRV) + 1);
 		std::memcpy(&dof_gg_focus, &gg_index, sizeof(gg_index));
 		dof_gg_scale = gg_focus->scale;
+
 		dof_gg_near = std::max(1.0f, gg_focus->nearsharp);
 	}
 	dof_cocscale = coc_scale * resolution_scale;

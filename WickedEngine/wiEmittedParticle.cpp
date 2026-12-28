@@ -50,6 +50,8 @@ namespace wi
 	static DepthStencilState	depthStencilState;
 	static PipelineState		PSO[BLENDMODE_COUNT][EmittedParticleSystem::PARTICLESHADERTYPE_COUNT];
 	static PipelineState		PSO_wire;
+	static Shader ggsmokeVS, ggsmokePS; // GG (#315): the smoke's shadow map
+	static PipelineState PSO_ggsmoke;
 	// GG: into the half resolution target (wi::renderer::DrawSoftParticles_Half), no depth test (the depth fade hides it behind the
 	// scene), each blend keeping the colour premultiplied and in alpha how much of the scene shows through
 	static PipelineState		PSO_half[BLENDMODE_COUNT][EmittedParticleSystem::PARTICLESHADERTYPE_COUNT];
@@ -1209,6 +1211,27 @@ namespace wi
 		device->EventEnd(cmd);
 	}
 
+	bool EmittedParticleSystem::GG_CastsSmokeShadow(const MaterialComponent& material) const
+	{
+		if (IsInactive() || restartPending || !generalBuffer.IsValid() || !gg_cb_ready || gg_slot == nullptr || IsWrapVolume())
+			return false;
+		if (shaderType != SOFT && shaderType != SOFT_LIGHTING)
+			return false;
+		const wi::enums::BLENDMODE blendMode = material.GetBlendMode();
+		if (blendMode != BLENDMODE_ALPHA && blendMode != BLENDMODE_PREMULTIPLIED)
+			return false; // fire and sparks add light
+		return gg_cb.xParticleSize * std::max(1.0f, gg_cb.xParticleScaling) > 12; // sprites a foot across and more: not grit, casings or insects
+	}
+	void EmittedParticleSystem::GG_DrawSmokeShadow(CommandList cmd) const
+	{
+		GraphicsDevice* device = wi::graphics::GetDevice();
+		device->BindPipelineState(&PSO_ggsmoke, cmd);
+		device->BindDynamicConstantBuffer(gg_cb, CB_GETBINDSLOT(EmittedParticleCB), cmd);
+		device->BindResource(&generalBuffer, 1, cmd, sec_particle.subresource_srv);
+		device->BindResource(&generalBuffer, 2, cmd, sec_alive[1].subresource_srv); // the list this frame's simulation wrote
+		device->DrawInstancedIndirect(&gg_slot->page->args, (uint64_t)gg_slot->index * ARGUMENTBUFFER_STRIDE + ARGUMENTBUFFER_OFFSET_DRAWALIVE, cmd);
+	}
+
 	void EmittedParticleSystem::SetOpacityCurveControl(float peakStart, float peakEnd)
 	{
 		peakStart = saturate(peakStart);
@@ -1353,6 +1376,32 @@ namespace wi
 				desc.dss = &depthStencilState;
 
 				device->CreatePipelineState(&desc, &PSO_wire);
+			}
+
+			// GG (#315): the smoke's shadow map
+			if (wi::renderer::LoadShader(ShaderStage::VS, ggsmokeVS, "ggSmokeShadowVS.cso") && wi::renderer::LoadShader(ShaderStage::PS, ggsmokePS, "ggSmokeShadowPS.cso"))
+			{
+				static BlendState bs;
+				bs.render_target[0].blend_enable = true;
+				bs.render_target[0].src_blend = Blend::ZERO;
+				bs.render_target[0].dest_blend = Blend::SRC_COLOR;
+				bs.render_target[0].blend_op = BlendOp::ADD;
+				bs.render_target[0].src_blend_alpha = Blend::ONE;
+				bs.render_target[0].dest_blend_alpha = Blend::ONE;
+				bs.render_target[0].blend_op_alpha = BlendOp::MAX;
+				bs.render_target[0].render_target_write_mask = ColorWrite::ENABLE_ALL;
+				static RasterizerState rs;
+				rs.fill_mode = FillMode::SOLID;
+				rs.cull_mode = CullMode::NONE;
+				rs.depth_clip_enable = false;
+				PipelineStateDesc desc;
+				desc.pt = PrimitiveTopology::TRIANGLESTRIP;
+				desc.vs = &ggsmokeVS;
+				desc.ps = &ggsmokePS;
+				desc.bs = &bs;
+				desc.rs = &rs;
+				desc.dss = &depthStencilStateNone;
+				device->CreatePipelineState(&desc, &PSO_ggsmoke);
 			}
 
 		}

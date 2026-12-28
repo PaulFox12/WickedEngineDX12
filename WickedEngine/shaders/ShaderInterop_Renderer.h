@@ -1503,9 +1503,16 @@ struct alignas(16) FrameCB
 	// nothing before moves
 	float4 gg_rain_rings;
 	int gg_rain_skymap_index;
-	int gg_rain_pad0;
-	int gg_rain_pad1;
-	int gg_rain_pad2;
+	int gg_rooms_index;		// GG (#310): the rooms' picture, -1 none (no rooms drawn)
+	float gg_rooms_light;	// a lit room's brightness against the plain pane's
+	float gg_rooms_day;		// how much of the daylight a room gives back
+	float4 gg_smoke_x;		// GG (#315): the smoke's shadow map (ggSmokeShadowHF.hlsli): a world place to its -1..1 across
+	float4 gg_smoke_y;
+	float4 gg_smoke_z;		// and to 0..1 toward the sun
+	int gg_smoke_index;		// the map, -1 none
+	float gg_smoke_strength;
+	float gg_smoke_soft;	// how fast the shadow comes in under the smoke's top
+	float gg_smoke_pad;
 	float4 gg_rain_skymap;
 	float4 gg_rain_skyheight;
 	// GG (#263 stage 2b): the froxel fog's integrated grid for what is drawn after its apply pass (particles, transparents):

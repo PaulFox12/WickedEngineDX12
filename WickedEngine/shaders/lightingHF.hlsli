@@ -111,6 +111,7 @@ inline float gg_sun_specular_scale()
 	return saturate(GetWeather().gg_water_glint) * (1.0f - saturate(GetWeather().gg_overcast)) * (1.0f - saturate(GetWeather().gg_fog_opacity));
 }
 
+#include "ggSmokeShadowHF.hlsli"
 inline void light_directional(in ShaderEntity light, in Surface surface, inout Lighting lighting, in half shadow_mask = 1)
 {
 	if (shadow_mask <= 0.001)
@@ -136,6 +137,9 @@ inline void light_directional(in ShaderEntity light, in Surface surface, inout L
 		{
 			light_color *= shadow_2D_volumetricclouds(surface.P);
 		}
+#ifndef EMITTEDPARTICLE_LIGHTING
+		light_color *= gg_smoke_shadow(surface.P); // GG (#315): not on the smoke itself
+#endif // EMITTEDPARTICLE_LIGHTING
 
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 		[branch]
