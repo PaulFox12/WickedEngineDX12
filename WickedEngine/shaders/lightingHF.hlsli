@@ -666,6 +666,9 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 			return; // light color lost after shadow
 	}
 
+	// GG: soft past the light's own plane: the solid angle by acosFast is never quite nothing there, a hard line on the ground
+	light_color *= saturate(dot(surface.P - rectangle_point, forward) * dist_rcp * 3);
+
 	light_color *= attenuation_pointlight(dist2, range, range2); // dist2 is the closest point on rectangle, so it will not be a falloff from light center, but as if a point light is placed on the closest rectangle point
 	
 	half3 light_color_diffuse = light_color * light_area * PI; // I increase the light color by the surface area, because I want larger lights to illuminate more.
