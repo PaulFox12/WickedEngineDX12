@@ -5,7 +5,9 @@
 // (GeometrySubresource gg_vb_rooms, made by GGWindowRooms.h from what the building's DBO holds), three float4 each:
 //   its front left floor corner as seen from its street x, y, z; its picture's row + 1 (0 by the pane's kind)
 //   the way along its front wall to the right x, z; how wide; how deep (0 the picture's own depth)
-//   how high; how far its left and its right wall lean over a unit of depth (0 square to the front); its number, 0 to 15
+//   how high; how far its left and its right wall lean over a unit of depth (0 square to the front); its number, 0 to 15, + 16 for
+//   each time more than once its picture repeats along its width: a cafe or a hall wider than a picture is one room, every other
+//   repeat the other way round so they join, a lamp in each and no wall between
 // A pane's second coordinates only name its room, (number of the box + 0.5) / 4096, box 0 none: where the eye's ray meets the pane says
 // the rest, so a room is the same one from every window that looks into it, whichever way that window faces, and the wall between two
 // rooms one wall from both. The ray is followed in to the wall, floor or ceiling it meets, and that is looked up in FrameCB
@@ -101,6 +103,16 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 	p = saturate(p);
 	if (flip)
 		p.x = 1 - p.x;
+	const uint repeats = 1 + ((uint)c.w >> 4);
+	[branch]
+	if (repeats > 1)
+	{
+		const float along_it = p.x * repeats;
+		const uint which = min((uint)along_it, repeats - 1);
+		p.x = saturate(along_it - which);
+		if (which & 1)
+			p.x = 1 - p.x;
+	}
 	float2 uv;
 	int side;
 	float3 n;
@@ -111,7 +123,7 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 	}
 	else if (t_x <= t_y)
 	{
-		if ((t_left < t_right) != flip)	{ side = 0; uv = float2(p.z, 1 - p.y); n = float3(1, 0, 0); }
+		if (p.x < 0.5)				{ side = 0; uv = float2(p.z, 1 - p.y); n = float3(1, 0, 0); }
 		else						{ side = 1; uv = float2(1 - p.z, 1 - p.y); n = float3(-1, 0, 0); }
 	}
 	else if (dir.y > 0)				{ side = 2; uv = float2(p.x, p.z); n = float3(0, -1, 0); }
@@ -126,7 +138,7 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 	r.colour = gg_rooms.SampleLevel(sampler_linear_clamp, (float2(side, picture) + uv) / float2(6, gg_rows), lod).rgb;
 
 	// one lamp under the middle of the ceiling, with what the walls hand on; and the daylight, falling off from the window
-	const float3 tolamp = (float3(0.5, 0.94, 0.5) - p) * size;
+	const float3 tolamp = (float3(0.5, 0.94, 0.5) - p) * float3(size.x / repeats, size.yz);
 	const float d2 = dot(tolamp, tolamp);
 	const float reach = size.y * size.y;
 	r.light = 0.45 + 1.1 * (side == 2 ? 0.45 : saturate(dot(n, tolamp) / sqrt(max(d2, 1)))) * reach / (d2 + 0.35 * reach);
