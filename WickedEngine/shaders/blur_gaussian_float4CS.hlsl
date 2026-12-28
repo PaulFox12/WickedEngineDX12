@@ -141,9 +141,10 @@ void main(uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 		const float2 uv = (tile_start + 0.5f + direction * (i - TILE_BORDER)) * postprocess.resolution_rcp;
 		// GG: taps past the image's edge read black, as GameGuru's DX11 blur: the clamp repeated the edge texel, so a bright
 		// light cut by the screen's edge counted as reaching on past it, and each of the bloom's mips multiplied it into a
-		// wash over the whole screen
+		// wash over the whole screen. Only where asked (the bloom, the lens flare): a picture blurred that way darkens at its
+		// edges, seen as dark lines on the water where its mirror picture ends
 		[branch]
-		if (uv.x < 0 || uv.y < 0 || uv.x > 1 || uv.y > 1)
+		if (postprocess.params0.z > 0 && (uv.x < 0 || uv.y < 0 || uv.x > 1 || uv.y > 1))
 		{
 			color_cache[i] = 0;
 		}

@@ -1032,7 +1032,8 @@ namespace wi::renderer
 		wi::graphics::CommandList cmd,
 		int mip_src = -1,
 		int mip_dst = -1,
-		bool wide = false
+		bool wide = false,
+		bool gg_black_edge = false	// GG: taps past the image's edge read black (the bloom), not the edge again
 	);
 	void Postprocess_Blur_Bilateral(
 		const wi::graphics::Texture& input,
@@ -1886,6 +1887,7 @@ namespace wi::renderer
 		const wi::graphics::Texture* gaussian_temp = nullptr;
 		bool preserve_coverage = false;
 		bool wide_gauss = false;
+		bool gg_black_edge = false;	// GG: see Postprocess_Blur_Gaussian
 	};
 	void GenerateMipChain(const wi::graphics::Texture& texture, MIPGENFILTER filter, wi::graphics::CommandList cmd, const MIPGEN_OPTIONS& options = {});
 

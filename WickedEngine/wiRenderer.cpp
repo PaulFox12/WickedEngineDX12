@@ -16506,7 +16506,7 @@ void GenerateMipChain(const Texture& texture, MIPGENFILTER filter, CommandList c
 				// Gaussian filter is a bit different as we do it in a separable way:
 				for (uint32_t i = 0; i < desc.mip_levels - 1; ++i)
 				{
-					Postprocess_Blur_Gaussian(texture, *options.gaussian_temp, texture, cmd, i, i + 1 , options.wide_gauss);
+					Postprocess_Blur_Gaussian(texture, *options.gaussian_temp, texture, cmd, i, i + 1 , options.wide_gauss, options.gg_black_edge);
 				}
 				device->EventEnd(cmd);
 				return;
@@ -17651,6 +17651,7 @@ void ComputeBloom(
 	MIPGEN_OPTIONS mipopt;
 	mipopt.gaussian_temp = &res.texture_temp;
 	mipopt.wide_gauss = true;
+	mipopt.gg_black_edge = true;
 	GenerateMipChain(res.texture_bloom, MIPGENFILTER_GAUSSIAN, cmd, mipopt);
 	device->EventEnd(cmd);
 
@@ -17746,6 +17747,7 @@ void ComputeScreenLensFlare(
 		MIPGEN_OPTIONS mipopt;
 		mipopt.gaussian_temp = &res.texture_temp;
 		mipopt.wide_gauss = true;
+		mipopt.gg_black_edge = true;
 		GenerateMipChain(res.texture_bright, MIPGENFILTER_GAUSSIAN, cmd, mipopt);
 		device->EventEnd(cmd);
 	}
@@ -18855,7 +18857,8 @@ void Postprocess_Blur_Gaussian(
 	CommandList cmd,
 	int mip_src,
 	int mip_dst,
-	bool wide
+	bool wide,
+	bool gg_black_edge
 )
 {
 	device->EventBegin("Postprocess_Blur_Gaussian", cmd);
@@ -18909,6 +18912,7 @@ void Postprocess_Blur_Gaussian(
 		postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 		postprocess.params0.x = 1;
 		postprocess.params0.y = 0;
+		postprocess.params0.z = gg_black_edge ? 1.0f : 0.0f;
 		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
 		device->BindResource(&input, 0, cmd, mip_src);
@@ -18949,6 +18953,7 @@ void Postprocess_Blur_Gaussian(
 		postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 		postprocess.params0.x = 0;
 		postprocess.params0.y = 1;
+		postprocess.params0.z = gg_black_edge ? 1.0f : 0.0f;
 		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
 		device->BindResource(&temp, 0, cmd, mip_dst); // <- also mip_dst because it's second pass!
@@ -19030,6 +19035,7 @@ void Postprocess_Blur_Bilateral(
 		postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 		postprocess.params0.x = 1;
 		postprocess.params0.y = 0;
+		postprocess.params0.z = 0; // GG: no black edge
 		postprocess.params0.w = depth_threshold;
 		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
@@ -19071,6 +19077,7 @@ void Postprocess_Blur_Bilateral(
 		postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 		postprocess.params0.x = 0;
 		postprocess.params0.y = 1;
+		postprocess.params0.z = 0; // GG: no black edge
 		postprocess.params0.w = depth_threshold;
 		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
