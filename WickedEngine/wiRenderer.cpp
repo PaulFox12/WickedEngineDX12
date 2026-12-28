@@ -7848,6 +7848,101 @@ void UpdateVisibility(Visibility& vis)
 
 	wi::profiler::EndRange(range); // Frustum Culling
 }
+// GG (#315): the smoke's shadow map
+static const uint32_t GG_SMOKE_MAP = 1024;
+float gg_smoke_strength = 0.75f;
+float gg_smoke_reach = 6000.0f;
+uint32_t gg_smoke_drawn = 0;
+static Texture gg_smoke_map;
+static wi::vector<uint32_t> gg_smoke_emitters;
+// the emitters that cast this frame and the map's place, looking down the sun's rays, on its own texels so it doesn't crawl
+static void GG_SmokeShadowPrepare(const Scene& scene, const Visibility& vis, FrameCB& frameCB)
+{
+	frameCB.gg_smoke_index = -1;
+	gg_smoke_emitters.clear();
+	gg_smoke_drawn = 0;
+	if (!(gg_smoke_strength > 0) || vis.camera == nullptr)
+		return;
+	const float reach = std::max(500.0f, gg_smoke_reach);
+	const XMFLOAT3 eye = vis.camera->Eye;
+	for (uint32_t emitterIndex : vis.visibleEmitters)
+	{
+		const wi::EmittedParticleSystem& emitter = scene.emitters[emitterIndex];
+		if (!(wi::math::Distance(emitter.center, eye) < reach * 2.5f))
+			continue;
+		const MaterialComponent* material = scene.materials.GetComponent(scene.emitters.GetEntity(emitterIndex));
+		if (material != nullptr && emitter.GG_CastsSmokeShadow(*material))
+			gg_smoke_emitters.push_back(emitterIndex);
+	}
+	if (gg_smoke_emitters.empty())
+		return;
+	const LightComponent* sun = nullptr;
+	for (uint32_t lightIndex : vis.visibleLights)
+	{
+		const LightComponent& light = scene.lights[lightIndex];
+		if (light.GetType() == LightComponent::DIRECTIONAL && light.IsCastingShadow() && light.intensity > 0 && light.direction.y > 0.03f)
+		{
+			sun = &light;
+			break;
+		}
+	}
+	if (sun == nullptr)
+	{
+		gg_smoke_emitters.clear();
+		return;
+	}
+	if (!gg_smoke_map.IsValid())
+	{
+		TextureDesc desc;
+		desc.width = GG_SMOKE_MAP;
+		desc.height = GG_SMOKE_MAP;
+		desc.format = Format::R16G16B16A16_UNORM;
+		desc.bind_flags = BindFlag::RENDER_TARGET | BindFlag::SHADER_RESOURCE;
+		desc.layout = ResourceState::SHADER_RESOURCE;
+		desc.clear.color[0] = desc.clear.color[1] = desc.clear.color[2] = 1;
+		desc.clear.color[3] = 0;
+		device->CreateTexture(&desc, nullptr, &gg_smoke_map);
+		device->SetName(&gg_smoke_map, "gg_smoke_map");
+	}
+	const XMVECTOR Z = XMVector3Normalize(XMLoadFloat3(&sun->direction));
+	const XMVECTOR X = XMVector3Normalize(XMVector3Cross(fabsf(sun->direction.y) > 0.9f ? XMVectorSet(0, 0, 1, 0) : XMVectorSet(0, 1, 0, 0), Z));
+	const XMVECTOR Y = XMVector3Cross(Z, X);
+	// more of it ahead of the camera than behind
+	XMFLOAT3 at = vis.camera->At;
+	const XMVECTOR C = XMVectorSet(eye.x + at.x * reach * 0.6f, eye.y, eye.z + at.z * reach * 0.6f, 0);
+	const float texel = reach * 2 / GG_SMOKE_MAP;
+	const float x = std::floor(XMVectorGetX(XMVector3Dot(C, X)) / texel) * texel, y = std::floor(XMVectorGetX(XMVector3Dot(C, Y)) / texel) * texel;
+	const float z = XMVectorGetX(XMVector3Dot(C, Z)), deep = reach * 6;
+	XMStoreFloat4(&frameCB.gg_smoke_x, XMVectorSetW(XMVectorScale(X, 1 / reach), -x / reach));
+	XMStoreFloat4(&frameCB.gg_smoke_y, XMVectorSetW(XMVectorScale(Y, 1 / reach), -y / reach));
+	XMStoreFloat4(&frameCB.gg_smoke_z, XMVectorSetW(XMVectorScale(Z, 1 / deep), 0.5f - z / deep));
+	frameCB.gg_smoke_index = device->GetDescriptorIndex(&gg_smoke_map, SubresourceType::SRV);
+	frameCB.gg_smoke_strength = wi::math::saturate(gg_smoke_strength);
+	frameCB.gg_smoke_soft = deep / 80.0f;
+	gg_smoke_drawn = (uint32_t)gg_smoke_emitters.size();
+}
+void GG_SmokeShadow(const Visibility& vis, CommandList cmd)
+{
+	if (gg_smoke_emitters.empty() || !gg_smoke_map.IsValid())
+		return;
+	device->EventBegin("GG_SmokeShadow", cmd);
+	auto range = wi::profiler::BeginRangeGPU("Smoke Shadow", cmd);
+	RenderPassImage rp[] = { RenderPassImage::RenderTarget(&gg_smoke_map, RenderPassImage::LoadOp::CLEAR, RenderPassImage::StoreOp::STORE, ResourceState::SHADER_RESOURCE, ResourceState::SHADER_RESOURCE) };
+	device->RenderPassBegin(rp, arraysize(rp), cmd);
+	Viewport vp;
+	vp.width = (float)GG_SMOKE_MAP;
+	vp.height = (float)GG_SMOKE_MAP;
+	device->BindViewports(1, &vp, cmd);
+	wi::graphics::Rect scissor;
+	scissor.from_viewport(vp);
+	device->BindScissorRects(1, &scissor, cmd);
+	for (uint32_t emitterIndex : gg_smoke_emitters)
+		vis.scene->emitters[emitterIndex].GG_DrawSmokeShadow(cmd);
+	device->RenderPassEnd(cmd);
+	wi::profiler::EndRange(range);
+	device->EventEnd(cmd);
+}
+
 void UpdatePerFrameData(
 	Scene& scene,
 	const Visibility& vis,
@@ -8126,6 +8221,7 @@ void UpdatePerFrameData(
 		frameCB.gg_rooms_index = device->GetDescriptorIndex(&gg_rooms_picture.GetTexture(), SubresourceType::SRV, gg_rooms_picture.GetTextureSRGBSubresource());
 	frameCB.gg_rooms_light = std::max(0.0f, gg_rooms_light);
 	frameCB.gg_rooms_day = std::max(0.0f, gg_rooms_day);
+	GG_SmokeShadowPrepare(scene, vis, frameCB); // GG (#315)
 	frameCB.gg_rain_skymap_index = -1;
 	frameCB.gg_froxel_index = -1; // GG (#263): filled after GG_FroxelFogPrepare (GG_FroxelFogFrameCB)
 	if (gg_rain_rings_ground > 0 || gg_rain_rings_tops > 0)
@@ -22166,6 +22262,7 @@ void CreateDepthOfFieldResources(DepthOfFieldResources& res, XMUINT2 resolution)
 	device->CreateBuffer(&bufferdesc, nullptr, &res.buffer_tiles_earlyexit);
 	device->CreateBuffer(&bufferdesc, nullptr, &res.buffer_tiles_cheap);
 	device->CreateBuffer(&bufferdesc, nullptr, &res.buffer_tiles_expensive);
+
 	// GG (#314): the focus blur's focus, read by the blur's shaders by its descriptor
 	GPUBufferDesc focusdesc;
 	focusdesc.stride = sizeof(float);
@@ -22262,7 +22359,6 @@ void Postprocess_DepthOfField(
 		const uint32_t gg_index = (uint32_t)(device->GetDescriptorIndex(&res.gg_focus, SubresourceType::SRV) + 1);
 		std::memcpy(&dof_gg_focus, &gg_index, sizeof(gg_index));
 		dof_gg_scale = gg_focus->scale;
-
 		dof_gg_near = std::max(1.0f, gg_focus->nearsharp);
 	}
 	dof_cocscale = coc_scale * resolution_scale;
