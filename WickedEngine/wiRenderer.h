@@ -1254,6 +1254,18 @@ namespace wi::renderer
 		const XMFLOAT2& center,
 		float strength = 0.1f
 	);
+	// GG (#314): the focus blur (Lua SetFocusBlur): depth is where the focus is looked for (without the first person gun), scale the blur's
+	// radius in pixels a unit of inverse distance, nearsharp what all stays sharp nearer than, distance a focus given (0 finds it),
+	// ease the share of the way to it taken this frame, first the first frame of it
+	struct GGFocusBlur
+	{
+		const wi::graphics::Texture* depth = nullptr;
+		float scale = 0;
+		float nearsharp = 100;
+		float distance = 0;
+		float ease = 1;
+		bool first = false;
+	};
 	struct DepthOfFieldResources
 	{
 		wi::graphics::Texture texture_tilemax_horizontal;
@@ -1273,6 +1285,7 @@ namespace wi::renderer
 		wi::graphics::GPUBuffer buffer_tiles_expensive;
 
 		bool IsValid() const { return texture_tilemax_horizontal.IsValid(); }
+		wi::graphics::GPUBuffer gg_focus; // GG (#314): what the focus blur is focused on, kept from frame to frame
 	};
 	void CreateDepthOfFieldResources(DepthOfFieldResources& res, XMUINT2 resolution);
 	void Postprocess_DepthOfField(
@@ -1281,7 +1294,8 @@ namespace wi::renderer
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
 		float coc_scale = 10,
-		float max_coc = 18
+		float max_coc = 18,
+		const GGFocusBlur* gg_focus = nullptr
 	);
 	void Postprocess_Outline(
 		const wi::graphics::Texture& input,

@@ -22141,6 +22141,14 @@ void CreateDepthOfFieldResources(DepthOfFieldResources& res, XMUINT2 resolution)
 	device->CreateBuffer(&bufferdesc, nullptr, &res.buffer_tiles_earlyexit);
 	device->CreateBuffer(&bufferdesc, nullptr, &res.buffer_tiles_cheap);
 	device->CreateBuffer(&bufferdesc, nullptr, &res.buffer_tiles_expensive);
+	// GG (#314): the focus blur's focus, read by the blur's shaders by its descriptor
+	GPUBufferDesc focusdesc;
+	focusdesc.stride = sizeof(float);
+	focusdesc.size = focusdesc.stride;
+	focusdesc.format = Format::R32_FLOAT;
+	focusdesc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+	device->CreateBuffer(&focusdesc, nullptr, &res.gg_focus);
+	device->SetName(&res.gg_focus, "gg_focus");
 }
 void Postprocess_DepthOfField(
 	const DepthOfFieldResources& res,
@@ -22148,9 +22156,29 @@ void Postprocess_DepthOfField(
 	const Texture& output,
 	CommandList cmd,
 	float coc_scale,
-	float max_coc
+	float max_coc,
+	const GGFocusBlur* gg_focus
 )
 {
+	// GG (#314): what the picture is focused on, first
+	const bool gg_focusblur = gg_focus != nullptr && gg_focus->depth != nullptr && ggFocusCS.IsValid() && res.gg_focus.IsValid();
+	if (gg_focusblur)
+	{
+		device->EventBegin("GG_Focus", cmd);
+		PostProcess push = {};
+		push.params0.x = gg_focus->distance;
+		push.params0.y = gg_focus->nearsharp;
+		push.params0.z = gg_focus->ease;
+		push.params0.w = gg_focus->first ? 1.0f : 0.0f;
+		device->BindComputeShader(&ggFocusCS, cmd);
+		device->PushConstants(&push, sizeof(push), cmd);
+		device->BindResource(gg_focus->depth, 0, cmd);
+		device->BindUAV(&res.gg_focus, 0, cmd);
+		device->Barrier(GPUBarrier::Buffer(&res.gg_focus, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS), cmd);
+		device->Dispatch(1, 1, 1, cmd);
+		device->Barrier(GPUBarrier::Buffer(&res.gg_focus, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE), cmd);
+		device->EventEnd(cmd);
+	}
 	device->EventBegin("Postprocess_DepthOfField", cmd);
 	auto range = wi::profiler::BeginRangeGPU("Depth of Field", cmd);
 
@@ -22199,11 +22227,18 @@ void Postprocess_DepthOfField(
 	const TextureDesc& desc = output.GetDesc();
 	const float resolution_scale = float(desc.height) / 1080.0f;
 
-	PostProcess postprocess;
+	PostProcess postprocess = {};
 	postprocess.resolution.x = desc.width;
 	postprocess.resolution.y = desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
+	if (gg_focusblur)
+	{
+		const uint32_t gg_index = (uint32_t)(device->GetDescriptorIndex(&res.gg_focus, SubresourceType::SRV) + 1);
+		std::memcpy(&dof_gg_focus, &gg_index, sizeof(gg_index));
+		dof_gg_scale = gg_focus->scale;
+		dof_gg_near = std::max(1.0f, gg_focus->nearsharp);
+	}
 	dof_cocscale = coc_scale * resolution_scale;
 	dof_maxcoc = std::min(max_coc * resolution_scale, float(DEPTHOFFIELD_TILESIZE / 2));
 

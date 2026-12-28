@@ -938,10 +938,19 @@ namespace wi
 		}
 
 		// Check for depth of field allocation:
-		if (getDepthOfFieldEnabled() &&
+		// GG (#314): the focus blur eased in and out over about a fifth of a second
+		{
+			const float dt = std::min(0.1f, std::max(0.0f, scene->dt));
+			gg_focusblur_now = wi::math::Lerp(gg_focusblur_now, std::max(0.0f, gg_focusblur), 1 - std::exp(-dt * 14.0f));
+			const bool gg_camera_dof = getDepthOfFieldEnabled() && getDepthOfFieldStrength() > 0 && camera->aperture_size > 0;
+			gg_focusblur_draw = !gg_camera_dof && gg_focusblur_now > 0.01f;
+			if (gg_focusblur_draw) gg_focusblur_keep = true;
+			else gg_focusblur_first = true;
+		}
+		if ((getDepthOfFieldEnabled() &&
 			getDepthOfFieldStrength() > 0 &&
 			camera->aperture_size > 0
-			)
+			) || gg_focusblur_keep)
 		{
 			if (!depthoffieldResources.IsValid())
 			{
@@ -3860,6 +3869,30 @@ namespace wi
 					*rt_write,
 					cmd,
 					getDepthOfFieldStrength()
+				);
+
+				rt_first = nullptr;
+				std::swap(rt_read, rt_write);
+			}
+			else if (gg_focusblur_draw && depthoffieldResources.IsValid())
+			{
+				// GG (#314): its radius in pixels is a lens's, so a scope's or the binoculars' narrow view blurs as much more
+				wi::renderer::GGFocusBlur gg_focus;
+				gg_focus.depth = gg_ao_noweapons ? &gg_rtLinearDepth_noweapons : &rtLinearDepth;
+				gg_focus.scale = gg_focusblur_now * camera->Projection.m[1][1] * 0.5f * (float)rt_write->desc.height;
+				gg_focus.nearsharp = gg_focusblur_near;
+				gg_focus.distance = gg_focusblur_distance;
+				gg_focus.ease = 1 - std::exp(-std::min(0.1f, std::max(0.0f, scene->dt)) * 6.0f);
+				gg_focus.first = gg_focusblur_first;
+				gg_focusblur_first = false;
+				wi::renderer::Postprocess_DepthOfField(
+					depthoffieldResources,
+					rt_first == nullptr ? *rt_read : *rt_first,
+					*rt_write,
+					cmd,
+					10,
+					12,
+					&gg_focus
 				);
 
 				rt_first = nullptr;

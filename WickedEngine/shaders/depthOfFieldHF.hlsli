@@ -5,6 +5,16 @@ PUSHCONSTANT(postprocess, PostProcess);
 
 inline float get_coc(in float linear_depth)
 {
+	// GG (#314): the focus blur, as a lens: its size goes with how far the inverse distances are apart, so a far focus blurs only what is
+	// close, and a near one the far; the gun in hand stays sharp
+	[branch]
+	if (asuint(dof_gg_focus) != 0)
+	{
+		const float z = max(0.001, linear_depth * GetCamera().z_far);
+		const float focus = bindless_buffers_float[descriptor_index(asuint(dof_gg_focus) - 1)][0];
+		const float coc = max(0, dof_gg_scale * abs(rcp(z) - focus) - 0.5);
+		return min(dof_maxcoc, coc) * saturate(z / dof_gg_near * 2 - 2);
+	}
     return min(dof_maxcoc, dof_cocscale * GetCamera().aperture_size * pow(abs(1 - GetCamera().focal_length / max(0.001, linear_depth * GetCamera().z_far)), 2.0f));
 }
 

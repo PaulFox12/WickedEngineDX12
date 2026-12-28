@@ -177,6 +177,11 @@ static const uint MOTIONBLUR_TILESIZE = 32;
 static const uint DEPTHOFFIELD_TILESIZE = 32;
 #define dof_cocscale postprocess.params0.x
 #define dof_maxcoc postprocess.params0.y
+// GG (#314): the focus blur in place of the camera's focal length and aperture: where its focus is kept (a bindless buffer, 0 none),
+// the blur's radius in pixels a unit of inverse distance, and nearer than what all stays sharp (the gun in hand)
+#define dof_gg_focus postprocess.params1.x
+#define dof_gg_scale postprocess.params1.y
+#define dof_gg_near postprocess.params1.z
 
 enum TONEMAP_FLAGS
 {

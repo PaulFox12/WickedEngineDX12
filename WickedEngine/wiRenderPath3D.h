@@ -244,6 +244,16 @@ namespace wi
 		wi::renderer::RTShadowResources rtshadowResources;
 		wi::renderer::ScreenSpaceShadowResources screenspaceshadowResources;
 		wi::renderer::DepthOfFieldResources depthoffieldResources;
+		// GG (#314): the focus blur (Lua SetFocusBlur), the depth of field of play: the lens's radius in world units (0 none), the
+		// distance focused on (0 what stands at the middle of the picture) and nearer than what all stays sharp. The camera's own
+		// depth of field (SetDepthOfField, the pause menu) goes before it. gg_focusblur_now is eased to the lens asked for
+		float gg_focusblur = 0;
+		float gg_focusblur_distance = 0;
+		float gg_focusblur_near = 100;
+		float gg_focusblur_now = 0;
+		mutable bool gg_focusblur_first = true;
+		bool gg_focusblur_keep = false; // its textures made: kept until the renderer is resized, as aiming switches it on and off
+		bool gg_focusblur_draw = false; // this frame
 		wi::renderer::MotionBlurResources motionblurResources;
 		wi::renderer::AerialPerspectiveResources aerialperspectiveResources;
 		wi::renderer::AerialPerspectiveResources aerialperspectiveResources_reflection;
