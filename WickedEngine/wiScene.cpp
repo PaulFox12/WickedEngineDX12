@@ -375,6 +375,7 @@ namespace wi::scene
 	bool gg_occlusion_force_all = false;               // GGMAX BR-0056: harness positive control only
 	bool gg_occlusion_sc_invert_test = false;          // GGMAX BR-0056: harness predicate control only
 
+	bool Scene::gg_rt_lean = true;
 	void Scene::Update(float dt)
 	{
 		GraphicsDevice* device = wi::graphics::GetDevice();
@@ -6899,7 +6900,13 @@ namespace wi::scene
 
 				GGWrite(gg_upload_instances, instanceArrayMapped + args.jobIndex, &inst, sizeof(inst)); // memcpy whole structure into mapped pointer to avoid read from uncached memory (GG: in cached memory, written where it changes)
 
-				if (TLAS_instancesMapped != nullptr)
+				bool gg_rt_in = TLAS_instancesMapped != nullptr;
+				if (gg_rt_in && gg_rt_lean)
+				{
+					const float gg_away = wi::math::Distance(camera.Eye, object.center);
+					gg_rt_in = gg_away - object.radius < 10000 && object.radius > gg_away * 0.012f;
+				}
+				if (gg_rt_in)
 				{
 					// TLAS instance data:
 					RaytracingAccelerationStructureDesc::TopLevel::Instance instance;
@@ -7465,7 +7472,7 @@ namespace wi::scene
 			const size_t instanceIndex = objects.GetCount() + args.jobIndex;
 			GGWrite(gg_upload_instances, instanceArrayMapped + instanceIndex, &inst, sizeof(inst));
 
-			if (TLAS_instancesMapped != nullptr)
+			if (TLAS_instancesMapped != nullptr && !gg_rt_lean)
 			{
 				if (!hair.BLAS.IsValid())
 				{
@@ -7566,7 +7573,7 @@ namespace wi::scene
 			const size_t instanceIndex = objects.GetCount() + hairs.GetCount() + args.jobIndex;
 			GGWrite(gg_upload_instances, instanceArrayMapped + instanceIndex, &inst, sizeof(inst));
 
-			if (TLAS_instancesMapped != nullptr)
+			if (TLAS_instancesMapped != nullptr && !gg_rt_lean)
 			{
 				if (!emitter.BLAS.IsValid())
 				{
@@ -7790,7 +7797,7 @@ namespace wi::scene
 			const size_t instanceIndex = rainInstanceOffset;
 			GGWrite(gg_upload_instances, instanceArrayMapped + instanceIndex, &inst, sizeof(inst));
 
-			if (TLAS_instancesMapped != nullptr)
+			if (TLAS_instancesMapped != nullptr && !gg_rt_lean)
 			{
 				if (!rainEmitter.BLAS.IsValid())
 				{

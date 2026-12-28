@@ -10141,7 +10141,7 @@ void UpdateRaytracingAccelerationStructures(const Scene& scene, CommandList cmd)
 			{
 				const wi::HairParticleSystem& hair = scene.hairs[i];
 
-				if (hair.meshID != INVALID_ENTITY && hair.BLAS.IsValid())
+				if (!Scene::gg_rt_lean && hair.meshID != INVALID_ENTITY && hair.BLAS.IsValid())
 				{
 					if (hair.must_rebuild_blas)
 					{
@@ -10159,13 +10159,13 @@ void UpdateRaytracingAccelerationStructures(const Scene& scene, CommandList cmd)
 			{
 				const wi::EmittedParticleSystem& emitter = scene.emitters[i];
 
-				if (emitter.BLAS.IsValid())
+				if (!Scene::gg_rt_lean && emitter.BLAS.IsValid())
 				{
 					device->BuildRaytracingAccelerationStructure(&emitter.BLAS, cmd, nullptr);
 				}
 			}
 
-			if (scene.weather.rain_amount > 0 && scene.rainEmitter.BLAS.IsValid())
+			if (!Scene::gg_rt_lean && scene.weather.rain_amount > 0 && scene.rainEmitter.BLAS.IsValid())
 			{
 				device->BuildRaytracingAccelerationStructure(&scene.rainEmitter.BLAS, cmd, nullptr);
 			}

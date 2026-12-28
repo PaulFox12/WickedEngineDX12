@@ -263,6 +263,9 @@ namespace wi::scene
 		void* TLAS_instancesMapped = nullptr;
 		wi::GPUBVH BVH; // this is for non-hardware accelerated raytracing
 		mutable bool acceleration_structure_update_requested = false;
+		// GG (#313): the ray scene for reflections alone: no grass, no particles (their triangles were built again for every ray scene, every
+		// frame, and every ray through them read a texture a blade), and no object beyond the rays or too small to make out in one
+		static bool gg_rt_lean;
 		int gg_rt_idle_frames = 0; // GG: frames since the ray scene was last asked for
 		void SetAccelerationStructureUpdateRequested(bool value = true) { acceleration_structure_update_requested = value; }
 		bool IsAccelerationStructureUpdateRequested() const { return acceleration_structure_update_requested; }
