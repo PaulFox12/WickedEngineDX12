@@ -1835,7 +1835,7 @@ namespace wi
 			}
 			if (getMeshBlendEnabled() && visibility_main.IsMeshBlendVisible())
 			{
-				wi::renderer::PostProcess_MeshBlend_EdgeProcess(meshblendResources, cmd);
+				wi::renderer::PostProcess_MeshBlend_EdgeProcess(meshblendResources, cmd, visibility_main.gg_mesh_blend_part);
 			}
 
 			wi::profiler::EndRange(gg_range); // GGMAX 1.32
@@ -2450,7 +2450,7 @@ namespace wi
 			if (getMeshBlendEnabled() && visibility_main.IsMeshBlendVisible())
 			{
 				rp[0].loadop = RenderPassImage::LoadOp::LOAD;
-				wi::renderer::PostProcess_MeshBlend_Resolve(meshblendResources, rtMain, rp, rp_count, cmd);
+				wi::renderer::PostProcess_MeshBlend_Resolve(meshblendResources, rtMain, rp, rp_count, cmd, visibility_main.gg_mesh_blend_part);
 			}
 
 			if (wi::renderer::GetRaytracedShadowsEnabled() || wi::renderer::GetScreenSpaceShadowsEnabled())

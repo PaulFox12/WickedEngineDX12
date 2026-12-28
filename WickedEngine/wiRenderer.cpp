@@ -6604,6 +6604,43 @@ void ProcessDeferredTextureRequests(CommandList cmd)
 	deferredMIPGenLock.unlock();
 }
 
+// GG (#312): the mesh blend's passes were the whole picture's, whatever was in view (+0.7 ms for one car). Its objects near by, and the
+// part of the picture their boxes cover
+float gg_mesh_blend_distance = 2500.0f;
+static bool GG_MeshBlendPart(const CameraComponent& camera, const AABB& box, XMFLOAT4& part)
+{
+	const float reach = 40.0f; // the widest blend
+	const XMFLOAT3 low = XMFLOAT3(box._min.x - reach, box._min.y - reach, box._min.z - reach);
+	const XMFLOAT3 high = XMFLOAT3(box._max.x + reach, box._max.y + reach, box._max.z + reach);
+	const XMFLOAT3& eye = camera.Eye;
+	const float x = std::max({ low.x - eye.x, eye.x - high.x, 0.0f });
+	const float y = std::max({ low.y - eye.y, eye.y - high.y, 0.0f });
+	const float z = std::max({ low.z - eye.z, eye.z - high.z, 0.0f });
+	if (x * x + y * y + z * z > gg_mesh_blend_distance * gg_mesh_blend_distance)
+		return false;
+	part = XMFLOAT4(1, 1, 0, 0);
+	const XMMATRIX V = camera.GetView();
+	const XMMATRIX P = camera.GetProjection();
+	for (int i = 0; i < 8; ++i)
+	{
+		// from the eye before the turn: the world's floats are coarse far out
+		const XMVECTOR corner = XMVectorSet((i & 1 ? high.x : low.x) - eye.x, (i & 2 ? high.y : low.y) - eye.y, (i & 4 ? high.z : low.z) - eye.z, 0);
+		const XMVECTOR seen = XMVectorSetW(XMVector3TransformNormal(corner, V), 1);
+		if (XMVectorGetZ(seen) < 1.0f)
+		{
+			part = XMFLOAT4(0, 0, 1, 1); // it reaches past the eye
+			return true;
+		}
+		XMFLOAT3 on;
+		XMStoreFloat3(&on, XMVector3TransformCoord(seen, P));
+		part.x = std::min(part.x, on.x * 0.5f + 0.5f);
+		part.z = std::max(part.z, on.x * 0.5f + 0.5f);
+		part.y = std::min(part.y, 0.5f - on.y * 0.5f);
+		part.w = std::max(part.w, 0.5f - on.y * 0.5f);
+	}
+	part = XMFLOAT4(wi::math::saturate(part.x), wi::math::saturate(part.y), wi::math::saturate(part.z), wi::math::saturate(part.w));
+	return part.x < part.z && part.y < part.w;
+}
 void UpdateVisibility(Visibility& vis)
 {
 	// Perform parallel frustum culling and obtain closest reflector:
@@ -6837,8 +6874,13 @@ void UpdateVisibility(Visibility& vis)
 					vis.transparents_visible.store(true);
 				}
 
-				if (object.mesh_blend_required)
+				XMFLOAT4 gg_part;
+				if (object.mesh_blend_required && GG_MeshBlendPart(*vis.camera, aabb, gg_part))
 				{
+					vis.locker.lock();
+					XMFLOAT4& gg_all = vis.gg_mesh_blend_part;
+					gg_all = XMFLOAT4(std::min(gg_all.x, gg_part.x), std::min(gg_all.y, gg_part.y), std::max(gg_all.z, gg_part.z), std::max(gg_all.w, gg_part.w));
+					vis.locker.unlock();
 					vis.mesh_blend_visible.store(true);
 				}
 
@@ -26710,9 +26752,21 @@ void CreateMeshBlendResources(MeshBlendResources& res, XMUINT2 resolution)
 	device->CreateTexture(&desc, nullptr, &res.tmp, &res.expand[meshblend_final_write]); // aliased! Need to take into account the ping-ponging indices!
 	device->SetName(&res.tmp, "MeshBlend temp");
 }
+// GG (#312): the part in pixels, as far wider as the blend looks for an edge, on the first pass's 16 pixel grid
+static XMUINT4 GG_MeshBlendPixels(const XMFLOAT4& part, uint32_t width, uint32_t height)
+{
+	const float margin = meshblend_stepsizes[0] * 2;
+	XMUINT4 on;
+	on.x = uint32_t(std::max(0.0f, part.x * width - margin)) & ~15u;
+	on.y = uint32_t(std::max(0.0f, part.y * height - margin)) & ~15u;
+	on.z = std::min(width, (uint32_t(std::max(0.0f, part.z * width + margin)) + 16u) & ~15u);
+	on.w = std::min(height, (uint32_t(std::max(0.0f, part.w * height + margin)) + 16u) & ~15u);
+	return on;
+}
 void PostProcess_MeshBlend_EdgeProcess(
 	const MeshBlendResources& res,
-	CommandList cmd
+	CommandList cmd,
+	const XMFLOAT4& gg_part
 )
 {
 	device->EventBegin("PostProcess_MeshBlend_EdgeProcess", cmd);
@@ -26721,8 +26775,16 @@ void PostProcess_MeshBlend_EdgeProcess(
 	BindCommonResources(cmd);
 
 	const TextureDesc& desc = res.mask.GetDesc();
+	const XMUINT4 gg_on = GG_MeshBlendPixels(gg_part, desc.width, desc.height);
+	if (gg_on.x >= gg_on.z || gg_on.y >= gg_on.w)
+	{
+		wi::profiler::EndRange(range);
+		device->EventEnd(cmd);
+		return;
+	}
 
 	PostProcess postprocess = {};
+	postprocess.params1 = XMFLOAT4((float)gg_on.x, (float)gg_on.y, (float)gg_on.z, (float)gg_on.w);
 	postprocess.resolution.x = desc.width;
 	postprocess.resolution.y = desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
@@ -26745,8 +26807,8 @@ void PostProcess_MeshBlend_EdgeProcess(
 		device->BindUAV(&res.expand[0], 1, cmd);
 
 		device->Dispatch(
-			(desc.width + 15) / 16,
-			(desc.height + 15) / 16,
+			(gg_on.z - gg_on.x + 15) / 16,
+			(gg_on.w - gg_on.y + 15) / 16,
 			1,
 			cmd
 		);
@@ -26775,8 +26837,8 @@ void PostProcess_MeshBlend_EdgeProcess(
 			device->BindUAV(&res.expand[write], 0, cmd);
 
 			device->Dispatch(
-				(desc.width + 7) / 8,
-				(desc.height + 7) / 8,
+				(gg_on.z - gg_on.x + 7) / 8,
+				(gg_on.w - gg_on.y + 7) / 8,
 				1,
 				cmd
 			);
@@ -26806,9 +26868,13 @@ void PostProcess_MeshBlend_Resolve(
 	const Texture& output,
 	const RenderPassImage* renderpass_images,
 	uint32_t renderpass_image_count,
-	CommandList cmd
+	CommandList cmd,
+	const XMFLOAT4& gg_part
 )
 {
+	const XMUINT4 gg_on = GG_MeshBlendPixels(gg_part, output.desc.width, output.desc.height);
+	if (gg_on.x >= gg_on.z || gg_on.y >= gg_on.w)
+		return;
 	device->EventBegin("PostProcess_MeshBlend_Resolve", cmd);
 	auto range = wi::profiler::BeginRangeGPU("Mesh Blend - Resolve (Gfx)", cmd);
 
@@ -26829,7 +26895,14 @@ void PostProcess_MeshBlend_Resolve(
 		PushBarrier(GPUBarrier::Image(&res.tmp, res.tmp.desc.layout, ResourceState::COPY_DST));
 		PushBarrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::COPY_SRC));
 		FlushBarriers(cmd);
-		device->CopyResource(&res.tmp, &output, cmd);
+		Box gg_box;
+		gg_box.left = gg_on.x;
+		gg_box.top = gg_on.y;
+		gg_box.right = gg_on.z;
+		gg_box.bottom = gg_on.w;
+		gg_box.front = 0;
+		gg_box.back = 1;
+		device->CopyTexture(&res.tmp, gg_on.x, gg_on.y, 0, 0, 0, &output, 0, 0, cmd, &gg_box);
 		PushBarrier(GPUBarrier::Image(&res.tmp, ResourceState::COPY_DST, res.tmp.desc.layout));
 		PushBarrier(GPUBarrier::Image(&output, ResourceState::COPY_SRC, output.desc.layout));
 		FlushBarriers(cmd);
@@ -26849,6 +26922,8 @@ void PostProcess_MeshBlend_Resolve(
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	postprocess.params0.y = meshblend_max_distance;
 	postprocess.params0.x = meshblend_stepsizes[0] * 4;
+	postprocess.params0.z = gg_mesh_blend_distance;
+	postprocess.params1 = XMFLOAT4((float)gg_on.x, (float)gg_on.y, (float)gg_on.z, (float)gg_on.w);
 	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
 	device->BindResource(input_color, 0, cmd);
@@ -26856,7 +26931,18 @@ void PostProcess_MeshBlend_Resolve(
 	device->BindResource(&res.expand[meshblend_final_read], 2, cmd);
 
 	device->RenderPassBegin(renderpass_images, renderpass_image_count, cmd);
+	Rect gg_scissor;
+	gg_scissor.left = (int32_t)gg_on.x;
+	gg_scissor.top = (int32_t)gg_on.y;
+	gg_scissor.right = (int32_t)gg_on.z;
+	gg_scissor.bottom = (int32_t)gg_on.w;
+	device->BindScissorRects(1, &gg_scissor, cmd);
 	device->Draw(3, 0, cmd);
+	gg_scissor.left = 0;
+	gg_scissor.top = 0;
+	gg_scissor.right = (int32_t)desc.width;
+	gg_scissor.bottom = (int32_t)desc.height;
+	device->BindScissorRects(1, &gg_scissor, cmd);
 	device->RenderPassEnd(cmd);
 
 	wi::profiler::EndRange(range);

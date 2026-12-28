@@ -537,6 +537,7 @@ namespace wi::renderer
 		std::atomic_bool volumetriclight_request{ false };
 		std::atomic_bool transparents_visible{ false };
 		std::atomic_bool mesh_blend_visible{ false };
+		XMFLOAT4 gg_mesh_blend_part = XMFLOAT4(1, 1, 0, 0); // GG (#312): the part of the picture the blended objects near by cover, 0-1: left, top, right, bottom
 
 		// GGMAX: the frame's shader entities and their matrices, filled by UpdatePerFrameData and uploaded by UpdateRenderData into
 		// GPU buffers of this view's own (the frame constant buffer held them, 256 at most); mutable as both take a const view
@@ -565,6 +566,7 @@ namespace wi::renderer
 			volumetriclight_request.store(false);
 			transparents_visible.store(false);
 			mesh_blend_visible.store(false);
+			gg_mesh_blend_part = XMFLOAT4(1, 1, 0, 0);
 		}
 
 		bool IsRequestedPlanarReflections() const
@@ -1765,15 +1767,18 @@ namespace wi::renderer
 	void CreateMeshBlendResources(MeshBlendResources& res, XMUINT2 resolution);
 	void PostProcess_MeshBlend_EdgeProcess( // this part can be run on async compute, it doesn't need color buffer, only the primID
 		const MeshBlendResources& res,
-		wi::graphics::CommandList cmd
+		wi::graphics::CommandList cmd,
+		const XMFLOAT4& gg_part = XMFLOAT4(0, 0, 1, 1) // GG (#312): Visibility::gg_mesh_blend_part
 	);
 	void PostProcess_MeshBlend_Resolve( // this part can only be run on gfx queue, it will use renderpass internally (to support MSAA)
 		const MeshBlendResources& res,
 		const wi::graphics::Texture& output,
 		const wi::graphics::RenderPassImage* renderpass_images,
 		uint32_t renderpass_image_count,
-		wi::graphics::CommandList cmd
+		wi::graphics::CommandList cmd,
+		const XMFLOAT4& gg_part = XMFLOAT4(0, 0, 1, 1)
 	);
+	extern float gg_mesh_blend_distance; // GG (#312): how far from the eye objects are blended into each other, faded out over its last quarter
 	void Postprocess_Custom(
 		const wi::graphics::Shader& computeshader,
 		const wi::graphics::Texture& input,

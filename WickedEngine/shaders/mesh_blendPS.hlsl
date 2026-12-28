@@ -23,6 +23,10 @@ float4 main(float4 pos : SV_Position) : SV_Target
 	const float dist_weight = saturate(0.5 - best_dist / postprocess.params0.x);
 	if (dist_weight <= 0)
 		discard;
+	// GG (#312): the edge and what lies as far past it, inside the part made this frame
+	const float2 gg_other = (float2)pixel + best_offset * 2;
+	if (any(gg_other < postprocess.params1.xy) || any(gg_other >= postprocess.params1.zw - 1))
+		discard;
 
 	const half2 current_mask = mask[pixel];
 	const half2 edge_mask = mask[edge];
@@ -63,7 +67,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
 
 	other_color /= sum;
 	dweight /= sum;
-	const float weight = dist_weight * dweight;
+	const float weight = dist_weight * dweight * saturate((postprocess.params0.z - distance(P, camera.position)) / (postprocess.params0.z * 0.25)); // GG: faded out with distance
 	if (weight <= 0)
 		discard;
 

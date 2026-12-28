@@ -40,7 +40,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 	//	We only need center pixel for region mask, but we need a padded grid to detect edges, this allows combining both steps into a single pass
 	//	in exchange for some extra computation
 	ShaderScene scene = GetScene();
-	const int2 tile_upperleft = Gid.xy * THREADCOUNT - TILE_BORDER;
+	const uint2 gg_from = (uint2)postprocess.params1.xy; // GG (#312): only the part of the picture its objects cover
+	const int2 tile_upperleft = (int2)(Gid.xy * THREADCOUNT + gg_from) - TILE_BORDER;
 	for (uint y = GTid.y; y < TILE_SIZE; y += THREADCOUNT)
 	for (uint x = GTid.x; x < TILE_SIZE; x += THREADCOUNT)
 	{
@@ -74,6 +75,19 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 		const half mesh_blend = material.GetMeshBlend();
 		if (mesh_blend > 0)
 		{
+			// GG (#312): GameGuru's trees draw into the depth but not the primitive IDs, so a trunk before a blended rock still reads
+			// as the rock: a pixel whose depth isn't on its triangle's plane is something else, and takes no part
+			Buffer<float4> gg_positions = bindless_buffers_float4[NonUniformResourceIndex(descriptor_index(geometry.vb_pos_wind))];
+			const float4x4 gg_world = inst.transform.GetMatrix();
+			const float3 gg_p0 = mul(gg_world, float4(gg_positions[prim.i0()].xyz, 1)).xyz;
+			const float3 gg_e1 = mul(gg_world, float4(gg_positions[prim.i1()].xyz, 1)).xyz - gg_p0;
+			const float3 gg_e2 = mul(gg_world, float4(gg_positions[prim.i2()].xyz, 1)).xyz - gg_p0;
+			const float3 gg_n = cross(gg_e1, gg_e2);
+			const float gg_area = length(gg_n);
+			const float3 gg_P = reconstruct_position((pixel + 0.5) * postprocess.resolution_rcp, texture_depth[pixel], GetCamera().inverse_view_projection);
+			if (gg_area > 0.0001 && abs(dot(gg_n / gg_area, gg_P - gg_p0)) > max(3, distance(gg_P, GetCamera().position) * 0.01))
+				continue;
+
 			// 2..255: blendable region ID
 			const uint hash = (prim.instanceIndex * 73856093u) ^ (geometry.materialIndex * 19349663u);
 			const half id = half(float((hash % 254u) + 2u) / 255.0);
@@ -88,14 +102,15 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 	}
 	GroupMemoryBarrierWithGroupSync();
 
-	if (any(DTid.xy >= postprocess.resolution))
+	const uint2 gg_pixel = DTid.xy + gg_from;
+	if (any(gg_pixel >= postprocess.resolution))
 		return;
 	
 	const int2 pixel_local = TILE_BORDER + GTid.xy;
 	const half2 current = unpack_half2(cache[coord_to_cache(pixel_local)]);
 	const half current_id = current.x;
 
-	output_mask[DTid.xy] = current;
+	output_mask[gg_pixel] = current;
 
 	uint2 edge = NO_EDGE;
 	if (current_id > 0)
@@ -109,10 +124,10 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 			if (neighbor.x > 0 && neighbor.x != current_id && (current.y > 0 || neighbor.y > 0))
 			{
 				// early exit relies on the straight neighbors having priority in iteration, and diagonal neighbors after because they are farther
-				edge = clamp((int2)DTid.xy + offset, 0, (int2)postprocess.resolution - 1);
+				edge = clamp((int2)gg_pixel + offset, 0, (int2)postprocess.resolution - 1);
 				break;
 			}
 		}
 	}
-	output_edgemap[DTid.xy] = edge;
+	output_edgemap[gg_pixel] = edge;
 }

@@ -28,34 +28,37 @@ static const int2 offsets[] = {
 [numthreads(8, 8, 1)]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
-	if (any(DTid.xy >= postprocess.resolution))
+	const uint2 pixel = DTid.xy + (uint2)postprocess.params1.xy; // GG (#312): only the part of the picture its objects cover
+	if (any(pixel >= (uint2)postprocess.params1.zw))
 		return;
 
-	const half current_id = mask[DTid.xy].x;
+	const half current_id = mask[pixel].x;
 	if (current_id == 0)
 	{
-		output[DTid.xy] = NO_EDGE;
+		output[pixel] = NO_EDGE;
 		return;
 	}
 	
-	uint2 current_edge = edgemap[DTid.xy];
+	uint2 current_edge = edgemap[pixel];
 	float best_dist = FLT_MAX;
 	if (current_edge.x != NO_EDGE)
 	{
-		const float2 current_diff = (float2)DTid.xy - (float2)current_edge;
+		const float2 current_diff = (float2)pixel - (float2)current_edge;
 		best_dist = dot(current_diff, current_diff);
 	}
 
 	const int step = (int)postprocess.params0.x;
-	const int2 max_coord = (int2)postprocess.resolution - 1;
 
 	for (uint i = 0; i < arraysize(offsets); ++i)
 	{
-		const uint2 edge = edgemap[clamp((int2)DTid.xy + offsets[i] * step, 0, max_coord)];
+		const int2 at = (int2)pixel + offsets[i] * step;
+		if (any(at < (int2)postprocess.params1.xy) || any(at >= (int2)postprocess.params1.zw))
+			continue; // nothing was made there this frame
+		const uint2 edge = edgemap[at];
 		if (edge.x == NO_EDGE || all(edge == current_edge))
 			continue;
 
-		const float2 diff = (float2)DTid.xy - (float2)edge;
+		const float2 diff = (float2)pixel - (float2)edge;
 		const float dist = dot(diff, diff);
 		if (dist < best_dist)
 		{
@@ -68,5 +71,5 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		}
 	}
 
-	output[DTid.xy] = current_edge;
+	output[pixel] = current_edge;
 }
