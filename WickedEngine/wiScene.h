@@ -280,6 +280,7 @@ namespace wi::scene
 		struct GGBoneFix { XMFLOAT4 turn; XMFLOAT3 pivot; XMFLOAT3 to; };
 		wi::unordered_map<wi::ecs::Entity, GGBoneFix> gg_bone_fixes;
 		void GG_PlaceFeet();
+		uint32_t gg_rt_frame = 0; // GG: frames the ray scene was asked for
 		int gg_rt_idle_frames = 0; // GG: frames since the ray scene was last asked for
 		void SetAccelerationStructureUpdateRequested(bool value = true) { acceleration_structure_update_requested = value; }
 		bool IsAccelerationStructureUpdateRequested() const { return acceleration_structure_update_requested; }

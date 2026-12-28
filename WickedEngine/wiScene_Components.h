@@ -883,6 +883,10 @@ namespace wi::scene
 			BLAS_STATE_COMPLETE,
 		};
 		mutable BLAS_STATE BLAS_state = BLAS_STATE_NEEDS_REBUILD;
+		// GG (#313): when an object of this mesh last stood in the lean ray scene (Scene::gg_rt_frame, 0 never) and at which level of
+		// detail: only such a mesh has its structures, and a skinned one is refitted at that level alone
+		mutable uint32_t gg_rt_wanted = 0;
+		mutable uint32_t gg_rt_lod = 0;
 
 		constexpr void SetRenderable(bool value) { if (value) { _flags |= RENDERABLE; } else { _flags &= ~RENDERABLE; } }
 		constexpr void SetDoubleSided(bool value) { if (value) { _flags |= DOUBLE_SIDED; } else { _flags &= ~DOUBLE_SIDED; } }

@@ -10258,6 +10258,8 @@ void UpdateRaytracingAccelerationStructures(const Scene& scene, CommandList cmd)
 							device->BuildRaytracingAccelerationStructure(&BLAS, cmd, nullptr);
 							break;
 						case MeshComponent::BLAS_STATE_NEEDS_REFIT:
+							if (Scene::gg_rt_lean && size_t(&BLAS - mesh.BLASes.data()) != mesh.gg_rt_lod)
+								break; // GG (#313): only the level of detail its object stands in the ray scene with
 							device->BuildRaytracingAccelerationStructure(&BLAS, cmd, &BLAS);
 							break;
 						}

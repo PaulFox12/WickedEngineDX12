@@ -776,6 +776,7 @@ namespace wi::scene
 			});
 		}
 		gg_rt_idle_frames = TLAS_instancesMapped != nullptr ? 0 : std::min(gg_rt_idle_frames + 1, 100000);
+		if (TLAS_instancesMapped != nullptr) gg_rt_frame++;
 
 		// GPU subset count allocation is ready at this point:
 		geometryArraySize = geometryAllocator.load();
@@ -6154,12 +6155,14 @@ namespace wi::scene
 			}
 
 			// GG: no rays for two seconds: the models' ray tracing copies are let go
-			if (gg_rt_idle_frames > 120 && !mesh.BLASes.empty())
+			// the lean ray scene: nor does a mesh none of whose objects stood in it for two seconds keep them
+			const bool gg_rt_mesh = !gg_rt_lean || (mesh.gg_rt_wanted != 0 && gg_rt_frame - mesh.gg_rt_wanted < 120);
+			if ((gg_rt_idle_frames > 120 || !gg_rt_mesh) && !mesh.BLASes.empty())
 			{
 				mesh.BLASes.clear();
 				mesh.BLAS_state = MeshComponent::BLAS_STATE_NEEDS_REBUILD;
 			}
-			if (TLAS_instancesMapped != nullptr) // check TLAS, to know if we need to care about BLAS
+			if (TLAS_instancesMapped != nullptr && gg_rt_mesh) // check TLAS, to know if we need to care about BLAS
 			{
 				if (mesh.BLASes.empty() || !mesh.BLASes[0].IsValid())
 				{
@@ -6981,6 +6984,12 @@ namespace wi::scene
 				{
 					const float gg_away = wi::math::Distance(camera.Eye, object.center);
 					gg_rt_in = gg_away - object.radius < 10000 && object.radius > gg_away * 0.012f;
+					if (gg_rt_in)
+					{
+						mesh.gg_rt_wanted = gg_rt_frame;
+						mesh.gg_rt_lod = object.lod;
+						gg_rt_in = object.lod < mesh.BLASes.size() && mesh.BLASes[object.lod].IsValid(); // made in the next frame's mesh update
+					}
 				}
 				if (gg_rt_in)
 				{
