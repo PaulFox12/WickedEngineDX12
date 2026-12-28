@@ -20733,13 +20733,16 @@ void CreateRTReflectionResources(RTReflectionResources& res, XMUINT2 resolution,
 	device->CreateTexture(&desc, nullptr, &res.texture_temporal_variance[0]);
 	device->CreateTexture(&desc, nullptr, &res.texture_temporal_variance[1]);
 }
+bool gg_rt_screen_first = true;
+float gg_rt_mirror = 0.1f;
 void Postprocess_RTReflection(
 	const RTReflectionResources& res,
 	const Scene& scene,
 	const Texture& output,
 	CommandList cmd,
 	float range,
-	float roughnessCutoff
+	float roughnessCutoff,
+	const SSRResources* gg_seen
 )
 {
 	if (!device->CheckCapability(GraphicsDeviceCapability::RAYTRACING))
@@ -20810,6 +20813,10 @@ void Postprocess_RTReflection(
 	rtreflection_downscalefactor = (float)quality_downscalefactor(res.quality);
 	uint8_t instanceInclusionMask = raytracing_inclusion_mask_reflection;
 	std::memcpy(&postprocess.params1.x, &instanceInclusionMask, sizeof(instanceInclusionMask));
+	// GG (#313): the screen's own rays, taken where they met something
+	const bool gg_mixed = gg_seen != nullptr && gg_seen->texture_rayLengths.IsValid()
+		&& gg_seen->texture_rayLengths.desc.width == res.texture_rayLengths.desc.width && gg_seen->texture_rayLengths.desc.height == res.texture_rayLengths.desc.height;
+	postprocess.params1.w = gg_mixed ? std::max(gg_rt_mirror, 0.0001f) : 0.0f;
 
 	{
 		//device->EventBegin("RTReflection Raytrace pass", cmd);
@@ -20828,6 +20835,12 @@ void Postprocess_RTReflection(
 			&res.texture_rayLengths
 		};
 		device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
+		if (gg_mixed)
+		{
+			device->BindResource(&gg_seen->texture_rayIndirectSpecular, 0, cmd);
+			device->BindResource(&gg_seen->texture_rayDirectionPDF, 1, cmd);
+			device->BindResource(&gg_seen->texture_rayLengths, 2, cmd);
+		}
 
 		{
 			GPUBarrier barriers[] = {
@@ -21111,7 +21124,8 @@ void Postprocess_SSR(
 	const Texture& input,
 	const Texture& output,
 	CommandList cmd,
-	float roughnessCutoff
+	float roughnessCutoff,
+	bool gg_rays_only
 )
 {
 	device->EventBegin("Postprocess_SSR", cmd);
@@ -21402,6 +21416,24 @@ void Postprocess_SSR(
 		}
 
 		device->EventEnd(cmd);
+	}
+
+	if (gg_rays_only)
+	{
+		// GG (#313): the rest is the traced reflections' (Postprocess_RTReflection), what it would have written put back
+		GPUBarrier barriers[] = {
+			GPUBarrier::Image(&res.texture_resolve, ResourceState::UNORDERED_ACCESS, res.texture_resolve.desc.layout),
+			GPUBarrier::Image(&res.texture_resolve_variance, ResourceState::UNORDERED_ACCESS, res.texture_resolve_variance.desc.layout),
+			GPUBarrier::Image(&res.texture_resolve_reprojectionDepth, ResourceState::UNORDERED_ACCESS, res.texture_resolve_reprojectionDepth.desc.layout),
+			GPUBarrier::Image(&res.texture_temporal[temporal_output], ResourceState::UNORDERED_ACCESS, res.texture_temporal[temporal_output].desc.layout),
+			GPUBarrier::Image(&res.texture_temporal_variance[temporal_output], ResourceState::UNORDERED_ACCESS, res.texture_temporal_variance[temporal_output].desc.layout),
+			GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout),
+		};
+		device->Barrier(barriers, arraysize(barriers), cmd);
+		res.frame++;
+		wi::profiler::EndRange(range);
+		device->EventEnd(cmd);
+		return;
 	}
 
 	// Resolve pass:
@@ -24181,7 +24213,6 @@ void GG_CapsuleShadowPrepare(const Scene& scene, const CameraComponent& camera)
 	const XMMATRIX V = camera.GetView();
 	XMFLOAT4X4 P;
 	XMStoreFloat4x4(&P, camera.GetProjection());
-	XMFLOAT4 rect = XMFLOAT4(1, 1, 0, 0);
 	for (const GGCapsuleCharacter& character : gg_capsule_characters)
 	{
 		const uint32_t slot = gg_capsule_cb.ggcap_count;

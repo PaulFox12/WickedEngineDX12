@@ -10,8 +10,14 @@
 #include "stochasticSSRHF.hlsli"
 #include "lightingHF.hlsli"
 #include "ShaderInterop_DDGI.h"
+#include "fogHF.hlsli"
 
 PUSHCONSTANT(postprocess, PostProcess);
+
+// GG (#313): the screen's own rays (ssr_raytraceCS, postprocess.params1.w): their colour with how sure they are in alpha, their direction and length
+Texture2D<float4> gg_seen_color : register(t0);
+Texture2D<float4> gg_seen_direction : register(t1);
+Texture2D<float> gg_seen_length : register(t2);
 
 RWTexture2D<float4> output_rayIndirectSpecular : register(u0);
 RWTexture2D<float4> output_rayDirectionPDF : register(u1);
@@ -44,6 +50,22 @@ void main(uint2 DTid : SV_DispatchThreadID)
 		output_rayDirectionPDF[DTid.xy] = 0;
 		output_rayLengths[DTid.xy] = FLT_MAX;
 		return;
+	}
+
+	[branch]
+	if (postprocess.params1.w > 0)
+	{
+		// the surer a pixel's ray is, the more often it is taken; the temporal pass averages the two
+		const float4 seen = gg_seen_color[DTid.xy];
+		const bool gg_mirror = roughness < postprocess.params1.w;
+		if (!gg_mirror || seen.a > lerp(0.02, 0.9, blue_noise(DTid.xy).z))
+		{
+			// a surface that isn't a mirror has just what the screen gives it, faded as SSR fades it
+			output_rayIndirectSpecular[DTid.xy] = gg_mirror ? float4(seen.rgb, 1) : seen;
+			output_rayDirectionPDF[DTid.xy] = gg_seen_direction[DTid.xy];
+			output_rayLengths[DTid.xy] = gg_seen_length[DTid.xy];
+			return;
+		}
 	}
 
 	const float3 N = decode_oct(texture_normal[jitterPixel]);
@@ -217,6 +239,9 @@ void main(uint2 DTid : SV_DispatchThreadID)
 			ApplyLighting(surface, lighting, color);
 			payload.data.xyz += color.rgb;
 		}
+		// GG (#313): the fog in front of what the ray met, as everything seen without a mirror has it
+		const half4 fog = GetFog(q.CommittedRayT(), q.WorldRayOrigin(), q.WorldRayDirection());
+		payload.data.xyz = lerp(payload.data.xyz, fog.rgb, fog.a);
 		payload.data.w = q.CommittedRayT();
 	}
 

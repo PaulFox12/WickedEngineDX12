@@ -240,6 +240,7 @@ namespace wi
 		wi::renderer::RTDiffuseResources rtdiffuseResources;
 		wi::renderer::RTReflectionResources rtreflectionResources;
 		wi::renderer::SSRResources ssrResources;
+		wi::renderer::SSRResources gg_rt_ssrResources; // GG (#313): the screen's rays, for the traced reflections
 		wi::renderer::SSGIResources ssgiResources;
 		wi::renderer::RTShadowResources rtshadowResources;
 		wi::renderer::ScreenSpaceShadowResources screenspaceshadowResources;

@@ -2228,13 +2228,18 @@ namespace wi
 			}
 			if (getRaytracedReflectionEnabled())
 			{
+				// GG (#313): the screen's own rays first
+				const bool gg_seen = wi::renderer::gg_rt_screen_first && rtSceneCopy.IsValid() && gg_rt_ssrResources.texture_rayLengths.IsValid();
+				if (gg_seen)
+					wi::renderer::Postprocess_SSR(gg_rt_ssrResources, rtSceneCopy, rtSSR, cmd, getReflectionRoughnessCutoff(), true);
 				wi::renderer::Postprocess_RTReflection(
 					rtreflectionResources,
 					*scene,
 					rtSSR,
 					cmd,
 					getRaytracedReflectionsRange(),
-					getReflectionRoughnessCutoff()
+					getReflectionRoughnessCutoff(),
+					gg_seen ? &gg_rt_ssrResources : nullptr
 				);
 			}
 			if (getRaytracedDiffuseEnabled())
@@ -4489,10 +4494,12 @@ namespace wi
 			device->SetName(&rtSSR, "rtSSR");
 
 			wi::renderer::CreateRTReflectionResources(rtreflectionResources, internalResolution, raytracedReflectionsQuality);
+			wi::renderer::CreateSSRResources(gg_rt_ssrResources, internalResolution, raytracedReflectionsQuality); // GG (#313)
 		}
 		else
 		{
 			rtreflectionResources = {};
+			gg_rt_ssrResources = {};
 		}
 	}
 	void RenderPath3D::setRaytracedDiffuseEnabled(bool value)

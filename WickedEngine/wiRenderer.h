@@ -1181,8 +1181,15 @@ namespace wi::renderer
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
 		float range = 1000.0f,
-		float roughnessCutoff = 0.5f
+		float roughnessCutoff = 0.5f,
+		const struct SSRResources* gg_seen = nullptr
 	);
+	// GG (#313): gg_seen, the screen's own rays traced first (Postprocess_SSR's gg_rays_only, at the same quality): a pixel whose ray meets what
+	// is on screen takes that, GameGuru's trees too, which are in no ray tracing scene, and only the rest are traced. false as before
+	extern bool gg_rt_screen_first;
+	// GG (#313): of those, only surfaces smoother than this are traced (a puddle is 0.02, the wet road and wet roofs 0.18 and more); a rougher
+	// one keeps the screen's own reflection alone. 1 traces every surface under the roughness cutoff
+	extern float gg_rt_mirror;
 	struct SSRResources
 	{
 		mutable int frame = 0;
@@ -1209,7 +1216,8 @@ namespace wi::renderer
 		const wi::graphics::Texture& input,
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
-		float roughnessCutoff = 0.6f
+		float roughnessCutoff = 0.6f,
+		bool gg_rays_only = false
 	);
 	struct RTShadowResources
 	{
