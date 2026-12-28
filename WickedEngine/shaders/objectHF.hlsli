@@ -1236,8 +1236,9 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	if (material.IsGGRooms() && GetFrame().gg_rooms_index >= 0)
 	{
 		const float3 gg_ray = normalize(GetCamera().frustum_corners.screen_to_farplane(ScreenCoord) - GetCamera().position);
-		GGRoom gg_in = gg_room(dist * abs(dot(surface.V, surface.facenormal)), meshinstance.transform.GetMatrix()._m03_m13_m23,
-			surface.facenormal, gg_ray, uvsets.zw, uvsets.xy, -0.5);
+		// (the eye's own distance: dist is from the near plane)
+		GGRoom gg_in = gg_room(GetMesh().gg_vb_rooms, uvsets.z, surface.P, abs(dot(GetCamera().position - surface.P, surface.facenormal)),
+			surface.facenormal, gg_ray, meshinstance.transformRaw.GetMatrix(), uvsets.xy, -0.5);
 		gg_in.blend *= saturate(surface.baseColor.a); // a frame or a curtain painted on the glass stays
 		surface.baseColor.rgb = lerp(surface.baseColor.rgb, lerp(surface.baseColor.rgb * 0.25, gg_in.colour * gg_in.day, 0.8) * GetFrame().gg_rooms_day, gg_in.blend);
 		surface.emissiveColor = lerp(surface.emissiveColor, surface.emissiveColor * gg_in.colour * gg_in.light * GetFrame().gg_rooms_light, gg_in.blend);

@@ -1,19 +1,18 @@
 #ifndef WI_GG_ROOMS_HF
 #define WI_GG_ROOMS_HF
 
-// GG: rooms behind the windows (#310; MaterialComponent::GG_ROOMS, a mesh whose DBO holds a sixth set of texture coordinates). A
-// pane's second coordinates run over the whole room it belongs to: the fraction of u across it from its left end as seen from the
-// street the pane faces, v up it from the floor, u's whole part the room's number (0 to 15), u under 0 no room. The whole parts of its
-// first (the windows' own picture, which wraps) say which room it is:
-//   u's  how far the room goes in from this pane in steps of 16 units (0 the picture's own depth)
-//   v's  T + 64 S: T the room's picture, its row + 1 (0 by the pane's kind), S the wall of the room the pane is in, 0 its front,
-//        1 its left, 2 its right, so a corner room is one room from both its streets
-// (not in the second: the room's size is taken from how fast those run, too fine for a float with a large whole part.)
-// The view is followed in through the pane to the wall, floor or ceiling it meets, and that is looked up in FrameCB gg_rooms_index's
-// picture: a room a row, its left wall, right wall, ceiling, floor, back wall and front wall (from the inside) across, the front wall's
-// alpha the room's depth / 2048 (1 the engine's own). The pane's kind is its row of the 16 in the windows' own pictures, and counts
-// only while the pane names no picture itself. The windows' own colour picture's alpha is how bare the glass is: 0 a painted frame or
-// curtain, which stays. Nothing here is geometry: it costs a pixel of a lit window three texture reads.
+// GG: rooms behind the windows (#310; MaterialComponent::GG_ROOMS). A room is a box in the building's own space, kept with its mesh
+// (GeometrySubresource gg_vb_rooms, made by GGWindowRooms.h from what the building's DBO holds), three float4 each:
+//   its front left floor corner as seen from its street x, y, z; its picture's row + 1 (0 by the pane's kind)
+//   the way along its front wall to the right x, z; how wide; how deep (0 the picture's own depth)
+//   how high; how far its left and its right wall lean over a unit of depth (0 square to the front); its number, 0 to 15
+// A pane's second coordinates only name its room, (number of the box + 0.5) / 4096, box 0 none: where the eye's ray meets the pane says
+// the rest, so a room is the same one from every window that looks into it, whichever way that window faces, and the wall between two
+// rooms one wall from both. The ray is followed in to the wall, floor or ceiling it meets, and that is looked up in FrameCB
+// gg_rooms_index's picture: a room a row, its left wall, right wall, ceiling, floor, back wall and front wall (from the inside) across,
+// the front wall's alpha the room's depth / 2048 (1 the engine's own). The pane's kind is its row of the 16 in the windows' own
+// pictures, and counts only while the room names no picture itself. The windows' own colour picture's alpha is how bare the glass is:
+// 0 a painted frame or curtain, which stays. Nothing here is geometry: it costs a pixel of a lit window three texture reads.
 
 struct GGRoom
 {
@@ -45,76 +44,74 @@ int gg_room_picture(in uint kind, in uint chance)
 	}
 }
 
-// away the eye's distance to the pane's plane, origin the building's place, N out of the wall, dir the eye's own ray (from the
-// view's corners: the world's floats are too coarse for its slope across a pixel), room the second coordinates, kind the window's
-// place in the windows' picture
-GGRoom gg_room(in float away, in float3 origin, in float3 N, in float3 dir_world, in float2 room, in float2 kind_uv, in float bias)
+// table the mesh's rooms, room the pane's second coordinates, P where the pane is seen, away the eye's distance to the pane's plane,
+// N out of the wall, dir_world the eye's own ray (from the view's corners: the world's floats are too coarse for its slope across a
+// pixel), world the building's place, kind_uv the window's place in the windows' picture
+GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float3 N, in float3 dir_world, in float4x4 world, in float2 kind_uv, in float bias)
 {
 	GGRoom r = (GGRoom)0;
-	const uint gg_code = (uint)max(0, floor(kind_uv.y));
-	const uint gg_type = gg_code & 63u, gg_side = min(gg_code >> 6u, 2u);
-	const float gg_deep = max(0, floor(kind_uv.x)) * 16.0;
-	const float gg_high = saturate(room.y);
-	const float2 droom_x = ddx_coarse(room), droom_y = ddy_coarse(room);
-	const float3 V = -dir_world;
-	const float3 pane = dir_world / min(-0.0001, dot(dir_world, N)) * -1;	// where the ray meets the pane, for a plane 1 away
-	const float3 dlocal_x = ddx_coarse(pane) * away, dlocal_y = ddy_coarse(pane) * away;
+	const float facing = -dot(dir_world, N);
+	const float3 pane = dir_world / max(0.0001, facing);	// where the ray meets the pane, for a plane 1 away
+	const float3 step_x = ddx_coarse(pane) * away, step_y = ddy_coarse(pane) * away;
+	const uint id = (uint)max(0, room * 4096.0);
+	if (table < 0 || id == 0 || facing < 0.02 || abs(N.y) > 0.5)
+		return r;
+	Buffer<float4> gg_table = bindless_buffers_float4[descriptor_index(table)];
+	const float4 a = gg_table[id * 3], b = gg_table[id * 3 + 1], c = gg_table[id * 3 + 2];
+
+	const float3 origin = world._m03_m13_m23;
 	const uint kind = (uint)clamp(frac(kind_uv.y) * 16, 0, 15);
-	const uint number = (uint)max(0, floor(room.x));
-	const uint chance = (number * 7u + (uint)abs(round(origin.x * 0.25)) * 3u + (uint)abs(round(origin.z * 0.25)) * 5u) & 15u;
-	int picture = gg_room_picture(kind, chance);
+	const uint chance = ((uint)c.w * 7u + (uint)abs(round(origin.x * 0.25)) * 3u + (uint)abs(round(origin.z * 0.25)) * 5u) & 15u;
 	Texture2D gg_rooms = bindless_textures[descriptor_index(GetFrame().gg_rooms_index)];
 	float2 gg_dim;
 	gg_rooms.GetDimensions(gg_dim.x, gg_dim.y);
 	const float gg_rows = max(1, floor(gg_dim.y * 6 / gg_dim.x + 0.5));
-	if (gg_type > 0)
-		picture = min(gg_type - 1, (uint)gg_rows - 1);
-	const float facing = dot(V, N);
-	if (room.x < 0 || picture < 0 || facing < 0.02 || abs(N.y) > 0.5)
+	int picture = gg_room_picture(kind, chance);
+	if (a.w > 0)
+		picture = min((uint)a.w - 1, (uint)gg_rows - 1);
+	if (picture < 0)
 		return r;
 
-	// the wall's own right (as seen from the street) and up, and the room's size from how fast its coordinates run along them
-	const float3 right = normalize(cross(float3(0, 1, 0), -N));
-	const float3 up = cross(-N, right);
-	const float2 across = float2(dot(dlocal_x, right), dot(dlocal_y, right));
-	const float2 high = float2(dot(dlocal_x, up), dot(dlocal_y, up));
-	const float2 du = float2(droom_x.x, droom_y.x), dv = float2(droom_x.y, droom_y.y);
-	const float texel = sqrt(max(dot(across, across), dot(high, high)));	// units a pixel
-	if (dot(du, du) <= 0 || dot(dv, dv) <= 0)
-		return r;
+	// into the building's own space, and there into the room's: x along its front wall, y up, z in
+	const float3x3 turn = (float3x3)world;
+	const float3 scale2 = max(1e-8, float3(dot(turn._m00_m10_m20, turn._m00_m10_m20), dot(turn._m01_m11_m21, turn._m01_m11_m21), dot(turn._m02_m12_m22, turn._m02_m12_m22)));
+	const float3 here = mul(P - origin, turn) / scale2 - a.xyz, ray = mul(dir_world, turn) / scale2, out_of = mul(N, turn) / scale2;
+	const float2 along = b.xy, in_to = float2(-b.y, b.x);
+	const float3 at = float3(dot(here.xz, along), here.y, dot(here.xz, in_to));
+	const float3 dir = float3(dot(ray.xz, along), ray.y, dot(ray.xz, in_to));
 	const float gg_own = gg_rooms.SampleLevel(sampler_point_clamp, float2(5.5 / 6, (picture + 0.5) / gg_rows), 0).a;
-	const float gg_in = gg_deep > 0 ? gg_deep : gg_own < 0.995 ? max(40, gg_own * 2048) : picture == 7 ? 280 : picture == 6 ? 220 : 160 + 12 * (chance & 3);
-	const float gg_wide = clamp(sqrt(dot(across, across) / dot(du, du)), 40, 2400);
-	const float3 size = float3(gg_side == 0 ? gg_wide : gg_in, clamp(sqrt(dot(high, high) / dot(dv, dv)), 60, 800), gg_side == 0 ? gg_in : gg_wide);
-	r.blend = saturate((size.y / max(texel, 0.0001) - 10) / 20);	// a storey under 10 pixels high as before, from 30 all of it
+	const float deep = b.w > 0 ? b.w : gg_own < 0.995 ? max(40, gg_own * 2048) : picture == 7 ? 280 : picture == 6 ? 220 : 160 + 12 * (chance & 3);
+	const float3 size = float3(max(1, b.z), max(1, c.x), deep);
+	const float texel = sqrt(max(dot(step_x, step_x), dot(step_y, step_y)));	// units a pixel
+	r.blend = saturate((size.y * sqrt(scale2.y) / max(texel, 0.0001) - 10) / 20);	// a storey under 10 pixels high as before, from 30 all of it
 	if (r.blend <= 0)
 		return r;
 
-	// from the pane into the room, in the room's own measure: x across, y up, z in
+	// how far to each side of the room, along the ray: the side walls may lean
+	const float left_in = dir.x - c.y * dir.z, right_in = dir.x - c.z * dir.z;
+	const float t_left = left_in < -1e-5 ? max(0, at.x - c.y * at.z) / -left_in : 1e9;
+	const float t_right = right_in > 1e-5 ? max(0, size.x + c.z * at.z - at.x) / right_in : 1e9;
+	const float t_x = min(t_left, t_right);
+	const float t_y = dir.y > 1e-5 ? max(0, size.y - at.y) / dir.y : dir.y < -1e-5 ? max(0, at.y) / -dir.y : 1e9;
+	const float t_z = dir.z > 1e-5 ? max(0, size.z - at.z) / dir.z : dir.z < -1e-5 ? max(0, at.z) / -dir.z : 1e9;
+	const float hit = min(t_x, min(t_y, t_z));
+	const float3 met = at + dir * hit;
 	const bool flip = (chance & 2) != 0;		// every other room the other way round
-	const float gg_along = frac(room.x);
-	const float gg_right = dot(-V, right);
-	float3 at, dir;
-	if (gg_side == 0)		{ at = float3(gg_along, gg_high, 0); dir = float3(gg_right, dot(-V, up), facing); }
-	else if (gg_side == 1)	{ at = float3(0, gg_high, 1 - gg_along); dir = float3(facing, dot(-V, up), -gg_right); }
-	else					{ at = float3(1, gg_high, gg_along); dir = float3(-facing, dot(-V, up), gg_right); }
-	dir /= size;
-	if (flip) { at.x = 1 - at.x; dir.x = -dir.x; }
-	const float3 ends = float3(dir.x > 0 ? 1 - at.x : -at.x, dir.y > 0 ? 1 - at.y : -at.y, dir.z > 0 ? 1 - at.z : -at.z);
-	const float3 t = float3(abs(dir.x) < 1e-7 ? 1e9 : ends.x / dir.x, abs(dir.y) < 1e-7 ? 1e9 : ends.y / dir.y, abs(dir.z) < 1e-7 ? 1e9 : ends.z / dir.z);
-	const float hit = min(t.x, min(t.y, t.z));
-	const float3 p = saturate(at + dir * hit);
+	float3 p = float3((met.x - c.y * met.z) / max(1, size.x + (c.z - c.y) * met.z), met.y / size.y, met.z / size.z);
+	p = saturate(p);
+	if (flip)
+		p.x = 1 - p.x;
 	float2 uv;
 	int side;
 	float3 n;
-	if (t.z <= t.x && t.z <= t.y)
+	if (t_z <= t_x && t_z <= t_y)
 	{
 		if (dir.z > 0)				{ side = 4; uv = float2(p.x, 1 - p.y); n = float3(0, 0, -1); }
 		else						{ side = 5; uv = float2(1 - p.x, 1 - p.y); n = float3(0, 0, 1); }
 	}
-	else if (t.x <= t.y)
+	else if (t_x <= t_y)
 	{
-		if (dir.x < 0)				{ side = 0; uv = float2(p.z, 1 - p.y); n = float3(1, 0, 0); }
+		if ((t_left < t_right) != flip)	{ side = 0; uv = float2(p.z, 1 - p.y); n = float3(1, 0, 0); }
 		else						{ side = 1; uv = float2(1 - p.z, 1 - p.y); n = float3(-1, 0, 0); }
 	}
 	else if (dir.y > 0)				{ side = 2; uv = float2(p.x, p.z); n = float3(0, -1, 0); }
@@ -133,7 +130,8 @@ GGRoom gg_room(in float away, in float3 origin, in float3 N, in float3 dir_world
 	const float d2 = dot(tolamp, tolamp);
 	const float reach = size.y * size.y;
 	r.light = 0.45 + 1.1 * (side == 2 ? 0.45 : saturate(dot(n, tolamp) / sqrt(max(d2, 1)))) * reach / (d2 + 0.35 * reach);
-	r.day = 0.5 / (1 + 4 * (gg_side == 0 ? p.z : abs(p.x - at.x)));
+	const float2 from = normalize(float2(dot(out_of.xz, along), dot(out_of.xz, in_to)));
+	r.day = 0.5 / (1 + 4 * saturate(-dot(met.xz - at.xz, from) / max(1, abs(from.x) * size.x + abs(from.y) * size.z)));
 	return r;
 }
 
