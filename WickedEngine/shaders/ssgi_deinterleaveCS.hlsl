@@ -29,14 +29,19 @@ groupshared uint shared_colors[256];
 // GG: a normal worked out from the depth buffer (oct-encoded, world space, facing the camera), for when the surface pass
 // that writes texture_normal is skipped (wi::renderer::gg_ssgi_depth_normals, push params1.w): each side's step taken from
 // the neighbour nearer in depth, so an edge doesn't bend it
+// params0.x 1: the first person gun left out, its pixels the scene behind them, giving no light (gg_depth_noweapon, globals.hlsli)
+float gg_scene_depth(uint2 p)
+{
+	return gg_depth_noweapon(p, postprocess.params0.x > 0);
+}
 float2 gg_depth_normal(uint2 p, uint2 dim, float2 dim_rcp)
 {
 	const uint2 last = dim - 1;
-	const float z = texture_depth[min(p, last)];
-	const float zr = texture_depth[min(p + uint2(1, 0), last)];
-	const float zl = texture_depth[uint2(p.x > 0 ? p.x - 1 : 0, min(p.y, last.y))];
-	const float zd = texture_depth[min(p + uint2(0, 1), last)];
-	const float zu = texture_depth[uint2(min(p.x, last.x), p.y > 0 ? p.y - 1 : 0)];
+	const float z = gg_scene_depth(min(p, last));
+	const float zr = gg_scene_depth(min(p + uint2(1, 0), last));
+	const float zl = gg_scene_depth(uint2(p.x > 0 ? p.x - 1 : 0, min(p.y, last.y)));
+	const float zd = gg_scene_depth(min(p + uint2(0, 1), last));
+	const float zu = gg_scene_depth(uint2(min(p.x, last.x), p.y > 0 ? p.y - 1 : 0));
 	const float2 uv = (float2(p) + 0.5) * dim_rcp;
 	const float3 P = reconstruct_position(uv, z);
 	const float3 dx = abs(zr - z) < abs(zl - z) ? reconstruct_position(uv + float2(dim_rcp.x, 0), zr) - P : P - reconstruct_position(uv - float2(dim_rcp.x, 0), zl);
@@ -53,7 +58,7 @@ float2 gg_surface_normal(uint2 p, uint2 dim, float2 dim_rcp)
 {
 	const float2 n = texture_normal[min(p, dim - 1)];
 	[branch]
-	if (all(n == 0))
+	if (all(n == 0) || (postprocess.params0.x > 0 && gg_is_weapon(min(p, dim - 1), texture_depth[min(p, dim - 1)])))
 		return gg_depth_normal(p, dim, dim_rcp);
 	return n;
 }
@@ -67,10 +72,10 @@ void main(uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex, uint3 GTid : 
 
     uint2 startST = Gid.xy << 4 | GTid.xy;
     uint destIdx = GTid.y << 4 | GTid.x;
-    shared_depths[destIdx + 0] = texture_depth[min(startST | uint2(0, 0), dim - 1)];
-    shared_depths[destIdx + 8] = texture_depth[min(startST | uint2(8, 0), dim - 1)];
-    shared_depths[destIdx + 128] = texture_depth[min(startST | uint2(0, 8), dim - 1)];
-    shared_depths[destIdx + 136] = texture_depth[min(startST | uint2(8, 8), dim - 1)];
+    shared_depths[destIdx + 0] = gg_scene_depth(min(startST | uint2(0, 0), dim - 1));
+    shared_depths[destIdx + 8] = gg_scene_depth(min(startST | uint2(8, 0), dim - 1));
+    shared_depths[destIdx + 128] = gg_scene_depth(min(startST | uint2(0, 8), dim - 1));
+    shared_depths[destIdx + 136] = gg_scene_depth(min(startST | uint2(8, 8), dim - 1));
 
 	[branch]
 	if (postprocess.params1.w > 0)
@@ -106,6 +111,19 @@ void main(uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex, uint3 GTid : 
     shared_colors[destIdx + 128]	= Pack_R11G11B10_FLOAT(clamp(texture_input.SampleLevel(sampler_linear_clamp, prevUV2, 0), 0, postprocess.params1.z));
     shared_colors[destIdx + 136]	= Pack_R11G11B10_FLOAT(clamp(texture_input.SampleLevel(sampler_linear_clamp, prevUV3, 0), 0, postprocess.params1.z));
 	
+	[branch]
+	if (postprocess.params0.x > 0)
+	{
+		if (gg_is_weapon(min(startST | uint2(0, 0), dim - 1), texture_depth[min(startST | uint2(0, 0), dim - 1)]))
+			shared_colors[destIdx + 0] = 0;
+		if (gg_is_weapon(min(startST | uint2(8, 0), dim - 1), texture_depth[min(startST | uint2(8, 0), dim - 1)]))
+			shared_colors[destIdx + 8] = 0;
+		if (gg_is_weapon(min(startST | uint2(0, 8), dim - 1), texture_depth[min(startST | uint2(0, 8), dim - 1)]))
+			shared_colors[destIdx + 128] = 0;
+		if (gg_is_weapon(min(startST | uint2(8, 8), dim - 1), texture_depth[min(startST | uint2(8, 8), dim - 1)]))
+			shared_colors[destIdx + 136] = 0;
+	}
+
     GroupMemoryBarrierWithGroupSync();
 
     uint ldsIndex = (GTid.x << 1) | (GTid.y << 5);

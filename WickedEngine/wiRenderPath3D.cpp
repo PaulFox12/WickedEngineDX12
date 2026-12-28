@@ -1198,8 +1198,8 @@ namespace wi
 		// (the stamp drawn after the IDs are copied); single sample only, as the copy and its resolve are
 		{
 			const uint32_t stamps = wi::renderer::gg_weapon_stamps.exchange(0, std::memory_order_relaxed);
-			gg_ao_noweapons = wi::renderer::gg_ao_noweapon_depth != 0 && wi::renderer::gg_weapon_forcedepth && getAOEnabled()
-				&& getAO() != AO_DISABLED && stamps > 0 && rtPrimitiveID_render.IsValid() && rtPrimitiveID_render.desc.sample_count == 1
+			gg_ao_noweapons = wi::renderer::gg_ao_noweapon_depth != 0 && wi::renderer::gg_weapon_forcedepth
+				&& ((getAOEnabled() && getAO() != AO_DISABLED) || (getSSGIEnabled() && (wi::renderer::gg_noweapon_passes & 1))) && stamps > 0 && rtPrimitiveID_render.IsValid() && rtPrimitiveID_render.desc.sample_count == 1
 				&& rtCustomDepth.IsValid();
 			if (gg_ao_noweapons && !gg_rtPrimitiveID_noweapons.IsValid())
 			{
@@ -1793,7 +1793,18 @@ namespace wi
 
 			RenderSSR(cmd);
 
-			RenderSSGI(cmd);
+			// GG: the bounced light leaves the gun out too: its light and the arms' lit a band of the wall close behind them
+			if (gg_ao_noweapons && getSSGIEnabled() && (wi::renderer::gg_noweapon_passes & 1))
+			{
+				wi::renderer::GG_BindCameraCB_LinearDepth(*camera, camera_previous, camera_reflection,
+					device->GetDescriptorIndex(&gg_rtLinearDepth_noweapons, SubresourceType::SRV), cmd);
+				RenderSSGI(cmd);
+				wi::renderer::BindCameraCB(*camera, camera_previous, camera_reflection, cmd);
+			}
+			else
+			{
+				RenderSSGI(cmd);
+			}
 
 			// GG (#309): the sun's contact shadows by our own pass; the ray traced shadows, when on, hold them already
 			if (wi::renderer::GetScreenSpaceShadowsEnabled() && !wi::renderer::GetRaytracedShadowsEnabled())
@@ -2751,7 +2762,10 @@ namespace wi
 				break;
 			}
 			// GG: the AO multiplied by the share of the sky seen past the buildings and hills round each pixel (#284)
-			wi::renderer::GG_SkyVisibility(rtAO, rtLinearDepth, cmd);
+			{
+				const bool ggNoWeapon = gg_ao_noweapons && (wi::renderer::gg_noweapon_passes & 2) != 0;
+				wi::renderer::GG_SkyVisibility(rtAO, ggNoWeapon ? gg_rtLinearDepth_noweapons : rtLinearDepth, cmd, ggNoWeapon);
+			}
 			wi::renderer::GG_CapsuleShadow(rtAO, cmd); // GG: and by the characters' soft shadows (#311)
 			// GG: this frame's AO averaged with the last's into the texture the lighting reads (PreRender chose it)
 			if (gg_aoTemporalThisFrame)
@@ -2791,7 +2805,8 @@ namespace wi
 				getSSGILightThreshold(),
 				getSSGIStrength(),
 				getSSGISkyLight(),
-				getSSGILightCap()
+				getSSGILightCap(),
+				gg_ao_noweapons && (wi::renderer::gg_noweapon_passes & 1) != 0
 			);
 		}
 	}

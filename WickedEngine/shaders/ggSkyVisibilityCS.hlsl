@@ -59,7 +59,8 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	const uint2 last = dim - 1;
 	// the full resolution pixel in this one's middle
 	const uint2 p = min(uint2((DTid.xy + 0.5) * ggsky_resolution_rcp * dim), last);
-	const float z = texture_depth[p];
+	const bool noweapon = ggsky_noweapon != 0;
+	const float z = gg_depth_noweapon(p, noweapon);
 	if (z <= 0)
 	{
 		output[DTid.xy] = 1; // the sky itself
@@ -68,10 +69,10 @@ void main(uint3 DTid : SV_DispatchThreadID)
 
 	// the point and its normal from the depth buffer (as ssgi_deinterleaveCS's gg_depth_normal: each side's step taken from the
 	// neighbour nearer in depth, so an edge doesn't bend it)
-	const float zr = texture_depth[min(p + uint2(1, 0), last)];
-	const float zl = texture_depth[uint2(p.x > 0 ? p.x - 1 : 0, p.y)];
-	const float zd = texture_depth[min(p + uint2(0, 1), last)];
-	const float zu = texture_depth[uint2(p.x, p.y > 0 ? p.y - 1 : 0)];
+	const float zr = gg_depth_noweapon(min(p + uint2(1, 0), last), noweapon);
+	const float zl = gg_depth_noweapon(uint2(p.x > 0 ? p.x - 1 : 0, p.y), noweapon);
+	const float zd = gg_depth_noweapon(min(p + uint2(0, 1), last), noweapon);
+	const float zu = gg_depth_noweapon(uint2(p.x, p.y > 0 ? p.y - 1 : 0), noweapon);
 	const float2 uv = (float2(p) + 0.5) * dim_rcp;
 	const float3 P = reconstruct_position(uv, z);
 	const float3 dx = abs(zr - z) < abs(zl - z) ? reconstruct_position(uv + float2(dim_rcp.x, 0), zr) - P : P - reconstruct_position(uv - float2(dim_rcp.x, 0), zl);

@@ -243,6 +243,8 @@ CBUFFER(GGSkyVisCB, CBSLOT_MSAO)
 	int ggsky_half_index;
 	int ggsky_debug; // 1: the apply pass writes the share seen in place of the AO
 	float ggsky_trees; // the tree crowns' weight, 0 when the map has no crowns' channel (#291)
+	int ggsky_noweapon; // 1 the march leaves the first person gun out (gg_depth_noweapon)
+	int3 ggsky_padding;
 };
 
 

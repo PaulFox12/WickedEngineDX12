@@ -214,6 +214,7 @@ namespace wi::renderer
 	// SET_AONOWEAPON. The weapon depth stamps drawn in prepasses since the render path last read them, and the frames whose AO
 	// read the depth without the weapon
 	extern int gg_ao_noweapon_depth;
+	extern int gg_noweapon_passes; // the other passes that read it: 1 the bounced light (SSGI), 2 the sky visibility
 	extern std::atomic<uint32_t> gg_weapon_stamps;
 	extern std::atomic<uint32_t> gg_ao_noweapon_frames;
 	// GGMAX BR-0061: true = skip the first-person weapon set in every pass - the game mirrors its bHideWeapons
@@ -1161,8 +1162,9 @@ namespace wi::renderer
 		float lightThreshold = 1,	// GG: only pixels brighter than this give light (stock 1: lights only)
 		float strength = 1,			// GG: the result scaled
 		bool skyLight = true,		// GG: whether the sky on screen gives light (stock: yes; its light is in the ambient already)
-		float lightCap = 1000		// GG: the brightest light a pixel gives (stock 1000); the GI reads the frame before, its own bounce in it, so a
+		float lightCap = 1000,		// GG: the brightest light a pixel gives (stock 1000); the GI reads the frame before, its own bounce in it, so a
 								// strength over 1 with lamp-bright pixels ran away into a white haze
+		bool noWeapon = false		// GG: the first person gun left out (its pixels the scene behind them, giving no light)
 	);
 	struct RTReflectionResources
 	{
@@ -1567,7 +1569,7 @@ namespace wi::renderer
 	// for the water's cover (gg_ocean_cover)
 	int GG_SkyMap_Descriptor(XMFLOAT4* at, XMFLOAT4* height);
 	// GG: the share of the sky seen worked out at half resolution and multiplied into the AO (after it, before its temporal pass)
-	void GG_SkyVisibility(const wi::graphics::Texture& ao, const wi::graphics::Texture& lineardepth, wi::graphics::CommandList cmd);
+	void GG_SkyVisibility(const wi::graphics::Texture& ao, const wi::graphics::Texture& lineardepth, wi::graphics::CommandList cmd, bool noWeapon = false);
 	void GG_LightView_Screen(const wi::graphics::Texture& output, const wi::graphics::Texture* ao, const wi::graphics::Texture* ssgi, const wi::graphics::Texture* ssr, wi::graphics::CommandList cmd);
 	void GG_TemporalFilter(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, float share, wi::graphics::CommandList cmd); // GG: and that composite averaged over frames on the upscaled picture // GG: the after-FSR composite weighted by depth (false: a plain blend, steady under the jitter) // GG: with FSR, the volumetric lights and light shafts added to its output, outside its history // GG: FSR's opaque-only copy taken after the volumetric lights and light shafts // GG: the shafts' composite: a sample kept within this share of the pixel's depth (0: Wicked's one unit)
 	void GG_VolumetricTemporal(const wi::graphics::Texture& current, const wi::graphics::Texture& history, const wi::graphics::Texture& output, bool historyValid, wi::graphics::CommandList cmd);

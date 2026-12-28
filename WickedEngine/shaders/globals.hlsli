@@ -1338,6 +1338,26 @@ inline float compute_lineardepth(in float z)
 	return compute_lineardepth(z, GetCamera().z_near, GetCamera().z_far, GetCamera().IsOrtho());
 }
 
+// GG: the first person gun left out of a screen space pass: with the camera's linear depth the one made before the gun was stamped
+// into the prepass (GG_BindCameraCB_LinearDepth), a pixel of the gun is one where texture_depth lies nearer than that; its depth is
+// then the scene's behind it. The gun stands an arm's length from the eye: beside it, a wall a few metres off took its light and
+// its sky for its own
+bool gg_is_weapon(uint2 p, float z)
+{
+	return z > 0 && compute_lineardepth(z) < texture_lineardepth[p] * GetCamera().z_far * 0.995;
+}
+float gg_depth_noweapon(uint2 p, bool on)
+{
+	const float z = texture_depth[p];
+	[branch]
+	if (on && gg_is_weapon(p, z))
+	{
+		const float lin = texture_lineardepth[p] * GetCamera().z_far;
+		return max(0, GetCamera().z_near * (GetCamera().z_far - lin) / (lin * (GetCamera().z_far - GetCamera().z_near)));
+	}
+	return z;
+}
+
 // Computes post-projection depth from linear depth
 inline float compute_inverse_lineardepth(in float lin, in float near, in float far, in bool ortho = false)
 {

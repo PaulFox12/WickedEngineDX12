@@ -383,6 +383,8 @@ bool gg_transparent_doublesided_nodepthwrite = true;
 // Revert with setup.ini `weaponforcedepth=0`, or live with the harness `SET_WEAPONDEPTH 0`.
 bool gg_weapon_forcedepth = true;
 int gg_ao_noweapon_depth = 1;
+// GG: the other passes that read that depth when there is one: 1 the bounced light (SSGI), 2 the sky visibility
+int gg_noweapon_passes = 3;
 std::atomic<uint32_t> gg_weapon_stamps{ 0 };
 std::atomic<uint32_t> gg_ao_noweapon_frames{ 0 };
 // GG: the linear depth index the next BindCameraCB on this thread puts in the main camera (GG_BindCameraCB_LinearDepth), -1 none
@@ -20478,7 +20480,8 @@ void Postprocess_SSGI(
 	float lightThreshold,
 	float strength,
 	bool skyLight,
-	float lightCap
+	float lightCap,
+	bool noWeapon
 )
 {
 	device->EventBegin("Postprocess_SSGI", cmd);
@@ -20525,6 +20528,7 @@ void Postprocess_SSGI(
 		auto gg_range = wi::profiler::BeginRangeGPU("  SSGI Deinterleave", cmd);
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_SSGI_DEINTERLEAVE], cmd);
 
+		postprocess.params0.x = noWeapon ? 1.0f : 0.0f; // GG: the first person gun left out (the camera's linear depth is the one without it)
 		// GG: the brightness a pixel must pass to give light, and whether the sky gives none
 		postprocess.params1.x = lightThreshold;
 		postprocess.params1.y = skyLight ? 0.0f : 1.0f;
@@ -24503,7 +24507,7 @@ void GG_CapsuleShadow(const Texture& ao, CommandList cmd)
 	wi::profiler::EndRange(range);
 }
 
-void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList cmd)
+void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList cmd, bool noWeapon)
 {
 	if (!gg_skyvis_on || !ggSkyMap.IsValid() || !ggSkyVisibilityCS.IsValid() || !ggSkyVisibilityApplyCS.IsValid() || !ao.IsValid())
 		return;
@@ -24583,6 +24587,7 @@ void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList
 	cb.ggsky_half_index = device->GetDescriptorIndex(&ggSkyVisHalf, SubresourceType::SRV);
 	cb.ggsky_debug = gg_lightview == 12 ? 1 : gg_skyvis_debug; // 12: #293's view of the sky seen alone
 	cb.ggsky_trees = ggSkyMapTrees ? std::min(1.0f, std::max(0.0f, gg_skyvis_trees)) : 0.0f;
+	cb.ggsky_noweapon = noWeapon ? 1 : 0;
 	device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGSkyVisCB), cmd);
 
 	device->BindComputeShader(&ggSkyVisibilityCS, cmd);
