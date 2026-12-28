@@ -491,7 +491,9 @@ struct Surface
 #ifdef SURFACE_LOAD_QUAD_DERIVATIVES
 			uvsets_dx = uvsets - attribute_at_bary(uv0, uv1, uv2, bary_quad_x);
 			uvsets_dy = uvsets - attribute_at_bary(uv0, uv1, uv2, bary_quad_y);
+#ifndef REDUCED // GG: the object pass writes it for these pixels
 			write_mipmap_feedback(geometry.materialIndex, uvsets_dx, uvsets_dy);
+#endif // REDUCED
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
 		}
 

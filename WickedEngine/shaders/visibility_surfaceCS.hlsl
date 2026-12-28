@@ -3,7 +3,9 @@
 #ifndef REDUCED
 #define SURFACE_LOAD_ENABLE_WIND
 #endif // REDUCED
-#define SVT_FEEDBACK
+#ifndef REDUCED
+#define SVT_FEEDBACK // GG: not in the reduced pass: the object pass draws the same pixels after it and writes the same feedback
+#endif // REDUCED
 #define TEXTURE_SLOT_NONUNIFORM
 #include "globals.hlsli"
 #include "ShaderInterop_Renderer.h"
