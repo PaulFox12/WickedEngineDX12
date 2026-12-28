@@ -11,7 +11,8 @@ float4 main(VertexToPixel input) : SV_TARGET
 
 	float2 ScreenCoord = input.pos2D.xy / input.pos2D.w * float2(0.5, -0.5) + 0.5;
 	float4 depths = texture_depth.GatherRed(sampler_point_clamp, ScreenCoord);
-	float depth = max(input.pos.z, max(depths.x, max(depths.y, max(depths.z, depths.w))));
+	// GG: the sample the linear depth's mip 1 keeps, by which the composite lays this on (as volumetricLight_PointPS)
+	float depth = (GetFrame().options & OPTION_BIT_GG_BEAM_DEPTH) ? max(input.pos.z, texture_depth[uint2(input.pos.xy) * 2]) : max(input.pos.z, max(depths.x, max(depths.y, max(depths.z, depths.w))));
 	float3 P = reconstruct_position(ScreenCoord, depth);
 	float3 nearP = GetCamera().frustum_corners.screen_to_nearplane(ScreenCoord);
 	float3 V = nearP - P; // ortho support
@@ -31,18 +32,8 @@ float4 main(VertexToPixel input) : SV_TARGET
 		}
 	}
 
-	float marchedDistance = 0;
 	half3 accumulation = 0;
 
-	float3 rayEnd = nearP;
-	
-	const uint sampleCount = 16;
-	const half sampleCount_rcp = rcp((half)sampleCount);
-	const float stepSize = distance(rayEnd, P) / sampleCount;
-
-	// dither ray start to help with undersampling:
-	P = P + V * stepSize * dither(input.pos.xy);
-	
 	const uint maskTex = light.GetTextureIndex();
 	
 	const half4 quaternion = light.GetQuaternion();
@@ -56,22 +47,41 @@ float4 main(VertexToPixel input) : SV_TARGET
 	const float3 p2 = light.position + right * light_length * 0.5 - up * light_height * 0.5;
 	const float3 p3 = light.position - right * light_length * 0.5 - up * light_height * 0.5;
 
+	// GG: the march only where the view ray is inside the light's reach and before its face, summed by length over the range (as
+	// volumetricLight_PointPS): over the whole ray a sign a few units deep fell between two samples
+	const float range = light.GetRange();
+	const float3 rayDir = -V;
+	const float3 oc = nearP - light.position;
+	const float b = dot(oc, rayDir);
+	const float h = b * b - (dot(oc, oc) - range * range);
+	if (h <= 0)
+		return float4(0, 0, 0, 1);
+	float tNear = max(0, -b - sqrt(h));
+	float tFar = min(cameraDistance, -b + sqrt(h));
+	const float before = dot(oc, (float3)forward), along = dot(rayDir, (float3)forward);
+	if (along > 0.0001)
+		tNear = max(tNear, -before / along);
+	else if (along < -0.0001)
+		tFar = min(tFar, -before / along);
+	else if (before <= 0)
+		return float4(0, 0, 0, 1);
+	if (tFar <= tNear)
+		return float4(0, 0, 0, 1);
+	const uint sampleCount = 14;
+	const float stepSize = (tFar - tNear) / sampleCount;
+	P = nearP + rayDir * tFar + V * stepSize * dither(input.pos.xy);
+
 	// Perform ray marching to integrate light volume along view ray:
 	[loop]
 	for (uint i = 0; i < sampleCount; ++i)
 	{
 		float3 L = light.position - P;
 		const float3 Lunnormalized = L;
-		const half dist2 = dot(L, L);
-		const half dist = sqrt(dist2);
-		L /= dist;
+		const float dist2 = dot(L, L); // GG: full floats, as the point light's: squared units overflow a half
+		const float dist = sqrt(dist2);
+		L /= max(dist, 0.001);
 
-		const half range = light.GetRange();
-		const half range2 = range * range;
-		half3 attenuation = attenuation_pointlight(dist2, range, range2);
-	
-		if (dot(P - light.position, forward) <= 0)
-			continue; // behind light
+		half3 attenuation = attenuation_pointlight(dist2, range, range * range);
 		
 		// Solid angle based on the Frostbite presentation: Moving Frostbite to Physically Based Rendering by Sebastien Lagarde, Charles de Rousiers, Siggraph 2014
 		float3 v0 = normalize(p0 - P);
@@ -118,17 +128,15 @@ float4 main(VertexToPixel input) : SV_TARGET
 			attenuation *= mask.rgb * mask.a;
 		}
 
-		// Evaluate sample height for exponential fog calculation, given 0 for V:
-		attenuation *= g_xColor.y + GetFogAmount(cameraDistance - marchedDistance, P, 0);
 		attenuation *= ComputeScattering(saturate(dot(L, -V)));
 
 		accumulation += attenuation;
 
-		marchedDistance += stepSize;
 		P = P + V * stepSize;
 	}
 
-	accumulation *= sampleCount_rcp;
+	// GG: how thick the mist is where the light stands comes with its boost (WickedCall_SetSignLight)
+	accumulation *= (half)(g_xColor.y * stepSize / range);
 
 	return saturateMediump(max(0, half4(accumulation * light.GetColor().rgb, 1)));
 }
