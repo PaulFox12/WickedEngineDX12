@@ -580,7 +580,7 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 	const half3 forward = cross(up, right);
 	const half light_length = max(0.01, light.GetLength());
 	const half light_height = max(0.01, light.GetHeight());
-	const half light_area = light_length * light_height;
+	const half light_area = light_length * light_height * 0.000645; // GG: in square metres, our unit an inch: a shop's sign was thousands of times too bright
 	const float3 p0 = light.position - right * light_length * 0.5 + up * light_height * 0.5;
 	const float3 p1 = light.position + right * light_length * 0.5 + up * light_height * 0.5;
 	const float3 p2 = light.position + right * light_length * 0.5 - up * light_height * 0.5;
