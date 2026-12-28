@@ -263,6 +263,7 @@ namespace wi::scene
 		void* TLAS_instancesMapped = nullptr;
 		wi::GPUBVH BVH; // this is for non-hardware accelerated raytracing
 		mutable bool acceleration_structure_update_requested = false;
+		int gg_rt_idle_frames = 0; // GG: frames since the ray scene was last asked for
 		void SetAccelerationStructureUpdateRequested(bool value = true) { acceleration_structure_update_requested = value; }
 		bool IsAccelerationStructureUpdateRequested() const { return acceleration_structure_update_requested; }
 		bool IsLightmapUpdateRequested() const { return lightmap_request_allocator.load() > 0; }

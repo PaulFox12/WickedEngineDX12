@@ -2354,12 +2354,85 @@ namespace dx12_internal
 			if (rootSignature) allocationhandler->destroyer_rootSignatures.push_back(std::make_pair(rootSignature, framecount));
 		}
 	};
+	// GG: a model's ray tracing structure takes its place in a shared block of memory. Each had a buffer of its own, 64 KB at the least,
+	// and a scratch buffer kept for good beside it, for every level of detail of every model: 3 GB on a level whose structures need far less.
+	// The scratch is one buffer for all, handed out build by build (GraphicsDevice_DX12::BuildRaytracingAccelerationStructure)
+	struct GG_BLASBlock
+	{
+		ComPtr<D3D12MA::Allocation> allocation;
+		ComPtr<ID3D12Resource> resource;
+		D3D12MA::VirtualBlock* places = nullptr;
+		D3D12_GPU_VIRTUAL_ADDRESS gpu_address = 0;
+	};
+	static const UINT64 GG_BLAS_BLOCK = 32ull * 1024 * 1024;
+	static const UINT64 GG_BLAS_SCRATCH = 32ull * 1024 * 1024;
+	struct GG_BLASFreed
+	{
+		GG_BLASBlock* block;
+		D3D12MA::VirtualAllocation place;
+		uint64_t frame;
+	};
+	static std::mutex gg_blas_lock;
+	static wi::vector<GG_BLASBlock*> gg_blas_blocks;
+	static std::deque<GG_BLASFreed> gg_blas_freed;
+	static GPUBuffer gg_blas_scratch;
+	static uint64_t gg_blas_count = 0, gg_blas_bytes = 0, gg_blas_own = 0, gg_blas_own_bytes = 0;
+	// what the freed ones held, once no frame in flight can read it; a block with nothing left in it goes too
+	static void GG_BLASCollect(uint64_t frame)
+	{
+		while (!gg_blas_freed.empty() && gg_blas_freed.front().frame + GraphicsDevice::GetBufferCount() * 2 < frame)
+		{
+			GG_BLASBlock* block = gg_blas_freed.front().block;
+			block->places->FreeAllocation(gg_blas_freed.front().place);
+			gg_blas_freed.pop_front();
+			if (block->places->IsEmpty())
+			{
+				::gg_vram_pending_move((const void*)block, nullptr);
+				block->places->Release();
+				for (size_t i = 0; i < gg_blas_blocks.size(); ++i)
+				{
+					if (gg_blas_blocks[i] == block)
+					{
+						gg_blas_blocks.erase(gg_blas_blocks.begin() + i);
+						break;
+					}
+				}
+				delete block;
+			}
+		}
+	}
+
 	struct BVH_DX12 : public Resource_DX12
 	{
 		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS desc = {};
 		wi::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometries;
 		D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
 		GPUBuffer scratch;
+		GG_BLASBlock* gg_block = nullptr;	// GG: where it lies, none with a buffer of its own
+		D3D12MA::VirtualAllocation gg_place = {};
+		UINT64 gg_size = 0;
+		~BVH_DX12() override
+		{
+			if (gg_size == 0)
+				return;
+			uint64_t frame = 0;
+			{
+				std::scoped_lock lck(allocationhandler->destroylocker);
+				frame = allocationhandler->framecount;
+			}
+			std::scoped_lock lck(gg_blas_lock);
+			if (gg_block != nullptr)
+			{
+				gg_blas_freed.push_back({ gg_block, gg_place, frame });
+				gg_blas_count--;
+				gg_blas_bytes -= gg_size;
+			}
+			else
+			{
+				gg_blas_own--;
+				gg_blas_own_bytes -= gg_size;
+			}
+		}
 	};
 	struct RTPipelineState_DX12
 	{
@@ -6345,6 +6418,89 @@ std::mutex queue_locker;
 		D3D12MA::ALLOCATION_DESC allocationDesc = {};
 		allocationDesc.HeapType = D3D12_HEAP_TYPE_DEFAULT;
 
+		// GG: a model's structure in a shared block, its scratch the shared one (above)
+		const UINT64 gg_scratch_need = std::max(internal_state->info.ScratchDataSizeInBytes, internal_state->info.UpdateScratchDataSizeInBytes);
+		if (desc->type == RaytracingAccelerationStructureDesc::Type::BOTTOMLEVEL && alignedSize > 0 && alignedSize <= GG_BLAS_BLOCK / 2 && gg_scratch_need <= GG_BLAS_SCRATCH / 2)
+		{
+			uint64_t frame = 0;
+			{
+				std::scoped_lock lck(allocationhandler->destroylocker);
+				frame = allocationhandler->framecount;
+			}
+			std::scoped_lock lck(gg_blas_lock);
+			GG_BLASCollect(frame);
+			if (!gg_blas_scratch.IsValid())
+			{
+				GPUBufferDesc gg_scratch_desc;
+				gg_scratch_desc.size = GG_BLAS_SCRATCH;
+				gg_scratch_desc.bind_flags = BindFlag::UNORDERED_ACCESS;
+				gg_scratch_desc.misc_flags = ResourceMiscFlag::BUFFER_RAW;
+				CreateBuffer(&gg_scratch_desc, nullptr, &gg_blas_scratch);
+				SetName(&gg_blas_scratch, "gg_blas_scratch");
+			}
+			D3D12MA::VIRTUAL_ALLOCATION_DESC gg_place_desc = {};
+			gg_place_desc.Size = alignedSize;
+			gg_place_desc.Alignment = alignment;
+			UINT64 gg_offset = 0;
+			for (GG_BLASBlock* block : gg_blas_blocks)
+			{
+				if (SUCCEEDED(block->places->Allocate(&gg_place_desc, &internal_state->gg_place, &gg_offset)))
+				{
+					internal_state->gg_block = block;
+					break;
+				}
+			}
+			if (internal_state->gg_block == nullptr)
+			{
+				GG_BLASBlock* block = new GG_BLASBlock;
+				D3D12MA::VIRTUAL_BLOCK_DESC gg_block_desc = {};
+				gg_block_desc.Size = GG_BLAS_BLOCK;
+				resourcedesc.Width = GG_BLAS_BLOCK;
+				if (SUCCEEDED(D3D12MA::CreateVirtualBlock(&gg_block_desc, &block->places)) &&
+					SUCCEEDED(allocationhandler->allocator->CreateResource(&allocationDesc, &resourcedesc, resourceState, nullptr, &block->allocation, PPV_ARGS(block->resource))) &&
+					SUCCEEDED(block->places->Allocate(&gg_place_desc, &internal_state->gg_place, &gg_offset)))
+				{
+					block->gpu_address = block->resource->GetGPUVirtualAddress();
+					block->resource->SetName(L"gg_blas_block");
+					GGVramRec rec;
+					rec.kind = 2;
+					rec.bytes = block->allocation->GetSize();
+					rec.desc_size = GG_BLAS_BLOCK;
+					::gg_vram_register((const void*)block, rec);
+					::gg_vram_setname((const void*)block, "gg_blas_block");
+					gg_blas_blocks.push_back(block);
+					internal_state->gg_block = block;
+				}
+				else
+				{
+					if (block->places != nullptr)
+					{
+						block->places->Clear();
+						block->places->Release();
+					}
+					delete block;
+				}
+				resourcedesc.Width = (UINT64)alignedSize;
+			}
+			if (internal_state->gg_block != nullptr && gg_blas_scratch.IsValid())
+			{
+				internal_state->gpu_address = internal_state->gg_block->gpu_address + gg_offset;
+				internal_state->gg_size = alignedSize;
+				gg_blas_count++;
+				gg_blas_bytes += alignedSize;
+				bvh->size = alignedSize;
+				return true;
+			}
+		}
+		if (desc->type == RaytracingAccelerationStructureDesc::Type::BOTTOMLEVEL && alignedSize > 0)
+		{
+			std::scoped_lock lck(gg_blas_lock);
+			internal_state->gg_block = nullptr;
+			internal_state->gg_size = alignedSize;
+			gg_blas_own++;
+			gg_blas_own_bytes += alignedSize;
+		}
+
 		dx12_check(allocationhandler->allocator->CreateResource(
 			&allocationDesc,
 			&resourcedesc,
@@ -7866,6 +8022,10 @@ std::mutex queue_locker;
 		}
 
 		allocationhandler->Update(FRAMECOUNT, BUFFERCOUNT);
+		{
+			std::scoped_lock lck(gg_blas_lock);
+			GG_BLASCollect(FRAMECOUNT);
+		}
 		copyAllocator.trim(FRAMECOUNT); // GGMAX: age out oversized staging buffers
 		if (g_pfnWickedSubmitEnd)
 			g_pfnWickedSubmitEnd(); // GG: the game's GPU timing reads back an older frame's times
@@ -10190,6 +10350,17 @@ std::mutex queue_locker;
 			commandlist.discards.clear();
 		}
 	}
+	// GG: harness RT_MEMORY: the ray tracing structures: how many share the blocks and their bytes, the blocks' bytes, those with a buffer of
+	// their own and their bytes (their scratch as much again)
+	void GG_RayTracingMemory(uint64_t* out)
+	{
+		std::scoped_lock lck(gg_blas_lock);
+		out[0] = gg_blas_count;
+		out[1] = gg_blas_bytes;
+		out[2] = gg_blas_blocks.size() * GG_BLAS_BLOCK;
+		out[3] = gg_blas_own;
+		out[4] = gg_blas_own_bytes;
+	}
 	void GraphicsDevice_DX12::BuildRaytracingAccelerationStructure(const RaytracingAccelerationStructure* dst, CommandList cmd, const RaytracingAccelerationStructure* src)
 	{
 		CommandList_DX12& commandlist = GetCommandList(cmd);
@@ -10257,7 +10428,24 @@ std::mutex queue_locker;
 			desc.SourceAccelerationStructureData = src_internal->gpu_address;
 		}
 		desc.DestAccelerationStructureData = dst_internal->gpu_address;
-		desc.ScratchAccelerationStructureData = to_internal(&dst_internal->scratch)->gpu_address;
+		if (dst_internal->scratch.IsValid())
+		{
+			desc.ScratchAccelerationStructureData = to_internal(&dst_internal->scratch)->gpu_address;
+		}
+		else
+		{
+			// GG: the shared scratch: builds side by side each their own part of it; at the list's first and when it is full, those before are waited for
+			const UINT64 need = AlignTo((UINT64)std::max(dst_internal->info.ScratchDataSizeInBytes, dst_internal->info.UpdateScratchDataSizeInBytes), (UINT64)D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
+			if (commandlist.gg_rt_scratch_used == 0 || commandlist.gg_rt_scratch_used + need > GG_BLAS_SCRATCH)
+			{
+				D3D12_RESOURCE_BARRIER barrier = {};
+				barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+				commandlist.GetGraphicsCommandListLatest()->ResourceBarrier(1, &barrier);
+				commandlist.gg_rt_scratch_used = 0;
+			}
+			desc.ScratchAccelerationStructureData = to_internal(&gg_blas_scratch)->gpu_address + commandlist.gg_rt_scratch_used;
+			commandlist.gg_rt_scratch_used += need;
+		}
 		commandlist.GetGraphicsCommandListLatest()->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
 	}
 	void GraphicsDevice_DX12::BindRaytracingPipelineState(const RaytracingPipelineState* rtpso, CommandList cmd)
@@ -10845,4 +11033,12 @@ int GG_PipelineCompileList(char* out, int size, bool bClear)
 	}
 	if (bClear) gg_pso_compiles_count = 0;
 	return (int)total;
+}
+
+// GG: harness RT_MEMORY
+void GG_RayTracingMemoryRead(unsigned long long* out)
+{
+	uint64_t v[5] = {};
+	wi::graphics::GG_RayTracingMemory(v);
+	for (int i = 0; i < 5; ++i) out[i] = v[i];
 }

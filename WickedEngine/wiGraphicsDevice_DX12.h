@@ -226,6 +226,7 @@ namespace wi::graphics
 			wi::vector<const SwapChain*> swapchains;
 			bool dirty_pso = {};
 			wi::vector<D3D12_RAYTRACING_GEOMETRY_DESC> accelerationstructure_build_geometries;
+			uint64_t gg_rt_scratch_used = 0; // GG: of the shared scratch buffer, by this command list's builds since its last barrier
 			RenderPassInfo renderpass_info;
 			wi::vector<D3D12_RESOURCE_BARRIER> renderpass_barriers_begin;
 			wi::vector<D3D12_RESOURCE_BARRIER> renderpass_barriers_begin_after_discards;
@@ -248,6 +249,7 @@ namespace wi::graphics
 				signals.clear();
 				binder.reset();
 				frame_allocators[buffer_index].reset();
+				gg_rt_scratch_used = 0;
 				prev_pt = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
 				prev_pipeline_hash = {};
 				active_pso = nullptr;

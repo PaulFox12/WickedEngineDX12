@@ -711,6 +711,7 @@ namespace wi::scene
 				std::memset(TLAS_instancesMapped, 0, TLAS_instancesUpload->desc.size);
 			});
 		}
+		gg_rt_idle_frames = TLAS_instancesMapped != nullptr ? 0 : std::min(gg_rt_idle_frames + 1, 100000);
 
 		// GPU subset count allocation is ready at this point:
 		geometryArraySize = geometryAllocator.load();
@@ -6075,6 +6076,12 @@ namespace wi::scene
 				}
 			}
 
+			// GG: no rays for two seconds: the models' ray tracing copies are let go
+			if (gg_rt_idle_frames > 120 && !mesh.BLASes.empty())
+			{
+				mesh.BLASes.clear();
+				mesh.BLAS_state = MeshComponent::BLAS_STATE_NEEDS_REBUILD;
+			}
 			if (TLAS_instancesMapped != nullptr) // check TLAS, to know if we need to care about BLAS
 			{
 				if (mesh.BLASes.empty() || !mesh.BLASes[0].IsValid())
