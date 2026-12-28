@@ -224,7 +224,8 @@ CBUFFER(GGCapsuleCB, CBSLOT_MSAO)
 	uint2 ggcap_from;
 	uint ggcap_count;
 	float ggcap_strength;
-	float2 ggcap_pad;
+	uint ggcap_only;		// the character this dispatch is for: each has its own square of the screen
+	float ggcap_pad;
 	float4 ggcap_character[GG_CAPSULE_CHARACTERS];	// its middle, how far its shadow reaches in w
 	float4 ggcap_a[GG_CAPSULE_CHARACTERS * GG_CAPSULE_BONES];	// a capsule's one end, its radius in w (0 none)
 	float4 ggcap_b[GG_CAPSULE_CHARACTERS * GG_CAPSULE_BONES];	// its other end; the first one's w how much of the character's shadow is left

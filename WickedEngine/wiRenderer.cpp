@@ -24169,7 +24169,7 @@ float gg_capsules_angle = 0.7f;
 uint32_t gg_capsules_drawn = 0;
 wi::vector<GGCapsuleCharacter> gg_capsule_characters;
 static GGCapsuleCB gg_capsule_cb = {};
-static XMFLOAT4 gg_capsule_rect = {}; // the part of the screen they reach, 0-1
+static XMFLOAT4 gg_capsule_rect[GG_CAPSULE_CHARACTERS]; // the part of the screen they reach, 0-1
 
 // after the scene's update: the bones where this frame draws them, in the camera's space
 void GG_CapsuleShadowPrepare(const Scene& scene, const CameraComponent& camera)
@@ -24237,7 +24237,7 @@ void GG_CapsuleShadowPrepare(const Scene& scene, const CameraComponent& camera)
 			if (on.x >= on.z || on.y >= on.w)
 				continue; // out of view
 		}
-		rect = XMFLOAT4(std::min(rect.x, on.x), std::min(rect.y, on.y), std::max(rect.z, on.z), std::max(rect.w, on.w));
+		gg_capsule_rect[slot] = on;
 		gg_capsule_cb.ggcap_character[slot] = XMFLOAT4(middle.x, middle.y, middle.z, gg_capsules_reach);
 		gg_capsule_cb.ggcap_b[slot * GG_CAPSULE_BONES].w = left;
 		gg_capsule_cb.ggcap_count++;
@@ -24255,7 +24255,6 @@ void GG_CapsuleShadowPrepare(const Scene& scene, const CameraComponent& camera)
 	XMStoreFloat3(&turned, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&axis), V)));
 	gg_capsule_cb.ggcap_axis = XMFLOAT4(turned.x, turned.y, turned.z, wi::math::Clamp(gg_capsules_angle, 0.1f, 1.4f));
 	gg_capsule_cb.ggcap_strength = wi::math::saturate(gg_capsules_strength);
-	gg_capsule_rect = rect;
 	gg_capsules_drawn = gg_capsule_cb.ggcap_count;
 }
 
@@ -24265,17 +24264,23 @@ void GG_CapsuleShadow(const Texture& ao, CommandList cmd)
 		return;
 	GGCapsuleCB cb = gg_capsule_cb;
 	cb.ggcap_size = XMUINT2(ao.desc.width, ao.desc.height);
-	cb.ggcap_from = XMUINT2(uint32_t(gg_capsule_rect.x * ao.desc.width) / POSTPROCESS_BLOCKSIZE * POSTPROCESS_BLOCKSIZE, uint32_t(gg_capsule_rect.y * ao.desc.height) / POSTPROCESS_BLOCKSIZE * POSTPROCESS_BLOCKSIZE);
-	const uint32_t right = std::min(ao.desc.width, uint32_t(gg_capsule_rect.z * ao.desc.width) + 1), bottom = std::min(ao.desc.height, uint32_t(gg_capsule_rect.w * ao.desc.height) + 1);
-	if (right <= cb.ggcap_from.x || bottom <= cb.ggcap_from.y)
-		return;
 	auto range = wi::profiler::BeginRangeGPU("Character Shadows", cmd);
 	device->EventBegin("GG_CapsuleShadow", cmd);
-	device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGCapsuleCB), cmd);
 	device->BindComputeShader(&ggCapsuleShadowCS, cmd);
 	device->Barrier(GPUBarrier::Image(&ao, ao.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
 	device->BindUAV(&ao, 0, cmd);
-	device->Dispatch((right - cb.ggcap_from.x + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, (bottom - cb.ggcap_from.y + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, 1, cmd);
+	for (uint32_t i = 0; i < cb.ggcap_count; ++i)
+	{
+		const XMFLOAT4& on = gg_capsule_rect[i];
+		cb.ggcap_only = i;
+		cb.ggcap_from = XMUINT2(uint32_t(on.x * ao.desc.width) / POSTPROCESS_BLOCKSIZE * POSTPROCESS_BLOCKSIZE, uint32_t(on.y * ao.desc.height) / POSTPROCESS_BLOCKSIZE * POSTPROCESS_BLOCKSIZE);
+		const uint32_t right = std::min(ao.desc.width, uint32_t(on.z * ao.desc.width) + 1), bottom = std::min(ao.desc.height, uint32_t(on.w * ao.desc.height) + 1);
+		if (right <= cb.ggcap_from.x || bottom <= cb.ggcap_from.y)
+			continue;
+		device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGCapsuleCB), cmd);
+		device->Dispatch((right - cb.ggcap_from.x + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, (bottom - cb.ggcap_from.y + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, 1, cmd);
+		device->Barrier(GPUBarrier::Memory(&ao), cmd); // two characters' squares may overlap
+	}
 	device->Barrier(GPUBarrier::Image(&ao, ResourceState::UNORDERED_ACCESS, ao.desc.layout), cmd);
 	device->EventEnd(cmd);
 	wi::profiler::EndRange(range);

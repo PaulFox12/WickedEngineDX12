@@ -43,13 +43,8 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	const float2 shift = float2(projection[0][2], projection[1][2]);
 	const float3 P = gg_view_position(pixel, size_rcp, scale, shift, z_far);
 
-	uint near = 0;
-	for (uint i = 0; i < ggcap_count; ++i)
-	{
-		const float3 away = P - ggcap_character[i].xyz;
-		near |= dot(away, away) < sqr(ggcap_character[i].w) ? 1u << i : 0;
-	}
-	if (near == 0)
+	const float4 sphere = ggcap_character[ggcap_only];
+	if (dot(P - sphere.xyz, P - sphere.xyz) >= sqr(sphere.w))
 		return;
 
 	// the surface's way, by the nearer neighbour on each side
@@ -64,12 +59,8 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	const float3 axis = ggcap_axis.xyz;
 	const float open = 1 - cos(ggcap_axis.w);
 	float light = 1;
-	while (near != 0)
 	{
-		const uint who = firstbitlow(near);
-		near &= near - 1;
-		const float4 sphere = ggcap_character[who];
-		const uint first = who * GG_CAPSULE_BONES;
+		const uint first = ggcap_only * GG_CAPSULE_BONES;
 		float seen = 1;
 		for (uint c = first; c < first + GG_CAPSULE_BONES; ++c)
 		{
