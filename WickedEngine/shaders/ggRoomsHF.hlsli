@@ -11,8 +11,9 @@
 // (not in the second: the room's size is taken from how fast those run, too fine for a float with a large whole part.)
 // The view is followed in through the pane to the wall, floor or ceiling it meets, and that is looked up in FrameCB gg_rooms_index's
 // picture: a room a row, its left wall, right wall, ceiling, floor, back wall and front wall (from the inside) across, the front wall's
-// alpha the room's depth / 2048 (1 the engine's own). The pane's kind is its row of the 16 in the windows' own pictures. Nothing here
-// is geometry: it costs a pixel of a lit window three texture reads.
+// alpha the room's depth / 2048 (1 the engine's own). The pane's kind is its row of the 16 in the windows' own pictures, and counts
+// only while the pane names no picture itself. The windows' own colour picture's alpha is how bare the glass is: 0 a painted frame or
+// curtain, which stays. Nothing here is geometry: it costs a pixel of a lit window three texture reads.
 
 struct GGRoom
 {
@@ -66,7 +67,7 @@ GGRoom gg_room(in float away, in float3 origin, in float3 N, in float3 dir_world
 	float2 gg_dim;
 	gg_rooms.GetDimensions(gg_dim.x, gg_dim.y);
 	const float gg_rows = max(1, floor(gg_dim.y * 6 / gg_dim.x + 0.5));
-	if (picture >= 0 && gg_type > 0)
+	if (gg_type > 0)
 		picture = min(gg_type - 1, (uint)gg_rows - 1);
 	const float facing = dot(V, N);
 	if (room.x < 0 || picture < 0 || facing < 0.02 || abs(N.y) > 0.5)
