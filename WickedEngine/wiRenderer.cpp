@@ -295,7 +295,7 @@ bool GG_WetPatchNear(float x, float z, float half)
 // it), a lit room's brightness against the plain pane's, and how much of the daylight a room gives back. Harness SET_ROOMS, Lua
 // SetWindowRooms
 bool gg_rooms = true;
-float gg_rooms_light = 3.0f;
+float gg_rooms_light = 1.2f;
 float gg_rooms_day = 1.0f;
 wi::Resource gg_rooms_picture;
 float gg_sun_horizon_ease = 0.026f;

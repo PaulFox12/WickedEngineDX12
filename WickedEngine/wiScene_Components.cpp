@@ -1050,7 +1050,10 @@ namespace wi::scene
 				uv_range_min = wi::math::Min(uv_range_min, uv1_stream[i]);
 			}
 
-			if (std::abs(uv_range_max.x - uv_range_min.x) > 65536 || std::abs(uv_range_max.y - uv_range_min.y) > 65536)
+			// GG (#310): a building's windows say which room is behind them in the whole parts, up to about 200 of them over the same range
+			// as the rest of its coordinates: 16 bits would leave a picture's texel out
+			const bool gg_rooms_uvs = !vertex_uvset_1.empty() && (std::abs(uv_range_max.x - uv_range_min.x) > 24 || std::abs(uv_range_max.y - uv_range_min.y) > 24);
+			if (gg_rooms_uvs || std::abs(uv_range_max.x - uv_range_min.x) > 65536 || std::abs(uv_range_max.y - uv_range_min.y) > 65536)
 			{
 				// The bounding box of UVs is too large, fall back to full precision UVs:
 				uv_stride = sizeof(Vertex_UVS32);
