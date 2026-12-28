@@ -576,6 +576,7 @@ namespace wi::terrain
 		std::memcpy(dst, block, sizeof(block)); // memcpy: no uncached read back from a GPU pointer
 	}
 
+	bool gg_ground_heights = false;
 	uint32_t gg_terrain_tile_share_mips = 32; // USER-TUNED 2026-07-28: "human scaled" underfoot detail (~4m repeat)
 	// GGMAX 1.53c: hold — delays the halving ladder by this many rungs before it descends from
 	// the cap, pushing the FIRST visible scale cross-fade ~1.4x further out per +1 while the
@@ -2870,7 +2871,7 @@ namespace wi::terrain
 		// with any still-live chunk on texture scale.
 		push.gg_tile_share = (std::min(gg_terrain_tile_share_mips, 255u) << 24u)
 			| (std::min(gg_terrain_tile_hold_mips, 255u) << 16u)
-			| (gg_splat_blend ? 1u : 0u); // GGMAX 3.113
+			| (gg_splat_blend ? 1u : 0u) | (gg_ground_heights ? 2u : 0u); // GGMAX 3.113, GG #237
 
 		device->EventBegin("GGMAX Terrain Bake Chunk", cmd);
 		wi::renderer::BindCommonResources(cmd);
@@ -3070,7 +3071,7 @@ namespace wi::terrain
 				// GGMAX 1.53b/c: tiling repeat cap (bits 24..31; 0 = stock) + ladder hold (bits 16..23)
 				push.gg_tile_share = (std::min(gg_terrain_tile_share_mips, 255u) << 24u)
 					| (std::min(gg_terrain_tile_hold_mips, 255u) << 16u)
-					| (gg_splat_blend ? 1u : 0u); // GGMAX 3.113
+					| (gg_splat_blend ? 1u : 0u) | (gg_ground_heights ? 2u : 0u); // GGMAX 3.113, GG #237
 
 				for (auto& request : vt->update_requests)
 				{

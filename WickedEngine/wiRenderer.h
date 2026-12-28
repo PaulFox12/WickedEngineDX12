@@ -1478,6 +1478,7 @@ namespace wi::renderer
 	// GG (#237): how deep a pavement's or Fill Block's joints lie under its stones within a few metres of the eye, world units, times its own
 	// relief (0 flat, as before)
 	extern float gg_pave_depth;
+	extern float gg_ground_relief;	// and the ground's relief, times its height pictures' own (0 flat)
 	extern wi::Resource gg_rooms_picture;
 	extern float gg_sun_horizon_ease;
 	extern bool gg_rain_tops_own;

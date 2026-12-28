@@ -102,6 +102,7 @@
 #include "ggTerrainRockHF.hlsli" // GGMAX: Steep Rock on the terrain's chunks
 #include "ggTerrainWetHF.hlsli" // GGMAX: the wet ground's response (SetTerrainWetness)
 #include "ggPaveWearHF.hlsli" // GG: worn paving (#306)
+#include "ggTerrainReliefHF.hlsli" // GG: the ground with depth close by (#237)
 #include "ggRoomsHF.hlsli" // GG: rooms behind the windows (#310)
 
 // DEFINITIONS
@@ -1026,6 +1027,14 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 #endif // OBJECTSHADER_USE_TANGENT
 		gg_pave_uv = gg_pave_stone(gg_pave_here, material.userdata, gg_pave_at).xyxy;
 	}
+	bool gg_moved = gg_pave;	// its maps read away from its own coordinates, by their own gradients
+	float gg_relief_dark = 1;
+	[branch]
+	if (GetFrame().gg_ground_depth > 0 && dist < 560 && material.IsGGTerrain() && material.textures[SURFACEMAP].IsValid())
+	{
+		gg_pave_uv = gg_ground_relief(material, sampler_objectshader, uvsets.xy, gg_pave_dx.xy, gg_pave_dy.xy, surface.V, normalize(input.nor), GetSunDirection(), dist, gg_relief_dark).xyxy;
+		gg_moved = true;
+	}
 #endif // GG_PAVEWEAR
 
 #if !defined(INTERIORMAPPING) && !defined(GG_SQ_FLAT)
@@ -1040,7 +1049,7 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	{
 #ifdef GG_PAVEWEAR
 		[branch]
-		if (gg_pave)
+		if (gg_moved)
 			surface.baseColor *= material.textures[BASECOLORMAP].SampleGrad(sampler_objectshader, gg_pave_uv, gg_pave_dx, gg_pave_dy);
 		else
 #endif // GG_PAVEWEAR
@@ -1125,7 +1134,7 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	{
 #ifdef GG_PAVEWEAR
 		[branch]
-		if (gg_pave)
+		if (gg_moved)
 			surface.bumpColor = half3(material.textures[NORMALMAP].SampleGrad(sampler_objectshader, gg_pave_uv, gg_pave_dx, gg_pave_dy).rg, 1);
 		else
 #endif // GG_PAVEWEAR
@@ -1153,12 +1162,18 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	{
 #ifdef GG_PAVEWEAR
 		[branch]
-		if (gg_pave)
+		if (gg_moved)
 			surfaceMap = material.textures[SURFACEMAP].SampleGrad(sampler_objectshader, gg_pave_uv, gg_pave_dx, gg_pave_dy);
 		else
 #endif // GG_PAVEWEAR
 		surfaceMap = material.textures[SURFACEMAP].Sample(sampler_objectshader, uvsets);
+		// GG (#237): the ground's height is in its alpha
+		if (GetFrame().gg_ground_depth >= 0 && material.IsGGTerrain())
+			surfaceMap.a = GG_GROUND_REFLECTANCE;
 	}
+#ifdef GG_PAVEWEAR
+	surface.baseColor.rgb *= gg_relief_dark;
+#endif // GG_PAVEWEAR
 #ifdef GG_PAVEWEAR
 	[branch]
 	if (gg_pave)

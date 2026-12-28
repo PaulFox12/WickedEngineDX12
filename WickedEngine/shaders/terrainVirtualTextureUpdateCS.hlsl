@@ -212,6 +212,18 @@ void main(uint3 DTid : SV_DispatchThreadID)
 				half4 surfaceMap = gg_terrain_sample(tex, gg_tiling, uv, ts, gg_full, false); // GGMAX: the rotation mask
 				surface *= surfaceMap;
 			}
+			if (push.gg_tile_share & 2u) // GG (#237): the ground's height in the alpha, 1 its top
+			{
+				surface.a = 1;
+				[branch]
+				if (material.textures[DISPLACEMENTMAP].IsValid())
+				{
+					Texture2D tex = bindless_textures[descriptor_index(material.textures[DISPLACEMENTMAP].texture_descriptor)];
+					float2 dim = 0;
+					tex.GetDimensions(dim.x, dim.y);
+					surface.a = gg_terrain_sample(tex, gg_tiling, uv, gg_tile_uv_scale_lod(dim), gg_full, false).r;
+				}
+			}
 			[branch]
 			if (gg_splat) // GGMAX 3.113
 			{

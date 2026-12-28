@@ -1529,7 +1529,7 @@ struct alignas(16) FrameCB
 	float gg_froxel_near;
 	float gg_froxel_log_ratio_rcp;
 	float gg_froxel_slices;
-	float gg_froxel_pad0;
+	float gg_ground_depth;	// GG (#237): the ground's relief close by, times its height pictures' own (ggTerrainReliefHF.hlsli), 0 flat; -1 the atlas holds none
 	float2 gg_froxel_uvscale;
 	float2 gg_froxel_pad1;
 	// GG: the wet patches (Lua SetWetPatch: water spilt on dry ground), how many, then each one's place and 1 / its radius, and

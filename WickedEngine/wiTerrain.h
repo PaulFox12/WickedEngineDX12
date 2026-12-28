@@ -111,6 +111,7 @@ namespace wi::terrain
 	uint32_t gg_BakeMipCount(uint32_t resolution);
 	// GGMAX 3.113: terrain compositor SPLAT blend - weights are averaged, not stacked as opacities.
 	extern bool gg_splat_blend;
+	extern bool gg_ground_heights;	// GG (#237): a ground material has a height picture: the tile bake writes the ground's height in the surface atlas's alpha
 	// GGMAX: GameGuru's painted textures, drawn by the terrain tile shaders from GameGuru's paint map (a value a cell, 0
 	// unpainted) instead of the per-vertex blendmap: a texel blends the 4 x 4 cells round it as GameGuru's DX11 page
 	// shader does, with its painted edge smoothing, softness and breakup (shaders/ggTerrainPaintHF.hlsli). The blendmap

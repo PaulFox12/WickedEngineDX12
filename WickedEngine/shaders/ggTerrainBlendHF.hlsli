@@ -129,6 +129,8 @@ GGGround gg_terrain_ground(in float3 P, in float3 N, in float3 P_dx, in float3 P
 	[branch]
 	if (material.textures[SURFACEMAP].IsValid())
 		ground.surfaceMap = (half4)material.textures[SURFACEMAP].SampleGrad(sam, at.xyxy, at_dx, at_dy);
+	if (GetFrame().gg_ground_depth >= 0)
+		ground.surfaceMap.a = 0.004; // #237: the ground's height is in its alpha
 	ground.surfaceMap.gba *= half3(material.GetRoughness(), material.GetMetalness(), material.GetReflectance());
 	ground.emissive = material.GetEmissive();
 	[branch]

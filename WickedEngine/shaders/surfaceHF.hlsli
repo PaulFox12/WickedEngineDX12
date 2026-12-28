@@ -704,6 +704,8 @@ struct Surface
 #endif // SURFACE_LOAD_MIPCONE
 			surfaceMap = material.textures[SURFACEMAP].SampleLevel(sam, uvsets, lod);
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			if (GetFrame().gg_ground_depth >= 0 && material.IsGGTerrain())
+				surfaceMap.a = 0.004; // GG (#237): the ground's height is in its alpha
 		}
 
 		[branch]
