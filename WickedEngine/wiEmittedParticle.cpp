@@ -1220,6 +1220,9 @@ namespace wi
 		const wi::enums::BLENDMODE blendMode = material.GetBlendMode();
 		if (blendMode != BLENDMODE_ALPHA && blendMode != BLENDMODE_PREMULTIPLIED)
 			return false; // fire and sparks add light
+		// a mist or a haze spread over a field: it dimmed the whole ground evenly, as a cloud would
+		if (std::max(XMVectorGetX(XMVector3Length(XMLoadFloat4x4(&worldMatrix).r[0])), XMVectorGetX(XMVector3Length(XMLoadFloat4x4(&worldMatrix).r[2]))) > 500)
+			return false;
 		return gg_cb.xParticleSize * std::max(1.0f, gg_cb.xParticleScaling) > 12; // sprites a foot across and more: not grit, casings or insects
 	}
 	void EmittedParticleSystem::GG_DrawSmokeShadow(CommandList cmd) const
