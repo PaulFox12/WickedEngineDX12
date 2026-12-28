@@ -2299,17 +2299,36 @@ float3 sample_wind_object_prev(float3 origin, float weight, float amplitude)
 // a point of it from where it hangs still. P where it hangs, in the world; weight how far under the line it is, a share of
 // userdata.y world units; userdata.x how much of the wind it takes. It swings about the line with the wind's direction and
 // speed, gusts passing down the street, with a ripple running down and across it, and the rotor wash's force fields throw it
-// about; past three quarters of userdata.w it is drawn up into its line, gone at its end. angle: the swing, for the normal
+// about; past three quarters of userdata.w it is drawn up into its line, gone at its end. A bulb or a lantern (rigid) turns as
+// one piece about where it hangs, axis how far the point stands to the side of that, a share of userdata.y as the weight is:
+// each point swung on its own leaned it over and squashed it. lean: the swing, for gg_cloth_normal
 bool gg_is_cloth(in ShaderMaterial material)
 {
 	return (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE) && (material.userdata.z & 0x8000);
 }
-float3 gg_cloth_sway(in ShaderMaterial material, float3 P, float weight, bool prev, out float3 lean)
+bool gg_is_rigid(in ShaderMaterial material)
 {
-	lean = 0;
+	return (material.userdata.z & 0x10000) != 0;
+}
+// how far a turn moves v: turn.xz the way it swings times the angle's sine, turn.y its cosine
+float3 gg_turned(float3 v, float3 turn)
+{
+	const float a = dot(v.xz, turn.xz);
+	const float along = -a / (1 + turn.y) - v.y;
+	return float3(turn.x * along, a + v.y * (turn.y - 1), turn.z * along);
+}
+float3 gg_cloth_sway(in ShaderMaterial material, float3 P, float weight, float2 axis, bool prev, out float3 lean)
+{
+	const bool rigid = gg_is_rigid(material);
+	const float down = weight * asfloat(material.userdata.y);
+	lean = float3(0, rigid ? 1 : 0, 0);
 	[branch]
-	if (weight <= 0)
+	if (weight <= 0 && !rigid)
 		return 0;
+	const float3 hung = rigid ? float3(axis.x * asfloat(material.userdata.y), -down, axis.y * asfloat(material.userdata.y)) : 0;
+	P -= hung;
+	if (rigid)
+		weight = 0.6;
 	const float t = prev ? GetFrame().time_previous : GetFrame().time;
 	const float2 rawdir = GetWeather().wind.direction.xz;
 	const float2 d = dot(rawdir, rawdir) > 1e-12 ? rawdir * rsqrt(dot(rawdir, rawdir)) : float2(0.8, 0.6);
@@ -2324,11 +2343,20 @@ float3 gg_cloth_sway(in ShaderMaterial material, float3 P, float weight, bool pr
 	const float2 way = amount > 1e-4 ? swing / amount : d;
 	float s, c;
 	sincos(angle, s, c);
-	lean = float3(way.x, 0, way.y) * (s / max(c, 0.2));
-	const float down = weight * asfloat(material.userdata.y);
 	const float far = asfloat(material.userdata.w);
 	const float keep = far > 0 ? saturate((far - distance(P, GetCamera().position)) / (far * 0.25)) : 1;
+	[branch]
+	if (rigid)
+	{
+		lean = float3(way.x * s, c, way.y * s);
+		return gg_turned(hung, lean) * keep - hung * (1 - keep);
+	}
+	lean = float3(way.x, 0, way.y) * (s / max(c, 0.2));
 	return float3(way.x * down * s, down * (1 - c), way.y * down * s) * keep + float3(0, down * (1 - keep), 0);
+}
+float3 gg_cloth_normal(in ShaderMaterial material, float3 n, float3 lean)
+{
+	return normalize(n + (gg_is_rigid(material) ? gg_turned(n, lean) : float3(0, dot(n, lean), 0)));
 }
 float3 gg_instance_origin(ShaderTransform raw)
 {

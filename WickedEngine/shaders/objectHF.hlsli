@@ -565,10 +565,10 @@ struct VertexSurface
 		if (gg_is_cloth(material))
 		{
 			float3 ggLean;
-			const float3 ggSwing = gg_cloth_sway(material, position.xyz, pos_wind.w, false, ggLean);
+			const float3 ggSwing = gg_cloth_sway(material, position.xyz, pos_wind.w, input.GetUVSets().zw, false, ggLean);
 			position.xyz += ggSwing;
 			gg_local += ggSwing;
-			normal = normalize(normal + float3(0, dot(normal, ggLean), 0));
+			normal = gg_cloth_normal(material, normal, ggLean);
 		}
 		else if (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE)
 		{

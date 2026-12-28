@@ -413,6 +413,18 @@ struct Surface
 
 		return true;
 	}
+	// GG (#280): how far each corner of a bulb or a lantern stands to the side of where it hangs, along x and along z (gg_cloth_sway)
+	float2x3 gg_cloth_axis()
+	{
+		[branch]
+		if (!gg_is_rigid(material) || geometry.vb_uvs < 0)
+			return 0;
+		Buffer<float4> buf = bindless_buffers_float4[NonUniformResourceIndex(descriptor_index(geometry.vb_uvs))];
+		return transpose(float3x2(
+			lerp(geometry.uv_range_min.xy, geometry.uv_range_max.xy, buf[i0].zw),
+			lerp(geometry.uv_range_min.xy, geometry.uv_range_max.xy, buf[i1].zw),
+			lerp(geometry.uv_range_min.xy, geometry.uv_range_max.xy, buf[i2].zw)));
+	}
 	void load_internal(uint flatTileIndex = 0)
 	{
 		SamplerState sam = bindless_samplers[NonUniformResourceIndex(descriptor_index(material.sampler_descriptor))];
@@ -1113,7 +1125,9 @@ struct Surface
 				const float3 ggAt = mul(ggNow, float4(attribute_at_bary(data0.xyz, data1.xyz, data2.xyz, bary), 1)).xyz;
 				const float ggDown = attribute_at_bary(data0.w, data1.w, data2.w, bary);
 				float3 ggLean;
-				gg_motion += gg_cloth_sway(material, ggAt, ggDown, true, ggLean) - gg_cloth_sway(material, ggAt, ggDown, false, ggLean);
+				const float2x3 ggAxis = gg_cloth_axis();
+				const float2 ggSide = float2(attribute_at_bary(ggAxis[0].x, ggAxis[0].y, ggAxis[0].z, bary), attribute_at_bary(ggAxis[1].x, ggAxis[1].y, ggAxis[1].z, bary));
+				gg_motion += gg_cloth_sway(material, ggAt, ggDown, ggSide, true, ggLean) - gg_cloth_sway(material, ggAt, ggDown, ggSide, false, ggLean);
 			}
 #endif // SURFACE_LOAD_ENABLE_WIND
 		}
@@ -1155,9 +1169,10 @@ struct Surface
 		else if (gg_is_cloth(material))
 		{
 			float3 ggLean;
-			pre0 += gg_cloth_sway(material, pre0, data0.w, true, ggLean);
-			pre1 += gg_cloth_sway(material, pre1, data1.w, true, ggLean);
-			pre2 += gg_cloth_sway(material, pre2, data2.w, true, ggLean);
+			const float2x3 ggAxis = gg_cloth_axis();
+			pre0 += gg_cloth_sway(material, pre0, data0.w, ggAxis._m00_m10, true, ggLean);
+			pre1 += gg_cloth_sway(material, pre1, data1.w, ggAxis._m01_m11, true, ggLean);
+			pre2 += gg_cloth_sway(material, pre2, data2.w, ggAxis._m02_m12, true, ggLean);
 		}
 		pre = attribute_at_bary(pre0, pre1, pre2, bary);
 #else
@@ -1250,9 +1265,10 @@ struct Surface
 		else if (gg_is_cloth(material))
 		{
 			float3 ggLean;
-			P0 += gg_cloth_sway(material, P0, data0.w, false, ggLean);
-			P1 += gg_cloth_sway(material, P1, data1.w, false, ggLean);
-			P2 += gg_cloth_sway(material, P2, data2.w, false, ggLean);
+			const float2x3 ggAxis = gg_cloth_axis();
+			P0 += gg_cloth_sway(material, P0, data0.w, ggAxis._m00_m10, false, ggLean);
+			P1 += gg_cloth_sway(material, P1, data1.w, ggAxis._m01_m11, false, ggLean);
+			P2 += gg_cloth_sway(material, P2, data2.w, ggAxis._m02_m12, false, ggLean);
 		}
 #endif // SURFACE_LOAD_ENABLE_WIND
 
@@ -1307,9 +1323,10 @@ struct Surface
 		else if (gg_is_cloth(material))
 		{
 			float3 ggLean;
-			P0 += gg_cloth_sway(material, P0, data0.w, false, ggLean);
-			P1 += gg_cloth_sway(material, P1, data1.w, false, ggLean);
-			P2 += gg_cloth_sway(material, P2, data2.w, false, ggLean);
+			const float2x3 ggAxis = gg_cloth_axis();
+			P0 += gg_cloth_sway(material, P0, data0.w, ggAxis._m00_m10, false, ggLean);
+			P1 += gg_cloth_sway(material, P1, data1.w, ggAxis._m01_m11, false, ggLean);
+			P2 += gg_cloth_sway(material, P2, data2.w, ggAxis._m02_m12, false, ggLean);
 		}
 #endif // SURFACE_LOAD_ENABLE_WIND
 
