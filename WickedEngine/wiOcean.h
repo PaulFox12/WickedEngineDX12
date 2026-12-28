@@ -11,6 +11,9 @@ namespace wi
 	// this many mips: turning the camera slides the grid over the waves, and waves finer than it flickered through the
 	// surface; below 0 as before (the finest level everywhere, no mips made)
 	extern float gg_ocean_geomlod;
+	extern int gg_ocean_far;			// GG (#316): the far sea's repeating pattern: 0 as it was, 1 noise by 160 m (Wicked's), 2 shared with a turned reading of the waves
+	extern float gg_ocean_fine;			// GG (#316): finer ripples close by, their share (0 none, 1 Wicked's)
+	extern float gg_ocean_farslope;		// GG (#316): the noise's slope (mode 1) times this
 	// GG: the waves' own motion in the velocity buffer, for FSR and the TAA (#283): last frame's displacement kept and each point's
 	// move since then added to the camera's; 0 as before (the waves read as standing still)
 	extern int gg_ocean_wavemotion;

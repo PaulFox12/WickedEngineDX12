@@ -6,6 +6,7 @@
 #include "wiBacklog.h"
 #include "wiEventHandler.h"
 #include "wiTimer.h"
+#include "perlin.h"
 #include "wiVector.h"
 
 #include <algorithm>
@@ -19,6 +20,9 @@ using namespace wi::scene;
 namespace wi
 {
 	float gg_ocean_geomlod = 0.5f;
+	int gg_ocean_far = 0;
+	float gg_ocean_fine = 0.0f;
+	float gg_ocean_farslope = 1.0f;
 	int gg_ocean_wavemotion = 1;
 	float gg_ocean_tintlight = 2.0f;
 	int gg_ocean_cover = 1;
@@ -86,6 +90,7 @@ namespace wi
 		Shader		wireframePS;
 		Shader		oceanSurfPS;
 		Shader		ggLocalWaveCS; // GG (#296)
+		Texture		gg_perlinTex; // GG (#316)
 
 		RasterizerState		rasterizerState;
 		RasterizerState		wireRS;
@@ -431,6 +436,8 @@ namespace wi
 		cb.xOceanWaveScale = std::isfinite(params.gg_wave_scale) ? std::max(0.0f, std::min(8.0f, params.gg_wave_scale)) : 1.0f;
 		cb.xOceanShoreMap = (shoreHeightMap != nullptr && shoreHeightMap->IsValid()) ? shoreMapParams : XMFLOAT4(0, 0, 0, 0);
 		cb.xOceanGeomLodBias = gg_ocean_geomlod;
+		// GG (#316): Wicked's noise slope is 0.000005 x the wave amplitude for a 50 m patch of 512; a slope goes with the texel here
+		cb.xOceanFar = XMFLOAT4((float)gg_ocean_far, std::min(1.0f, std::max(0.0f, gg_ocean_fine)), 0.000005f * params.wave_amplitude * cb.xOceanWaveScale * (cb.xOceanTexelLength / (50.0f / 512.0f)) * gg_ocean_farslope, 0);
 		cb.xOceanTintLight = std::max(0.0f, gg_ocean_tintlight);
 		cb.xOceanSkyCoverKeep = std::min(1.0f, std::max(0.0f, gg_ocean_coverkeep));
 		cb.xOceanTintProbe = gg_ocean_tintprobe;
@@ -790,6 +797,7 @@ namespace wi
 
 		device->BindResource(&displacementMap, 0, cmd);
 		device->BindResource(&gradientMap, 1, cmd);
+		device->BindResource(&gg_perlinTex, 4, cmd); // GG (#316)
 		device->BindResource(gg_ocean_wavemotion != 0 && gg_displacementMapPrev.IsValid() ? &gg_displacementMapPrev : &displacementMap, 3, cmd); // GG: #283
 		if (shoreHeightMap != nullptr && shoreHeightMap->IsValid())
 		{
@@ -862,6 +870,29 @@ namespace wi
 
 		LoadShaders();
 		wi::fftgenerator::LoadShaders();
+
+		// GG (#316): the noise the far sea can take its slopes from, as Wicked makes it (3cffab68)
+		{
+			TextureDesc desc;
+			desc.bind_flags = BindFlag::SHADER_RESOURCE;
+			desc.width = 64;
+			desc.height = 64;
+			desc.mip_levels = 7;
+			desc.format = Format::R16G16B16A16_FLOAT;
+			const uint32_t data_stride = GetFormatStride(desc.format);
+			SubresourceData initdata[7] = {};
+			const uint8_t* src = perlin;
+			for (uint32_t mip = 0; mip < desc.mip_levels; ++mip)
+			{
+				const uint32_t w = std::max(1u, desc.width >> mip), h = std::max(1u, desc.height >> mip);
+				initdata[mip].data_ptr = src;
+				initdata[mip].row_pitch = w * data_stride;
+				src += w * h * data_stride;
+			}
+			GraphicsDevice* device = GetDevice();
+			device->CreateTexture(&desc, initdata, &gg_perlinTex);
+			device->SetName(&gg_perlinTex, "ocean_internal::gg_perlinTex");
+		}
 
 		wilog("wi::Ocean Initialized (%d ms)", (int)std::round(timer.elapsed()));
 	}
