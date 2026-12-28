@@ -2075,7 +2075,12 @@ namespace wi::scene
 
 		constexpr bool IsOceanEnabled() const { return _flags & OCEAN_ENABLED; }
 		constexpr bool IsRealisticSky() const { return _flags & REALISTIC_SKY; }
-		constexpr bool IsVolumetricClouds() const { return _flags & VOLUMETRIC_CLOUDS; }
+		// GG: and only with some cloud to draw: GameGuru leaves the flag on for a clear sky, and the passes drew none for 0.15 ms
+		constexpr bool IsVolumetricClouds() const
+		{
+			return (_flags & VOLUMETRIC_CLOUDS) && (volumetricCloudParameters.layerFirst.coverageAmount > 0 || volumetricCloudParameters.layerFirst.coverageMinimum > 0
+				|| volumetricCloudParameters.layerSecond.coverageAmount > 0 || volumetricCloudParameters.layerSecond.coverageMinimum > 0);
+		}
 		constexpr bool IsHeightFog() const { return _flags & HEIGHT_FOG; }
 		constexpr bool IsVolumetricCloudsCastShadow() const { return _flags & VOLUMETRIC_CLOUDS_CAST_SHADOW; }
 		constexpr bool IsOverrideFogColor() const { return _flags & OVERRIDE_FOG_COLOR; }
