@@ -266,6 +266,20 @@ namespace wi::scene
 		// GG (#313): the ray scene for reflections alone: no grass, no particles (their triangles were built again for every ray scene, every
 		// frame, and every ray through them read a texture a blade), and no object beyond the rays or too small to make out in one
 		static bool gg_rt_lean;
+		// GG (#321): feet set on uneven ground: a character's legs (the thigh, the calf and the foot, each with the bones that hang from it),
+		// how far each foot is to be lifted (or let down) and the ground's normal under it. Bent in the skinning alone, as the bones were
+		// animated: the transforms stay as they are, so what hangs in a hand doesn't move
+		struct GGFootRig
+		{
+			wi::ecs::Entity joint[2][3] = {};
+			wi::vector<wi::ecs::Entity> hang[2][3];
+			float raise[2] = { 0, 0 };
+			XMFLOAT3 normal[2] = { XMFLOAT3(0, 1, 0), XMFLOAT3(0, 1, 0) };
+		};
+		static wi::vector<const GGFootRig*> gg_foot_rigs;	// this frame's
+		struct GGBoneFix { XMFLOAT4 turn; XMFLOAT3 pivot; XMFLOAT3 to; };
+		wi::unordered_map<wi::ecs::Entity, GGBoneFix> gg_bone_fixes;
+		void GG_PlaceFeet();
 		int gg_rt_idle_frames = 0; // GG: frames since the ray scene was last asked for
 		void SetAccelerationStructureUpdateRequested(bool value = true) { acceleration_structure_update_requested = value; }
 		bool IsAccelerationStructureUpdateRequested() const { return acceleration_structure_update_requested; }

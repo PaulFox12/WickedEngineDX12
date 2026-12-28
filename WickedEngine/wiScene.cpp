@@ -376,6 +376,69 @@ namespace wi::scene
 	bool gg_occlusion_sc_invert_test = false;          // GGMAX BR-0056: harness predicate control only
 
 	bool Scene::gg_rt_lean = true;
+	wi::vector<const Scene::GGFootRig*> Scene::gg_foot_rigs;
+	// GG (#321): each leg bent as two bones on a hinge, so its foot comes to its new height with the knee still facing where it faced
+	void Scene::GG_PlaceFeet()
+	{
+		gg_bone_fixes.clear();
+		auto turn_between = [](XMVECTOR a, XMVECTOR b) {
+			a = XMVector3Normalize(a);
+			b = XMVector3Normalize(b);
+			const XMVECTOR axis = XMVector3Cross(a, b);
+			const float s = XMVectorGetX(XMVector3Length(axis)), c = XMVectorGetX(XMVector3Dot(a, b));
+			return s < 0.00001f ? XMQuaternionIdentity() : XMQuaternionRotationAxis(axis, std::atan2(s, c));
+		};
+		for (const GGFootRig* rig : gg_foot_rigs)
+		{
+			for (int side = 0; side < 2; ++side)
+			{
+				const TransformComponent* joint[3];
+				bool all = true;
+				for (int j = 0; j < 3; ++j)
+				{
+					joint[j] = transforms.GetComponent(rig->joint[side][j]);
+					all = all && joint[j] != nullptr;
+				}
+				if (!all)
+					continue;
+				const XMVECTOR hip = joint[0]->GetPositionV(), knee = joint[1]->GetPositionV(), ankle = joint[2]->GetPositionV();
+				const float thigh = wi::math::Distance(hip, knee), calf = wi::math::Distance(knee, ankle);
+				if (!(thigh > 0.01f) || !(calf > 0.01f))
+					continue;
+				XMVECTOR goal = XMVectorAdd(ankle, XMVectorSet(0, rig->raise[side], 0, 0));
+				XMVECTOR leg = XMVectorSubtract(goal, hip);
+				float length = XMVectorGetX(XMVector3Length(leg));
+				const float longest = std::max((thigh + calf) * 0.998f, wi::math::Distance(hip, ankle)), shortest = std::abs(thigh - calf) + (thigh + calf) * 0.15f;
+				if (!(length > 0.01f))
+					continue;
+				const float fits = std::min(longest, std::max(shortest, length));
+				leg = XMVectorScale(leg, 1 / length);
+				length = fits;
+				goal = XMVectorAdd(hip, XMVectorScale(leg, length));
+				const XMVECTOR to_knee = XMVectorSubtract(knee, hip);
+				XMVECTOR bend = XMVectorSubtract(to_knee, XMVectorScale(leg, XMVectorGetX(XMVector3Dot(to_knee, leg))));
+				if (XMVectorGetX(XMVector3Length(bend)) < 0.05f)
+					continue; // a leg quite straight shows no way to bend
+				bend = XMVector3Normalize(bend);
+				const float along = (thigh * thigh - calf * calf + length * length) / (2 * length);
+				const float out = std::sqrt(std::max(0.0f, thigh * thigh - along * along));
+				const XMVECTOR knee_to = XMVectorAdd(hip, XMVectorAdd(XMVectorScale(leg, along), XMVectorScale(bend, out)));
+				GGBoneFix fix[3];
+				XMStoreFloat4(&fix[0].turn, turn_between(to_knee, XMVectorSubtract(knee_to, hip)));
+				XMStoreFloat3(&fix[0].pivot, hip);
+				XMStoreFloat3(&fix[0].to, hip);
+				XMStoreFloat4(&fix[1].turn, turn_between(XMVectorSubtract(ankle, knee), XMVectorSubtract(goal, knee_to)));
+				XMStoreFloat3(&fix[1].pivot, knee);
+				XMStoreFloat3(&fix[1].to, knee_to);
+				XMStoreFloat4(&fix[2].turn, turn_between(XMVectorSet(0, 1, 0, 0), XMLoadFloat3(&rig->normal[side])));
+				XMStoreFloat3(&fix[2].pivot, ankle);
+				XMStoreFloat3(&fix[2].to, goal);
+				for (int j = 0; j < 3; ++j)
+					for (Entity bone : rig->hang[side][j])
+						gg_bone_fixes[bone] = fix[j];
+			}
+		}
+	}
 	void Scene::Update(float dt)
 	{
 		GraphicsDevice* device = wi::graphics::GetDevice();
@@ -807,6 +870,8 @@ namespace wi::scene
 		RunProceduralAnimationUpdateSystem(ctx);
 
 		wi::physics::OverrideWehicleWheelTransforms(*this);
+
+		if (this == &GetScene()) GG_PlaceFeet(); // GG (#321)
 
 		RunArmatureUpdateSystem(ctx);
 
@@ -5779,6 +5844,17 @@ namespace wi::scene
 
 				XMMATRIX B = XMLoadFloat4x4(&armature.inverseBindMatrices[boneIndex]);
 				XMMATRIX W = XMLoadFloat4x4(&bone->world);
+				if (!gg_bone_fixes.empty()) // GG (#321): a leg's bone bent to the ground, about its own joint
+				{
+					auto fixed = gg_bone_fixes.find(boneEntity);
+					if (fixed != gg_bone_fixes.end())
+					{
+						const XMVECTOR turn = XMLoadFloat4(&fixed->second.turn);
+						for (int r = 0; r < 3; ++r)
+							W.r[r] = XMVectorSetW(XMVector3Rotate(W.r[r], turn), 0);
+						W.r[3] = XMVectorSetW(XMVectorAdd(XMVector3Rotate(XMVectorSubtract(W.r[3], XMLoadFloat3(&fixed->second.pivot)), turn), XMLoadFloat3(&fixed->second.to)), 1);
+					}
+				}
 				W.r[3] = XMVectorSubtract(W.r[3], ggPlace);
 				XMMATRIX M = B * W * R;
 
