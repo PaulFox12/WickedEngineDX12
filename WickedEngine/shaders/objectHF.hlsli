@@ -1434,10 +1434,10 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	{
 		gg_pressed = gg_ground_tracks(surface.P, dist, surface.N);
 		// bruised and the earth showing through wherever it was pressed at all, a shallow dry track too, then darker the deeper
-		const half gg_scuff = (half)smoothstep(0.01, 0.2, gg_pressed);
+		const half gg_scuff = (half)smoothstep(0.01, 0.13, gg_pressed);
 		const half gg_earth = dot(surface.albedo, half3(0.2126, 0.7152, 0.0722));
-		surface.albedo = lerp(surface.albedo, gg_earth * half3(0.86, 0.68, 0.5), 0.6 * gg_scuff);
-		surface.albedo *= 1 - 0.35 * gg_pressed * (gg_pressed > 0 ? 1 : 0.4);
+		surface.albedo = lerp(surface.albedo, gg_earth * half3(0.9, 0.68, 0.46), 0.75 * gg_scuff);
+		surface.albedo *= (1 - 0.16 * gg_scuff) * (1 - 0.25 * gg_pressed * (gg_pressed > 0 ? 1 : 0.4));
 		surface.occlusion *= 1 - 0.35 * saturate(gg_pressed);
 	}
 #endif // OBJECTSHADER_USE_NORMAL && !PREPASS && !GG_SUPERQUICK
