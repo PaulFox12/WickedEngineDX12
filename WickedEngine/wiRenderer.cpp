@@ -6854,8 +6854,15 @@ void UpdateVisibility(Visibility& vis)
 							// camera is inside the instance, mark it as visible in this frame:
 							occlusion_result.occlusionHistory |= 1;
 						}
+						else if (!occluded && occlusion_result.gg_asked_again == 0 && wi::scene::gg_occlusion_visible_every > 1
+							&& (args.jobIndex + (uint32_t)device->GetFrameCount()) % wi::scene::gg_occlusion_visible_every != 0)
+						{
+							// GG: in view as far as the last answer goes, and not its turn to be asked: no query is no answer, taken as visible
+						}
 						else
 						{
+							if (occlusion_result.gg_asked_again > 0)
+								occlusion_result.gg_asked_again--;
 							occlusion_result.occlusionQueries[vis.scene->queryheap_idx] = vis.scene->queryAllocator.fetch_add(1); // allocate new occlusion query from heap
 							occlusion_result.gg_culled_at_query[vis.scene->queryheap_idx] = occluded; // GGMAX BR-0046 instrument
 							// GG: gg_occlusion_sc_min_px (wiScene.h): the box's bounding sphere at its nearest point, in pixels of

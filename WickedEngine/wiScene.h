@@ -95,6 +95,7 @@ namespace wi::scene
 	// Default 8 frames: comfortably longer than the query latency (BufferCount frames behind)
 	// while still short enough to engage during camera motion.
 	extern uint32_t gg_occlusion_history_mask;
+	extern uint32_t gg_occlusion_visible_every; // GG: an object in view has its occlusion query made once in this many frames (1 every frame)
 	// GG: how far an occlusion query's box is grown past the object's bounds. Stock grows it by 0.001,
 	// which a float at GameGuru's world positions (100,000 units out a step is 0.0078) cannot hold, so
 	// a box object's query box falls on or behind its own faces and the object can hide itself: drawn for
@@ -454,6 +455,7 @@ namespace wi::scene
 			// and the instrument's: culled and too small in the frame this query slot was issued
 			bool gg_sc_small = false;
 			bool gg_small_at_query[wi::graphics::GraphicsDevice::GetBufferCount()] = {};
+			uint8_t gg_asked_again = 0; // GG: frames its query is still made every frame, after one that saw none of it (gg_occlusion_visible_every)
 
 			bool IsOccluded() const
 			{

@@ -351,6 +351,9 @@ namespace wi::scene
 	// GGMAX 3.28: consecutive-occluded-frame window for occlusion culling, as a bitmask.
 	// Default 8 frames. Stock Wicked used all 32, which cannot be met while the camera turns -
 	// see the long note at OcclusionResult::IsOccluded() in wiScene.h.
+	// GG: an object in view is asked whether it is hidden once in this many frames (its box drawn against the depth: those are the dear
+	// ones, 1.4 ms on Hanoi's street), not every frame; one seen hidden is asked every frame. 1 as before
+	uint32_t gg_occlusion_visible_every = 4;
 	uint32_t gg_occlusion_history_mask = 0xFFu;
 	// GG: an occlusion query's box growth: -1 Lee's BR-0004 (32 float steps of the largest of the box's and the camera's
 	// coordinates; the default since the 2026-11-06 merge: it covers the camera's magnitude too, and stopped the same
@@ -6571,6 +6574,7 @@ namespace wi::scene
 					if (visible)
 					{
 						occlusion_result.occlusionHistory |= 1; // visible
+						occlusion_result.gg_asked_again = 0; // GG
 						if (gg_occlusion_instrument && occlusion_result.gg_culled_at_query[queryheap_idx])
 						{
 							gg_occlusion_pops.fetch_add(1, std::memory_order_relaxed); // GGMAX BR-0046 instrument
@@ -6579,6 +6583,10 @@ namespace wi::scene
 								gg_occlusion_pops_small.fetch_add(1, std::memory_order_relaxed); // GG: left to pop by gg_occlusion_sc_min_px
 							}
 						}
+					}
+					else
+					{
+						occlusion_result.gg_asked_again = 16; // GG: may be going behind something: asked every frame until that is known
 					}
 				}
 				else
