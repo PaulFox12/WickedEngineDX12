@@ -1576,6 +1576,18 @@ namespace wi
 					wi::renderer::DRAWSCENE_TRANSPARENT |
 					wi::renderer::DRAWSCENE_MAINCAMERA
 				);
+				if (wi::renderer::gg_weapon_front_stamp)
+				{
+					// GG: its front faces, over the back faces' stamp
+					wi::renderer::DrawScene(
+						visibility_main,
+						RENDERPASS_PREPASS,
+						cmd,
+						wi::renderer::DRAWSCENE_TRANSPARENT |
+						wi::renderer::DRAWSCENE_MAINCAMERA |
+						wi::renderer::DRAWSCENE_GG_WEAPON_FRONT
+					);
+				}
 			}
 
 			wi::profiler::EndRange(range_objects); // GGMAX 3.34
@@ -1659,6 +1671,18 @@ namespace wi
 					wi::renderer::DRAWSCENE_TRANSPARENT |
 					wi::renderer::DRAWSCENE_MAINCAMERA
 				);
+				if (wi::renderer::gg_weapon_front_stamp)
+				{
+					// GG: its front faces, over the back faces' stamp
+					wi::renderer::DrawScene(
+						visibility_main,
+						RENDERPASS_PREPASS,
+						cmd,
+						wi::renderer::DRAWSCENE_TRANSPARENT |
+						wi::renderer::DRAWSCENE_MAINCAMERA |
+						wi::renderer::DRAWSCENE_GG_WEAPON_FRONT
+					);
+				}
 				device->RenderPassEnd(cmd);
 				wi::profiler::EndRange(range_weapons);
 			}

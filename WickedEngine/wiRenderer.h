@@ -209,6 +209,8 @@ namespace wi::renderer
 	// GGMAX 2.09: first-person weapon depth carve (DX11 BLENDMODE_FORCEDEPTH). Same selection-time
 	// nature as the flag above — live-toggleable via the harness SET_WEAPONDEPTH, no reload.
 	extern bool gg_weapon_forcedepth;
+	// GG: the weapon's visible (front) faces in the depth too, after its back faces' stamp (harness SET_WEAPONDEPTH's second value)
+	extern bool gg_weapon_front_stamp;
 	// GG: the AO reads a depth without the first person weapon (1, the default; 0 the depth with it, as before): stamped into the
 	// prepass, the gun was an occluder to the wall or ground just behind it and darkened a band round its outline. Harness
 	// SET_AONOWEAPON. The weapon depth stamps drawn in prepasses since the render path last read them, and the frames whose AO
@@ -676,6 +678,7 @@ namespace wi::renderer
 		DRAWSCENE_MAINCAMERA = 1 << 9, // If this is active, then ObjectComponent with SetNotVisibleInMainCamera(true) won't be drawn
 		DRAWSCENE_WIREFRAME_OVERLAY = 1 << 10, // draw wireframe overlay
 		DRAWSCENE_GG_SECOND_CHANCE = 1 << 12, // GGMAX BR-0056: draw ONLY the occlusion-culled objects that have a query this frame, each predicated on it
+		DRAWSCENE_GG_WEAPON_FRONT = 1 << 13, // GG: with the prepass and transparents: only the first person weapon's front faces, over its stamp (gg_weapon_front_stamp)
 	};
 
 	// GGMAX BR-0056: may a second-chance pass run for this visibility this frame? (setting on, occlusion culling on and

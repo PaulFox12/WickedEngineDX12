@@ -755,6 +755,9 @@
     <FxCompile Include="$(MSBuildThisFileDirectory)objectPS_prepass_alphatest.hlsl">
       <Filter>PS</Filter>
     </FxCompile>
+    <FxCompile Include="$(MSBuildThisFileDirectory)objectPS_prepass_weapon.hlsl">
+      <Filter>PS</Filter>
+    </FxCompile>
     <FxCompile Include="$(MSBuildThisFileDirectory)objectVS_prepass_alphatest.hlsl">
       <Filter>VS</Filter>
     </FxCompile>

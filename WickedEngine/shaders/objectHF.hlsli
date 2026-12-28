@@ -2076,6 +2076,9 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	color = saturateMediump(color);
 
 	half alphatest = material.GetAlphaTest() + meshinstance.GetAlphaTest();
+#ifdef GG_WEAPON_FRONT
+	alphatest = max(alphatest, 0.95); // GG: the first person weapon's front faces in the depth: solid parts alone (wiRenderer.cpp gg_weapon_front_stamp)
+#endif // GG_WEAPON_FRONT
 
 	half dithering = 0;
 #ifndef DISABLE_ALPHATEST

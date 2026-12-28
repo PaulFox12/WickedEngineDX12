@@ -382,6 +382,11 @@ bool gg_transparent_doublesided_nodepthwrite = true;
 //
 // Revert with setup.ini `weaponforcedepth=0`, or live with the harness `SET_WEAPONDEPTH 0`.
 bool gg_weapon_forcedepth = true;
+// GG: the stamp's back faces leave no depth where a front face has none behind it (the inside of a scope's tube), so what is drawn
+// by the scene's depth showed through the gun there (the distant lights) and its pixels took the world's motion. The front faces
+// follow the stamp, nearest first, where the weapon's picture is solid: its glass stays out, the world behind that is drawn
+bool gg_weapon_front_stamp = true;
+static Shader gg_weapon_front_ps;
 int gg_ao_noweapon_depth = 1;
 // GG: the other passes that read that depth when there is one: 1 the bounced light (SSGI), 2 the sky visibility
 int gg_noweapon_passes = 3;
@@ -1548,6 +1553,13 @@ static void gg_warm_variants(const GGWarmShape& shape, uint64_t key, wi::unorder
 			variant.bits.ggdepthmode = GGDEPTHMODE_FORCEDEPTH;
 			variant.bits.cullmode = (uint32_t)CullMode::FRONT;
 			variants.insert(variant.value);
+			if (gg_weapon_front_stamp)
+			{
+				variant.bits.ggdepthmode = GGDEPTHMODE_FORCEDEPTH_FILL;
+				variant.bits.cullmode = (uint32_t)CullMode::BACK;
+				variant.bits.alphatest = 1;
+				variants.insert(variant.value);
+			}
 		}
 		else if (carve && renderPass == RENDERPASS_MAIN)
 		{
@@ -2418,6 +2430,7 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_SIMPLE], "objectPS_simple.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_PREPASS], "objectPS_prepass.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_PREPASS_ALPHATEST], "objectPS_prepass_alphatest.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, gg_weapon_front_ps, "objectPS_prepass_weapon.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_PREPASS_DEPTHONLY_ALPHATEST], "objectPS_prepass_depthonly_alphatest.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_IMPOSTOR_PREPASS], "impostorPS_prepass.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_IMPOSTOR_PREPASS_DEPTHONLY], "impostorPS_prepass_depthonly.cso"); });
@@ -3563,9 +3576,11 @@ void LoadShaders()
 										// FORCEDEPTH BACKSIDE pipeline in its prepass. No STOCK entry — a
 										// stock transparent prepass pipeline must stay unbuildable so nothing
 										// can accidentally select one.
-										if (cullMode != (uint32_t)CullMode::FRONT)
+										// GG: and the front faces after it (gg_weapon_front_stamp), alpha tested by a shader of their own
+										const bool gg_front = cullMode == (uint32_t)CullMode::BACK && alphatest;
+										if (cullMode != (uint32_t)CullMode::FRONT && !gg_front)
 											continue;
-										gg_depthmodes[0] = GGDEPTHMODE_FORCEDEPTH;
+										gg_depthmodes[0] = gg_front ? GGDEPTHMODE_FORCEDEPTH_FILL : GGDEPTHMODE_FORCEDEPTH;
 									}
 									else if (renderPass == RENDERPASS_MAIN && transparency)
 									{
@@ -3616,6 +3631,8 @@ void LoadShaders()
 
 									SHADERTYPE realPS = GetPSTYPE((RENDERPASS)renderPass, alphatest, transparency, (MaterialComponent::SHADERTYPE)shaderType);
 									desc.ps = realPS < SHADERTYPE_COUNT ? &shaders[realPS] : nullptr;
+									if (gg_prepass_carve && gg_depthmode == GGDEPTHMODE_FORCEDEPTH_FILL)
+										desc.ps = &gg_weapon_front_ps; // GG
 
 									switch (blendMode)
 									{
@@ -3724,6 +3741,10 @@ void LoadShaders()
 										if (gg_depthmode == GGDEPTHMODE_FORCEDEPTH)
 										{
 											desc.dss = &depthStencils[DSSTYPE_WRITEONLY];
+										}
+										else if (gg_depthmode == GGDEPTHMODE_FORCEDEPTH_FILL)
+										{
+											desc.dss = &depthStencils[DSSTYPE_SHADOW]; // GG: the weapon's front faces: tested, written, no stencil
 										}
 										else if (blendMode == BLENDMODE_ADDITIVE)
 										{
@@ -5885,6 +5906,11 @@ void RenderMeshes(
 			{
 				continue;
 			}
+			const bool gg_front_stamp = (flags & DRAWSCENE_GG_WEAPON_FRONT) != 0;
+			if (gg_front_stamp && (!material.IsWeaponShader() || !material.IsForceDepth() || material.baseColor.w < 0.95f))
+			{
+				continue;
+			}
 
 			const PipelineState* pso = nullptr;
 			const PipelineState* pso_backside = nullptr; // only when separate backside rendering is required (transparent doublesided)
@@ -6105,7 +6131,17 @@ void RenderMeshes(
 						(filterMask & FILTER_TRANSPARENT) &&
 						variant.bits.blendmode != BLENDMODE_OPAQUE &&
 						material.IsForceDepth();
-					if (gg_carve_material && renderPass == RENDERPASS_PREPASS)
+					if (gg_front_stamp)
+					{
+						// GG: the front faces over the stamp above (gg_weapon_front_stamp): all the back faces are down by now, in a
+						// DrawScene of their own, so the weapon's several meshes still hide one another
+						variant.bits.ggdepthmode = GGDEPTHMODE_FORCEDEPTH_FILL;
+						variant.bits.cullmode = (uint32_t)CullMode::BACK;
+						variant.bits.alphatest = 1;
+						pso = gg_carve_material && renderPass == RENDERPASS_PREPASS ? GetObjectPSO(variant) : nullptr;
+						pso_backside = nullptr;
+					}
+					else if (gg_carve_material && renderPass == RENDERPASS_PREPASS)
 					{
 						// The Z-prepass half: one draw, back faces, same ALWAYS stamp. This is what puts
 						// the weapon back in front of GPU occlusion queries, the light-shaft sun cutout,
