@@ -1518,7 +1518,7 @@ struct alignas(16) FrameCB
 	int gg_smoke_index;		// the map, -1 none
 	float gg_smoke_strength;
 	float gg_smoke_soft;	// how fast the shadow comes in under the smoke's top
-	float gg_smoke_pad;
+	float gg_pave_depth;	// GG (#237): how deep the paving's joints lie under its stones close by, units (ggPaveWearHF.hlsli), 0 flat
 	float4 gg_rain_skymap;
 	float4 gg_rain_skyheight;
 	// GG (#263 stage 2b): the froxel fog's integrated grid for what is drawn after its apply pass (particles, transparents):

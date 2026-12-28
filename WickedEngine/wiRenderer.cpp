@@ -297,6 +297,7 @@ bool GG_WetPatchNear(float x, float z, float half)
 bool gg_rooms = true;
 float gg_rooms_light = 1.2f;
 float gg_rooms_day = 1.0f;
+float gg_pave_depth = 0.7f;
 wi::Resource gg_rooms_picture;
 float gg_sun_horizon_ease = 0.026f;
 
@@ -8221,6 +8222,7 @@ void UpdatePerFrameData(
 		frameCB.gg_rooms_index = device->GetDescriptorIndex(&gg_rooms_picture.GetTexture(), SubresourceType::SRV, gg_rooms_picture.GetTextureSRGBSubresource());
 	frameCB.gg_rooms_light = std::max(0.0f, gg_rooms_light);
 	frameCB.gg_rooms_day = std::max(0.0f, gg_rooms_day);
+	frameCB.gg_pave_depth = std::min(3.0f, std::max(0.0f, gg_pave_depth));
 	GG_SmokeShadowPrepare(scene, vis, frameCB); // GG (#315)
 	frameCB.gg_rain_skymap_index = -1;
 	frameCB.gg_froxel_index = -1; // GG (#263): filled after GG_FroxelFogPrepare (GG_FroxelFogFrameCB)

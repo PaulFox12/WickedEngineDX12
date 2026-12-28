@@ -107,6 +107,69 @@ float2 gg_pave_stone(float2 uv, uint4 userdata, out GGPaveStone stone)
 	return worn ? other + (stone.turned ? -d : d) : uv;
 }
 
+// GG (#237): the paving's depth close by. Its stones are known, so nothing is read for it: the joints lie sunk between them, each
+// stone's edge rounded into them, and each stone a little lower or higher than the next. 0 at a stone's top, 1 at a joint's bottom
+float gg_pave_sunk(float2 uv, uint4 userdata, out float joint)
+{
+	userdata.z = 0; // its own face, not another stone's
+	GGPaveStone stone;
+	gg_pave_stone(uv, userdata, stone);
+	const float2 off = stone.reach - abs(stone.at) - 0.07;	// to the joints, less half of one
+	const float edge = min(0.45, stone.reach.x * 0.25);
+	const float2 fall = saturate(1 - off / edge);
+	joint = max(fall.x, fall.y);
+	joint *= joint;
+	const float own = 0.32 * gg_pave_hash(stone.id + int2(127, 1709));
+	return lerp(own, 1, joint);
+}
+// where the eye's ray meets it: V to the eye, T and B along its u and v; dark how much of the light the joint's walls keep out
+float2 gg_pave_parallax(float2 uv, float3 V, float3 T, float3 B, float3 N, float3 sun, float dist, uint4 userdata, out float dark)
+{
+	dark = 1;
+	const float deep = GetFrame().gg_pave_depth * min(1.5, (userdata.y >> 24) / 16.0) * saturate((430 - dist) / 180);
+	const float facing = dot(V, N);
+	if (deep < 0.02 || facing < 0.06 || (userdata.y & 0xF) == 0)
+		return uv;
+	const float per_unit = rcp(asfloat(userdata.w));
+	const float2 slope = -float2(dot(V, T), dot(V, B)) / max(facing, 0.22) * deep * per_unit;
+	const int steps = 10;
+	float joint, was = gg_pave_sunk(uv, userdata, joint), at = 0;
+	[loop]
+	for (int i = 1; i <= steps; ++i)
+	{
+		const float t = i / (float)steps;
+		const float h = gg_pave_sunk(uv + slope * t, userdata, joint);
+		if (h <= t)
+		{
+			const float over = max(0, was - at), under = t - h;
+			at = lerp(at, t, over / max(over + under, 0.0001));
+			break;
+		}
+		was = h;
+		at = t;
+	}
+	uv += slope * at;
+	const float bottom = gg_pave_sunk(uv, userdata, joint);
+	dark = 1 - 0.4 * joint * saturate(deep / 0.5);
+	// the stone beside it stands in the sun's way
+	const float high = dot(sun, N);
+	[branch]
+	if (high > 0.06 && bottom > 0.05)
+	{
+		const float2 to_sun = float2(dot(sun, T), dot(sun, B)) / max(high, 0.15) * deep * per_unit;
+		float shade = 0;
+		[loop]
+		for (int k = 1; k <= 4; ++k)
+		{
+			const float up = bottom * k / 4.5;
+			float unused;
+			shade = max(shade, bottom - up - gg_pave_sunk(uv + to_sun * up, userdata, unused));
+		}
+		dark *= 1 - 0.5 * saturate(shade * 5) * saturate(deep / 0.4);
+	}
+	return uv;
+}
+
 // the paving's age: colour (linear), bump (the normal map's, -1 to 1) and the surface map (occlusion, roughness, metal,
 // reflectance) as sampled at the stone's face; up its normal's y, uv as the mesh has it, texel the pixel's size on it, units
 void gg_pave_age(GGPaveStone stone, float2 uv, float3 world, float up, float texel, uint4 userdata, inout float3 colour, inout float3 bump, inout float4 surface)

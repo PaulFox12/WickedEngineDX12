@@ -1475,6 +1475,9 @@ namespace wi::renderer
 	void GG_CapsuleShadow(const wi::graphics::Texture& ao, wi::graphics::CommandList cmd);
 	extern bool gg_rooms; // GG (#310): the rooms behind the windows
 	extern float gg_rooms_light, gg_rooms_day;
+	// GG (#237): how deep a pavement's or Fill Block's joints lie under its stones within a few metres of the eye, world units, times its own
+	// relief (0 flat, as before)
+	extern float gg_pave_depth;
 	extern wi::Resource gg_rooms_picture;
 	extern float gg_sun_horizon_ease;
 	extern bool gg_rain_tops_own;

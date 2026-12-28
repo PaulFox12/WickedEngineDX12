@@ -1016,9 +1016,16 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	const float gg_pave_texel = sqrt(length(cross(ddx(surface.P), ddy(surface.P))));
 	GGPaveStone gg_pave_at = (GGPaveStone)0;
 	float4 gg_pave_uv = uvsets;
+	float2 gg_pave_here = uvsets.xy;	// where the eye meets it, its joints sunk (#237)
+	float gg_pave_dark = 1;
 	[branch]
 	if (gg_pave)
-		gg_pave_uv = gg_pave_stone(uvsets.xy, material.userdata, gg_pave_at).xyxy;
+	{
+#ifdef OBJECTSHADER_USE_TANGENT
+		gg_pave_here = gg_pave_parallax(uvsets.xy, surface.V, surface.T.xyz, normalize(TBN[1]), normalize(input.nor), GetSunDirection(), dist, material.userdata, gg_pave_dark);
+#endif // OBJECTSHADER_USE_TANGENT
+		gg_pave_uv = gg_pave_stone(gg_pave_here, material.userdata, gg_pave_at).xyxy;
+	}
 #endif // GG_PAVEWEAR
 
 #if !defined(INTERIORMAPPING) && !defined(GG_SQ_FLAT)
@@ -1159,7 +1166,8 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 		float3 gg_pave_colour = surface.baseColor.rgb;
 		float3 gg_pave_bump = surface.bumpColor;
 		float4 gg_pave_surface = surfaceMap;
-		gg_pave_age(gg_pave_at, uvsets.xy, surface.P, input.nor.y, gg_pave_texel, material.userdata, gg_pave_colour, gg_pave_bump, gg_pave_surface);
+		gg_pave_age(gg_pave_at, gg_pave_here, surface.P, input.nor.y, gg_pave_texel, material.userdata, gg_pave_colour, gg_pave_bump, gg_pave_surface);
+		gg_pave_colour *= gg_pave_dark;
 		surface.baseColor.rgb = half3(gg_pave_colour);
 		surface.bumpColor = half3(gg_pave_bump);
 		surfaceMap = half4(gg_pave_surface);
