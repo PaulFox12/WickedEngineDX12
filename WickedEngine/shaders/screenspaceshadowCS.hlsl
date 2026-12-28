@@ -9,16 +9,17 @@ PUSHCONSTANT(postprocess, PostProcess);
 static const uint MAX_RTSHADOWS = 16;
 static const uint DOWNSAMPLE = 2;
 
-static const float thickness = 0.5;
 
 RWTexture2D<uint4> output : register(u0);
 
 #ifdef RTSHADOW
 RWTexture2D<float3> output_normals : register(u1);
 RWStructuredBuffer<uint4> output_tiles : register(u2);
+[numthreads(8, 4, 1)]
+#else
+[numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
 #endif // RTSHADOW
 
-[numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
 void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID, uint groupIndex : SV_GroupIndex)
 {
 	const float2 uv = ((float2)DTid.xy + 0.5) * postprocess.resolution_rcp;
@@ -51,6 +52,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 
 	const float range = postprocess.params0.x;
 	const uint samplecount = postprocess.params0.y;
+	const float thickness = postprocess.params0.z; // GG (#309): in world units, as the range is (0.5 and a bias of 0.02 were metres)
+	const float gg_bias = postprocess.params0.w;
 	const float stepsize = range / samplecount;
 	const float offset = abs(dither(DTid.xy + GetTemporalAASampleRotation()));
 #endif // RTSHADOW
@@ -83,14 +86,9 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 
 				ShaderEntity light = load_entity(entity_index);
 
-				if (!light.IsCastingShadow())
+				if (!light.IsCastingShadow() || light.IsStaticLight())
 				{
 					continue;
-				}
-
-				if (light.IsStaticLight())
-				{
-					continue; // static lights will be skipped (they are used in lightmap baking)
 				}
 
 				float3 L;
@@ -280,7 +278,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 							const float ray_depth_real = proj.w;
 							const float ray_depth_sample = texture_lineardepth.SampleLevel(sampler_point_clamp, proj.xy, 1) * GetCamera().z_far;
 							const float ray_depth_delta = ray_depth_real - ray_depth_sample;
-							if (ray_depth_delta > 0.02 && ray_depth_delta < thickness)
+							// GG: the bias grows with the distance, as the ground a pixel covers does
+							if (ray_depth_delta > gg_bias + ray_depth_real * 0.002 && ray_depth_delta < thickness + ray_depth_real * 0.002)
 							{
 								occlusion = 1 - pow(float(i) / float(samplecount), 8);
 
@@ -311,26 +310,16 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 #ifdef RTSHADOW
 	output_normals[DTid.xy] = saturate(N * 0.5 + 0.5);
 	
-	uint flatTileIdx = 0;
-	if (GTid.y < 4)
-	{
-		flatTileIdx = flatten2D(Gid.xy * uint2(1, 2) + uint2(0, 0), (postprocess.resolution + uint2(7, 3)) / uint2(8, 4));
-	}
-	else
-	{
-		flatTileIdx = flatten2D(Gid.xy * uint2(1, 2) + uint2(0, 1), (postprocess.resolution + uint2(7, 3)) / uint2(8, 4));
-	}
+	const uint flatTileIdx = flatten2D(Gid.xy, (postprocess.resolution + uint2(7, 3)) / uint2(8, 4));
 
 	// pack 4 lights into tile bitmask:
-	int lane_index = (DTid.y % 4) * 8 + (DTid.x % 8);
 	for (uint i = 0; i < 4; ++i)
 	{
-		uint bit = ((shadow_mask[0] >> (i * 8)) & 0xFF) ? (1u << lane_index) : 0;
+		uint bit = ((shadow_mask[0] >> (i * 8)) & 0xFF) ? (1u << groupIndex) : 0;
 		InterlockedOr(output_tiles[flatTileIdx][i], bit);
 	}
-	output[DTid.xy] = uint4(shadow_mask[0], shadow_mask[1], shadow_mask[2], shadow_mask[3]);
-#else
-	output[DTid.xy] = shadow_mask;
 #endif // RTSHADOW
+
+	output[DTid.xy] = shadow_mask;
 
 }

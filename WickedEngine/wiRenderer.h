@@ -2027,6 +2027,8 @@ namespace wi::renderer
 	void SetDebugNormalVis(bool value);
 	bool IsDebugNormalVis();
 	void SetScreenSpaceShadowsEnabled(bool value);
+	extern float gg_contact_thickness;	// GG (#309): the screen-space contact shadows' thickness of what casts and their bias, world units
+	extern float gg_contact_bias;
 	bool GetScreenSpaceShadowsEnabled();
 	void SetSurfelGIEnabled(bool value);
 	bool GetSurfelGIEnabled();

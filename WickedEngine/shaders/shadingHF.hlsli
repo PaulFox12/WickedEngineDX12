@@ -921,6 +921,20 @@ half4 InteriorMapping(in float3 P, in float3 N, in float3 V, in ShaderMaterial m
 	float4x4 interiorProjection = inverse(interiorTransform);
 	const float3 clipSpacePos = mul(interiorProjection, float4(P, 1)).xyz; // needs fp32 if offset is used
 
+	// GG (#310): a scale below 0 draws a grid of rooms, each that half size in the mesh's own space, in place of one the size of the mesh
+	[branch]
+	if (scale.x < 0)
+	{
+		float4x4 gg_local = inverse(meshinstance.transformRaw.GetMatrix());
+		float3 gg_room = abs((float3)scale);
+		float3 gg_ray = normalize(mul((float3x3)gg_local, -(float3)V)) / gg_room;
+		float3 gg_at = (mul(gg_local, float4(P, 1)).xyz - (float3)offset) / gg_room;
+		gg_at += gg_ray * 0.02 / max(0.0001, length(gg_ray)); // just inside the wall it is drawn on
+		float3 gg_in = frac(gg_at * 0.5) * 2 - 1;
+		float3 gg_far = max((1 - gg_in) / gg_ray, (-1 - gg_in) / gg_ray);
+		return cubemap.SampleLevel(sampler_linear_clamp, gg_in + gg_ray * min(gg_far.x, min(gg_far.y, gg_far.z)), 0);
+	}
+
 	// We can handle distortion by normals with refract:
 	half3 R = refract(-V, N, 1 - material.GetRefraction());
 

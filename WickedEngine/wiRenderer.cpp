@@ -21894,6 +21894,8 @@ void CreateScreenSpaceShadowResources(ScreenSpaceShadowResources& res, XMUINT2 r
 	device->CreateTexture(&desc, nullptr, &res.lowres);
 	device->SetName(&res.lowres, "lowres");
 }
+float gg_contact_thickness = 10.0f;
+float gg_contact_bias = 0.5f;
 void Postprocess_ScreenSpaceShadow(
 	const ScreenSpaceShadowResources& res,
 	const GPUBuffer& entityTiles_Opaque,
@@ -21916,6 +21918,8 @@ void Postprocess_ScreenSpaceShadow(
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	postprocess.params0.x = range;
 	postprocess.params0.y = (float)samplecount;
+	postprocess.params0.z = gg_contact_thickness; // GG (#309)
+	postprocess.params0.w = gg_contact_bias;
 	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
 	const GPUResource* uavs[] = {
