@@ -493,7 +493,6 @@ namespace wi
 		// PreRender when one of those turns on; dropped here so a resize re-evaluates.
 		debugUAV = {};
 		wi::renderer::CreateTiledLightResources(tiledLightResources, internalResolution);
-		wi::renderer::CreateScreenSpaceShadowResources(screenspaceshadowResources, internalResolution);
 
 		// These can trigger resource creations if needed:
 		setAO(ao);
@@ -563,7 +562,7 @@ namespace wi
 		// GGMAX: SSGI takes its normals from the depth when it alone would need the surface pass (gg_ssgi_depth_normals)
 		wi::renderer::gg_ssgi_normals_from_depth_now = wi::renderer::gg_ssgi_depth_normals != 0 && !visibility_shading_in_compute
 			&& !getSSREnabled() && !getRaytracedReflectionEnabled() && !getRaytracedDiffuseEnabled()
-			&& !wi::renderer::GetScreenSpaceShadowsEnabled() && !wi::renderer::GetRaytracedShadowsEnabled() && !wi::renderer::GetVXGIEnabled();
+			&& !wi::renderer::GetRaytracedShadowsEnabled() && !wi::renderer::GetVXGIEnabled();
 
 		if (rtMain_render.desc.sample_count != msaaSampleCount)
 		{
@@ -856,12 +855,14 @@ namespace wi
 		// Check whether shadow mask is required:
 		if (wi::renderer::GetScreenSpaceShadowsEnabled() || wi::renderer::GetRaytracedShadowsEnabled())
 		{
-			if (!rtShadow.IsValid())
+			// GG (#309): the contact shadows are the sun's alone, in the first slice (2, as one would not be an array to the shaders); the ray traced ones have a slice a light
+			const uint32_t gg_slices = wi::renderer::GetRaytracedShadowsEnabled() ? 16 : 2;
+			if (!rtShadow.IsValid() || rtShadow.desc.array_size != gg_slices)
 			{
 				TextureDesc desc;
 				desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 				desc.format = Format::R8_UNORM;
-				desc.array_size = 16;
+				desc.array_size = gg_slices;
 				desc.width = internalResolution.x;
 				desc.height = internalResolution.y;
 				desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
@@ -891,7 +892,6 @@ namespace wi
 			getSSGIEnabled() ||
 			getRaytracedReflectionEnabled() ||
 			getRaytracedDiffuseEnabled() ||
-			wi::renderer::GetScreenSpaceShadowsEnabled() ||
 			wi::renderer::GetRaytracedShadowsEnabled() ||
 			wi::renderer::GetVXGIEnabled()
 			)
@@ -1724,7 +1724,6 @@ namespace wi
 				(getSSGIEnabled() && !wi::renderer::gg_ssgi_normals_from_depth_now) ||
 				getRaytracedReflectionEnabled() ||
 				getRaytracedDiffuseEnabled() ||
-				wi::renderer::GetScreenSpaceShadowsEnabled() ||
 				wi::renderer::GetRaytracedShadowsEnabled() ||
 				wi::renderer::GetVXGIEnabled()
 				)
@@ -1785,11 +1784,11 @@ namespace wi
 
 			RenderSSGI(cmd);
 
-			if (wi::renderer::GetScreenSpaceShadowsEnabled())
+			// GG (#309): the sun's contact shadows by our own pass; the ray traced shadows, when on, hold them already
+			if (wi::renderer::GetScreenSpaceShadowsEnabled() && !wi::renderer::GetRaytracedShadowsEnabled())
 			{
-				wi::renderer::Postprocess_ScreenSpaceShadow(
-					screenspaceshadowResources,
-					tiledLightResources.entityTiles,
+				wi::renderer::GG_ContactShadow(
+					gg_ao_noweapons ? gg_rtLinearDepth_noweapons : rtLinearDepth,
 					rtLinearDepth,
 					rtShadow,
 					cmd,

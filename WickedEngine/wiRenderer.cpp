@@ -21896,6 +21896,53 @@ void CreateScreenSpaceShadowResources(ScreenSpaceShadowResources& res, XMUINT2 r
 }
 float gg_contact_thickness = 10.0f;
 float gg_contact_bias = 0.5f;
+float gg_contact_gone = 3000.0f;
+// GG (#309): the sun's contact shadows into the shadow mask's first slice (ggContactShadowCS); scenedepth the linear depth without the
+// first person gun (the same as lineardepth where there is none)
+void GG_ContactShadow(
+	const Texture& scenedepth,
+	const Texture& lineardepth,
+	const Texture& output,
+	CommandList cmd,
+	float range,
+	uint32_t samplecount
+)
+{
+	if (!ggContactShadowCS.IsValid())
+		return;
+	device->EventBegin("GG_ContactShadow", cmd);
+	auto prof_range = wi::profiler::BeginRangeGPU("Contact Shadows", cmd);
+
+	device->BindComputeShader(&ggContactShadowCS, cmd);
+
+	PostProcess postprocess = {};
+	postprocess.resolution.x = output.desc.width;
+	postprocess.resolution.y = output.desc.height;
+	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
+	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
+	postprocess.params0.x = range;
+	postprocess.params0.y = (float)samplecount;
+	postprocess.params0.z = gg_contact_thickness;
+	postprocess.params0.w = gg_contact_bias;
+	postprocess.params1.x = gg_contact_gone;
+	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+
+	device->BindResource(&scenedepth, 0, cmd);
+	device->BindResource(&lineardepth, 1, cmd);
+	device->BindUAV(&output, 0, cmd);
+
+	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+	device->Dispatch(
+		(output.desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
+		(output.desc.height + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
+		1,
+		cmd
+	);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout), cmd);
+
+	wi::profiler::EndRange(prof_range);
+	device->EventEnd(cmd);
+}
 void Postprocess_ScreenSpaceShadow(
 	const ScreenSpaceShadowResources& res,
 	const GPUBuffer& entityTiles_Opaque,

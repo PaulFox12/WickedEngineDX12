@@ -2029,6 +2029,8 @@ namespace wi::renderer
 	void SetScreenSpaceShadowsEnabled(bool value);
 	extern float gg_contact_thickness;	// GG (#309): the screen-space contact shadows' thickness of what casts and their bias, world units
 	extern float gg_contact_bias;
+	extern float gg_contact_gone;		// GG (#309): the distance they are gone by, world units
+
 	bool GetScreenSpaceShadowsEnabled();
 	void SetSurfelGIEnabled(bool value);
 	bool GetSurfelGIEnabled();

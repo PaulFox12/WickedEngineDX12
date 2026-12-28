@@ -441,7 +441,7 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 			if (surface.IsReceiveShadow() && light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (GetCamera().options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && GetCamera().texture_rtshadow_index >= 0)
 			{
 				uint shadow_index = entity_index - lights().first_item();
-				if (shadow_index < 16)
+				if (shadow_index < ((GetFrame().options & OPTION_BIT_RAYTRACED_SHADOWS) ? 16 : 1)) // GG (#309): the contact shadows are the sun's alone
 				{
 					shadow_mask = bindless_textures2DArray_half4[descriptor_index(GetCamera().texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
 				}
@@ -480,7 +480,7 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 				half shadow_mask = 1;
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 				[branch]
-				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (GetCamera().options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && GetCamera().texture_rtshadow_index >= 0)
+				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_RAYTRACED_SHADOWS) && (GetCamera().options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && GetCamera().texture_rtshadow_index >= 0)
 				{
 					uint shadow_index = entity_index - lights().first_item();
 					if (shadow_index < 16)
@@ -524,7 +524,7 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 				half shadow_mask = 1;
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 				[branch]
-				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (GetCamera().options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && GetCamera().texture_rtshadow_index >= 0)
+				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_RAYTRACED_SHADOWS) && (GetCamera().options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && GetCamera().texture_rtshadow_index >= 0)
 				{
 					uint shadow_index = entity_index - lights().first_item();
 					if (shadow_index < 16)
@@ -568,7 +568,7 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 				half shadow_mask = 1;
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 				[branch]
-				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (GetCamera().options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && GetCamera().texture_rtshadow_index >= 0)
+				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_RAYTRACED_SHADOWS) && (GetCamera().options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && GetCamera().texture_rtshadow_index >= 0)
 				{
 					uint shadow_index = entity_index - lights().first_item();
 					if (shadow_index < 16)
