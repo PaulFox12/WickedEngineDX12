@@ -45,6 +45,18 @@ GGOceanOut main(PSIn input)
 	const half4 gradientNear = texture_gradientmap.Sample(sampler_aniso_wrap, input.uv);
 	const half4 gradientFar = texture_gradientmap.Sample(sampler_aniso_wrap, input.uv * 0.125);
 	half4 gradient = lerp(gradientNear, gradientFar, gradient_fade);
+	// GG (#316): finer ripples close by, the same waves at a half, a quarter and an eighth of their size: without them the water
+	// a few metres off is as smooth as oil
+	const half gg_fine_share = xOceanFine * saturate(2 - dist / (100 * OCEAN_M_TO_UNITS));
+	[branch]
+	if (gg_fine_share > 0)
+	{
+		half2 gg_fine = 0;
+		[unroll]
+		for (uint gg_i = 1; gg_i <= 3; ++gg_i)
+			gg_fine += texture_gradientmap.Sample(sampler_aniso_wrap, input.uv * float(1u << gg_i)).rg;
+		gradient.rg += gg_fine * (gg_fine_share / 3);
+	}
 	
 	[branch]
 	if (GetCamera().texture_waterriples_index >= 0)

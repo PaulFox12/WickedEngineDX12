@@ -24,7 +24,7 @@ CBUFFER(OceanCB, CBSLOT_OTHER_OCEAN)
 
 	uint xOceanOutHeight;
 	uint xOceanSecondFieldOffset;	// the second packed FFT field (Dy); the first holds the height (real) and Dx (imaginary), a two-for-one real FFT
-	uint xOcean_padding2;
+	float xOceanFine;		// GG (#316): wi::gg_ocean_fine: the share of finer ripples on the waves close by (0 none, as before)
 	float xOceanTimeScale;
 
 	float xOceanChoppyScale;
