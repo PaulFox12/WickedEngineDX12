@@ -101,6 +101,7 @@
 #include "shadingHF.hlsli"
 #include "ggTerrainRockHF.hlsli" // GGMAX: Steep Rock on the terrain's chunks
 #include "ggTerrainWetHF.hlsli" // GGMAX: the wet ground's response (SetTerrainWetness)
+#include "ggTracksHF.hlsli" // GG (#320)
 #include "ggPaveWearHF.hlsli" // GG: worn paving (#306)
 #include "ggTerrainReliefHF.hlsli" // GG: the ground with depth close by (#237)
 #include "ggRoomsHF.hlsli" // GG: rooms behind the windows (#310)
@@ -1425,6 +1426,17 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	}
 #endif // OBJECTSHADER_USE_COMMON
 
+	float gg_pressed = 0;	// #320: a track or a footprint in the ground here, its soil fresh and a little darker
+#if defined(OBJECTSHADER_USE_NORMAL) && !defined(PREPASS) && !defined(GG_SUPERQUICK)
+	[branch]
+	if (GetFrame().gg_tracks_index >= 0 && material.IsGGTerrain())
+	{
+		gg_pressed = gg_ground_tracks(surface.P, dist, surface.N);
+		surface.albedo *= 1 - 0.42 * gg_pressed * (gg_pressed > 0 ? 1 : 0.4);
+		surface.occlusion *= 1 - 0.35 * saturate(gg_pressed);
+	}
+#endif // OBJECTSHADER_USE_NORMAL && !PREPASS && !GG_SUPERQUICK
+
 	// GGMAX: GameGuru's wet ground (SetTerrainWetness) on the terrain's chunks, as its DX11 terrain did: by the paint map's
 	// value (the four nearest cells blended), each painted texture glossier and darker by its own amounts (the table in
 	// gg_wet_buffer) and its bumps smoothed as water fills them; dry inside the dry boxes. Only where the colour is lit (not
@@ -1445,6 +1457,8 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 		if (any(gg_wetresp > 0))
 		{
 			gg_puddle = GGTerrainPuddle(surface.P, input.nor, gg_wetresp.x, gg_damp);
+			// #320: water stands in the deep of a rut while the ground is soaked
+			gg_puddle = max(gg_puddle, 0.8 * smoothstep(0.5, 0.85, gg_pressed) * saturate(gg_t.gg_wetness * 2.5 - 1.5));
 			[branch]
 			if (gg_puddle > 0)
 				gg_puddleN = GGTerrainPuddleNormal(surface.P, input.nor, GetFrame().time);

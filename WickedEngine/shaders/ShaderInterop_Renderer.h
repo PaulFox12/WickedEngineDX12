@@ -1531,7 +1531,8 @@ struct alignas(16) FrameCB
 	float gg_froxel_slices;
 	float gg_ground_depth;	// GG (#237): the ground's relief close by, times its height pictures' own (ggTerrainReliefHF.hlsli), 0 flat; -1 the atlas holds none
 	float2 gg_froxel_uvscale;
-	float2 gg_froxel_pad1;
+	int gg_tracks_index;	// GG (#320): the map of tracks and footprints (ggTracksHF.hlsli), -1 none; how deep the deepest is, units
+	float gg_tracks_relief;
 	// GG: the wet patches (Lua SetWetPatch: water spilt on dry ground), how many, then each one's place and 1 / its radius, and
 	// its amount, 1 / its height and the drops still falling on it (ggTerrainWetHF.hlsli GGWetPatchAt); last, so nothing before moves
 	uint gg_wet_patch_count;
@@ -1540,6 +1541,28 @@ struct alignas(16) FrameCB
 	uint gg_wet_patch_pad2;
 	float4 gg_wet_patch_at[8];
 	float4 gg_wet_patch_look[8];
+	float2 gg_tracks_centre;	// GG (#320): the tracks' map's middle; last, so nothing before moves
+	float2 gg_tracks_pad;
+};
+
+// GG (#320): a stamp into the map of tracks (ggTracksCS): texels from start on, a and b from there; half_width a boot's size
+#define GG_TRACKS_MAP 4096
+#define GG_TRACK_CLEAR 0
+#define GG_TRACK_TYRE 1
+#define GG_TRACK_PADS 2
+#define GG_TRACK_BOOT_LEFT 3
+#define GG_TRACK_BOOT_RIGHT 4
+#define GG_TRACK_FADE 5
+struct GGTracksPush
+{
+	int2 start;
+	uint2 size;
+	float2 a;
+	float2 b;
+	float half_width;
+	float deep;		// 0 to 1
+	uint kind;
+	float phase;	// how far the wheel had come at a, for its tread
 };
 
 enum SHADERCAMERA_OPTIONS

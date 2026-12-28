@@ -2284,6 +2284,7 @@ static Shader ggHdrProbeCS; // GG: the white screen probe (GG_HdrProbe_*)
 static Shader ggVolumetricTemporalCS; // GG: the volumetric lights averaged over frames (GG_VolumetricTemporal)
 static Shader ggCapsuleShadowCS; // GG: the characters' soft shadows into the AO (#311)
 static Shader ggFocusCS; // GG: what the focus blur is focused on (#314)
+static Shader ggTracksCS; // GG: tracks and footprints (#320)
 static Shader ggContactShadowCS; // GG: the sun's contact shadows (#309)
 static Shader ggSkyVisibilityCS; // GG: the share of the sky seen past the buildings, at half resolution (#284)
 static Shader ggSkyVisibilityApplyCS; // GG: and multiplied into the AO
@@ -2555,6 +2556,7 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggFroxelIntegrateCS, "ggFroxelIntegrateCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, ggFroxelApplyPS, "ggFroxelApplyPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggFocusCS, "ggFocusCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggTracksCS, "ggTracksCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggCapsuleShadowCS, "ggCapsuleShadowCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggContactShadowCS, "ggContactShadowCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityCS, "ggSkyVisibilityCS.cso"); });
@@ -7850,6 +7852,132 @@ void UpdateVisibility(Visibility& vis)
 
 	wi::profiler::EndRange(range); // Frustum Culling
 }
+// GG (#320): the map of tracks and footprints, a world unit a texel, laid over the world again and again: it follows the camera by
+// clearing the strips it newly covers
+bool gg_tracks = true;
+float gg_tracks_relief = 3.0f;
+float gg_tracks_minutes = 5.0f;
+uint32_t gg_tracks_stamped = 0;
+static Texture gg_tracks_map;
+static wi::vector<GGTracksPush> gg_tracks_jobs;
+static wi::vector<GGTrackStamp> gg_tracks_stamps;
+static int gg_tracks_x = INT_MAX, gg_tracks_z = 0;
+static float gg_tracks_left = 0;	// seconds until the last of them has faded
+static float gg_tracks_bands = 0;
+static uint32_t gg_tracks_band = 0;
+void GG_TracksStamp(const GGTrackStamp& stamp)
+{
+	if (gg_tracks && gg_tracks_stamps.size() < 96)
+		gg_tracks_stamps.push_back(stamp);
+}
+void GG_TracksClear()
+{
+	gg_tracks_stamps.clear();
+	gg_tracks_left = 0;
+	gg_tracks_x = INT_MAX;
+}
+static void GG_TracksPrepare(const Visibility& vis, FrameCB& frameCB, float dt)
+{
+	frameCB.gg_tracks_index = -1;
+	if (!gg_tracks || vis.camera == nullptr || (gg_tracks_stamps.empty() && gg_tracks_left <= 0))
+	{
+		gg_tracks_stamps.clear();
+		gg_tracks_x = INT_MAX;
+		return;
+	}
+	if (!gg_tracks_map.IsValid())
+	{
+		TextureDesc desc;
+		desc.width = GG_TRACKS_MAP;
+		desc.height = GG_TRACKS_MAP;
+		desc.format = Format::R8_UNORM;
+		desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
+		desc.layout = ResourceState::SHADER_RESOURCE;
+		device->CreateTexture(&desc, nullptr, &gg_tracks_map);
+		device->SetName(&gg_tracks_map, "gg_tracks_map");
+		gg_tracks_x = INT_MAX;
+	}
+	const int size = GG_TRACKS_MAP, snap = 64;
+	const int x = (int)std::floor((vis.camera->Eye.x - size / 2) / snap) * snap, z = (int)std::floor((vis.camera->Eye.z - size / 2) / snap) * snap;
+	auto clear = [](int cx, int cz, int w, int h) {
+		GGTracksPush push = {};
+		push.start = int2(cx, cz);
+		push.size = uint2((uint)w, (uint)h);
+		push.kind = GG_TRACK_CLEAR;
+		if (w > 0 && h > 0) gg_tracks_jobs.push_back(push);
+	};
+	if (gg_tracks_x == INT_MAX || std::abs(x - gg_tracks_x) >= size || std::abs(z - gg_tracks_z) >= size)
+	{
+		clear(x, z, size, size);
+	}
+	else
+	{
+		const int dx = x - gg_tracks_x, dz = z - gg_tracks_z;
+		clear(dx > 0 ? gg_tracks_x + size : x, z, std::abs(dx), size);
+		clear(x, dz > 0 ? gg_tracks_z + size : z, size, std::abs(dz));
+	}
+	gg_tracks_x = x;
+	gg_tracks_z = z;
+	// fading: a step toward the ground as it was for a band of rows at a time, the whole map 127 times in gg_tracks_minutes
+	const float whole = std::max(0.05f, gg_tracks_minutes) * 60;
+	gg_tracks_left -= dt;
+	gg_tracks_bands = std::min(gg_tracks_bands + dt * 127 * 64 / whole, 8.0f);
+	while (gg_tracks_bands >= 1)
+	{
+		GGTracksPush push = {};
+		push.start = int2(0, (int)gg_tracks_band * (size / 64));
+		push.size = uint2((uint)size, (uint)size / 64);
+		push.kind = GG_TRACK_FADE;
+		gg_tracks_jobs.push_back(push);
+		gg_tracks_band = (gg_tracks_band + 1) % 64;
+		gg_tracks_bands -= 1;
+	}
+	for (const GGTrackStamp& stamp : gg_tracks_stamps)
+	{
+		const float reach = stamp.kind >= GG_TRACK_BOOT_LEFT ? 9 * stamp.half_width : stamp.half_width + 5;
+		const int x0 = (int)std::floor(std::min(stamp.a.x, stamp.b.x) - reach), x1 = (int)std::ceil(std::max(stamp.a.x, stamp.b.x) + reach);
+		const int z0 = (int)std::floor(std::min(stamp.a.y, stamp.b.y) - reach), z1 = (int)std::ceil(std::max(stamp.a.y, stamp.b.y) + reach);
+		if (x0 < x || z0 < z || x1 >= x + size || z1 >= z + size || x1 - x0 > 700 || z1 - z0 > 700)
+			continue;
+		GGTracksPush push = {};
+		push.start = int2(x0, z0);
+		push.size = uint2((uint)(x1 - x0), (uint)(z1 - z0));
+		push.a = float2(stamp.a.x - x0, stamp.a.y - z0);
+		push.b = float2(stamp.b.x - x0, stamp.b.y - z0);
+		push.half_width = stamp.half_width;
+		push.deep = wi::math::saturate(stamp.deep);
+		push.kind = stamp.kind;
+		push.phase = stamp.phase;
+		gg_tracks_jobs.push_back(push);
+		gg_tracks_left = whole + 2;
+		gg_tracks_stamped++;
+	}
+	gg_tracks_stamps.clear();
+	frameCB.gg_tracks_index = device->GetDescriptorIndex(&gg_tracks_map, SubresourceType::SRV);
+	frameCB.gg_tracks_relief = gg_tracks_relief;
+	frameCB.gg_tracks_centre = float2((float)x + size / 2, (float)z + size / 2);
+}
+void GG_TracksUpdate(CommandList cmd)
+{
+	if (gg_tracks_jobs.empty() || !gg_tracks_map.IsValid() || !ggTracksCS.IsValid())
+		return;
+	static_assert(sizeof(GGTracksPush) == 48, "12 root constants");
+	device->EventBegin("GG_Tracks", cmd);
+	auto range = wi::profiler::BeginRangeGPU("Ground Tracks", cmd);
+	device->BindComputeShader(&ggTracksCS, cmd);
+	device->BindUAV(&gg_tracks_map, 0, cmd);
+	device->Barrier(GPUBarrier::Image(&gg_tracks_map, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS), cmd);
+	for (const GGTracksPush& push : gg_tracks_jobs)
+	{
+		device->PushConstants(&push, sizeof(push), cmd);
+		device->Dispatch((push.size.x + 7) / 8, (push.size.y + 7) / 8, 1, cmd);
+		device->Barrier(GPUBarrier::Memory(&gg_tracks_map), cmd); // one over another
+	}
+	device->Barrier(GPUBarrier::Image(&gg_tracks_map, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE), cmd);
+	gg_tracks_jobs.clear();
+	wi::profiler::EndRange(range);
+	device->EventEnd(cmd);
+}
 // GG (#315): the smoke's shadow map
 static const uint32_t GG_SMOKE_MAP = 1024;
 float gg_smoke_strength = 0.75f;
@@ -8226,6 +8354,7 @@ void UpdatePerFrameData(
 	frameCB.gg_pave_depth = std::min(3.0f, std::max(0.0f, gg_pave_depth));
 	frameCB.gg_ground_depth = wi::terrain::gg_ground_heights ? std::min(2.0f, std::max(0.0f, gg_ground_relief)) : -1.0f;
 	GG_SmokeShadowPrepare(scene, vis, frameCB); // GG (#315)
+	GG_TracksPrepare(vis, frameCB, dt); // GG (#320)
 	frameCB.gg_rain_skymap_index = -1;
 	frameCB.gg_froxel_index = -1; // GG (#263): filled after GG_FroxelFogPrepare (GG_FroxelFogFrameCB)
 	if (gg_rain_rings_ground > 0 || gg_rain_rings_tops > 0)

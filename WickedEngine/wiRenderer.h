@@ -2077,6 +2077,21 @@ namespace wi::renderer
 	extern float gg_smoke_reach;
 	extern uint32_t gg_smoke_drawn;
 	void GG_SmokeShadow(const Visibility& vis, wi::graphics::CommandList cmd);
+	// GG (#320): tracks and footprints pressed into the ground round the camera: a stamp's place in the world, the kinds and the rest as
+	// ShaderInterop_Renderer.h has them. gg_tracks_minutes how long the deepest takes to fade
+	struct GGTrackStamp
+	{
+		uint32_t kind = 0;
+		XMFLOAT2 a = XMFLOAT2(0, 0), b = XMFLOAT2(0, 0);
+		float half_width = 1, deep = 1, phase = 0;
+	};
+	extern bool gg_tracks;
+	extern float gg_tracks_relief;
+	extern float gg_tracks_minutes;
+	extern uint32_t gg_tracks_stamped;
+	void GG_TracksStamp(const GGTrackStamp& stamp);
+	void GG_TracksClear();
+	void GG_TracksUpdate(wi::graphics::CommandList cmd);
 	void GG_ContactShadow(
 		const wi::graphics::Texture& scenedepth,
 		const wi::graphics::Texture& lineardepth,

@@ -1907,6 +1907,7 @@ namespace wi
 					cmd
 				);
 				wi::renderer::GG_SmokeShadow(visibility_main, cmd); // GG (#315): after the particles' simulation, before anything is lit
+				wi::renderer::GG_TracksUpdate(cmd); // GG (#320)
 				wi::renderer::RefreshLightmaps(*scene, cmd);
 				wi::renderer::RefreshEnvProbes(visibility_main, cmd);
 				wi::renderer::PaintDecals(*scene, cmd);
