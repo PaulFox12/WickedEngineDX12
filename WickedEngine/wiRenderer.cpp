@@ -11470,8 +11470,10 @@ void DrawVolumeLights(
 
 				const XMVECTOR LightPos = XMLoadFloat3(&light.position);
 
+				// GG: as far as the shader marches it (volumetricLight_RectanglePS)
+				const float gg_reach = std::max(light.GetRange() * 0.6f, std::min(light.GetRange(), light.length * 0.5f + 60.0f));
 				XMStoreFloat4x4(&miscCb.g_xTransform,
-					XMMatrixScaling(light.GetRange(), light.GetRange(), light.GetRange()) *
+					XMMatrixScaling(gg_reach, gg_reach, gg_reach) *
 					XMMatrixRotationQuaternion(XMLoadFloat4(&light.rotation)) *
 					XMMatrixTranslationFromVector(LightPos) *
 					VP

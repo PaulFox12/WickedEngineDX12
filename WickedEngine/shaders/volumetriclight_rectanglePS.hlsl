@@ -42,14 +42,12 @@ float4 main(VertexToPixel input) : SV_TARGET
 	const half3 forward = cross(up, right);
 	const half light_length = max(0.01, light.GetLength());
 	const half light_height = max(0.01, light.GetHeight());
-	const float3 p0 = light.position - right * light_length * 0.5 + up * light_height * 0.5;
-	const float3 p1 = light.position + right * light_length * 0.5 + up * light_height * 0.5;
-	const float3 p2 = light.position + right * light_length * 0.5 - up * light_height * 0.5;
-	const float3 p3 = light.position - right * light_length * 0.5 - up * light_height * 0.5;
 
 	// GG: the march only where the view ray is inside the light's reach and before its face, summed by length over the range (as
 	// volumetricLight_PointPS): over the whole ray a sign a few units deep fell between two samples
-	const float range = light.GetRange();
+	// GG: the glow is all in the near part of the reach, so the march and the volume drawn (DrawVolumeLights) keep to that
+	const float reach = light.GetRange();
+	const float range = max(reach * 0.6, min(reach, light_length * 0.5 + 60));
 	const float3 rayDir = -V;
 	const float3 oc = nearP - light.position;
 	const float b = dot(oc, rayDir);
@@ -67,7 +65,7 @@ float4 main(VertexToPixel input) : SV_TARGET
 		return float4(0, 0, 0, 1);
 	if (tFar <= tNear)
 		return float4(0, 0, 0, 1);
-	const uint sampleCount = 14;
+	const uint sampleCount = 10;
 	const float stepSize = (tFar - tNear) / sampleCount;
 	P = nearP + rayDir * tFar + V * stepSize * dither(input.pos.xy);
 
@@ -81,29 +79,16 @@ float4 main(VertexToPixel input) : SV_TARGET
 		const float dist = sqrt(dist2);
 		L /= max(dist, 0.001);
 
-		half3 attenuation = attenuation_pointlight(dist2, range, range * range);
-		
-		// Solid angle based on the Frostbite presentation: Moving Frostbite to Physically Based Rendering by Sebastien Lagarde, Charles de Rousiers, Siggraph 2014
-		float3 v0 = normalize(p0 - P);
-		float3 v1 = normalize(p1 - P);
-		float3 v2 = normalize(p2 - P);
-		float3 v3 = normalize(p3 - P);
-		float3 n0 = normalize(cross(v0, v1));
-		float3 n1 = normalize(cross(v1, v2));
-		float3 n2 = normalize(cross(v2, v3));
-		float3 n3 = normalize(cross(v3, v0));
-		float g0 = acos(dot(-n0, n1));
-		float g1 = acos(dot(-n1, n2));
-		float g2 = acos(dot(-n2, n3));
-		float g3 = acos(dot(-n3, n0));
-		const float solid_angle = saturate(g0 + g1 + g2 + g3 - 2 * PI);
-	
-		attenuation *= solid_angle * 0.25 * (
-			saturate(dot(v0, L)) +
-			saturate(dot(v1, L)) +
-			saturate(dot(v2, L)) +
-			saturate(dot(v3, L))
-		);
+		half3 attenuation = sqr(saturate(1 - dist2 / (range * range)));
+
+		// GG: the panel's light there in closed form, from the nearest place on it, in place of its solid angle by four arc cosines a
+		// step (fitted to it: within a fifth where the glow is seen)
+		const float3 fromLight = P - light.position;
+		const float3 toP = fromLight - (float3)right * clamp(dot(fromLight, (float3)right), -light_length * 0.5, light_length * 0.5) - (float3)up * clamp(dot(fromLight, (float3)up), -light_height * 0.5, light_height * 0.5);
+		const float near2 = max(dot(toP, toP), 0.01);
+		const float near1 = sqrt(near2);
+		const float area = min((float)light_length, near1 * 3) * min((float)light_height, near1 * 3);
+		attenuation *= 1.1 * saturate(area * saturate(dot(toP, (float3)forward) / near1) / (near2 + area * 0.16)) * near2 / (near2 + area * 0.5);
 		
 		[branch]
 		if (light.IsCastingShadow())
@@ -136,7 +121,7 @@ float4 main(VertexToPixel input) : SV_TARGET
 	}
 
 	// GG: how thick the mist is where the light stands comes with its boost (WickedCall_SetSignLight)
-	accumulation *= (half)(g_xColor.y * stepSize / range);
+	accumulation *= (half)(g_xColor.y * stepSize / reach);
 
 	return saturateMediump(max(0, half4(accumulation * light.GetColor().rgb, 1)));
 }
