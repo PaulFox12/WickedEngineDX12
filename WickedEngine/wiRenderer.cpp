@@ -2273,6 +2273,9 @@ static Shader particleCompositePS;
 static Shader ggParticleCompositeCS; // GG: the particles drawn apart laid over the TAA's picture
 static Shader ggHdrProbeCS; // GG: the white screen probe (GG_HdrProbe_*)
 static Shader ggVolumetricTemporalCS; // GG: the volumetric lights averaged over frames (GG_VolumetricTemporal)
+static Shader ggCapsuleShadowCS; // GG: the characters' soft shadows into the AO (#311)
+static Shader ggFocusCS; // GG: what the focus blur is focused on (#314)
+static Shader ggContactShadowCS; // GG: the sun's contact shadows (#309)
 static Shader ggSkyVisibilityCS; // GG: the share of the sky seen past the buildings, at half resolution (#284)
 static Shader ggSkyVisibilityApplyCS; // GG: and multiplied into the AO
 static Shader ggLightViewCS; // GG: #293's screen views, a lighting source's own texture over the frame
@@ -2542,6 +2545,9 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggFroxelScatterCS, "ggFroxelScatterCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggFroxelIntegrateCS, "ggFroxelIntegrateCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, ggFroxelApplyPS, "ggFroxelApplyPS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggFocusCS, "ggFocusCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggCapsuleShadowCS, "ggCapsuleShadowCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggContactShadowCS, "ggContactShadowCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityCS, "ggSkyVisibilityCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityApplyCS, "ggSkyVisibilityCS_apply.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityPointCS, "ggSkyVisibilityCS_point.cso"); });
@@ -24036,6 +24042,130 @@ int GG_SkyMap_Descriptor(XMFLOAT4* at, XMFLOAT4* height)
 // resolution over GameGuru's height map, smoothed by the depth-aware blur the SSAO takes (the normals rebuilt from the depth are
 // noisy on leaves and grass right at the camera and drew stripes there, 2026-12-10), then the AO multiplied by it, so
 // everything that reads the AO (the objects, the visibility buffer's shading, the grass) takes it
+// GG (#311): the characters' soft shadows, into the AO. On, their strength 0-1, how far from its middle a character's shadow reaches
+// (units), the distance from the eye it is gone by, how far the light leans away from the sun (0 straight down) and half its cone's
+// angle. Lua SetCharacterShadows
+bool gg_capsules = false;
+float gg_capsules_strength = 0.8f;
+float gg_capsules_reach = 110.0f;
+float gg_capsules_distance = 2000.0f;
+float gg_capsules_lean = 0.45f;
+float gg_capsules_angle = 0.7f;
+uint32_t gg_capsules_drawn = 0;
+wi::vector<GGCapsuleCharacter> gg_capsule_characters;
+static GGCapsuleCB gg_capsule_cb = {};
+static XMFLOAT4 gg_capsule_rect = {}; // the part of the screen they reach, 0-1
+
+// after the scene's update: the bones where this frame draws them, in the camera's space
+void GG_CapsuleShadowPrepare(const Scene& scene, const CameraComponent& camera)
+{
+	gg_capsules_drawn = 0;
+	gg_capsule_cb.ggcap_count = 0;
+	if (!gg_capsules || gg_capsules_strength <= 0)
+		return;
+	const XMMATRIX V = camera.GetView();
+	XMFLOAT4X4 P;
+	XMStoreFloat4x4(&P, camera.GetProjection());
+	XMFLOAT4 rect = XMFLOAT4(1, 1, 0, 0);
+	for (const GGCapsuleCharacter& character : gg_capsule_characters)
+	{
+		const uint32_t slot = gg_capsule_cb.ggcap_count;
+		if (slot >= GG_CAPSULE_CHARACTERS)
+			break;
+		XMFLOAT3 low = XMFLOAT3(1e9f, 1e9f, 1e9f), high = XMFLOAT3(-1e9f, -1e9f, -1e9f);
+		uint32_t count = 0;
+		for (uint32_t i = 0; i < GG_CAPSULE_BONES; ++i)
+		{
+			XMFLOAT4& a = gg_capsule_cb.ggcap_a[slot * GG_CAPSULE_BONES + i];
+			XMFLOAT4& b = gg_capsule_cb.ggcap_b[slot * GG_CAPSULE_BONES + i];
+			a = b = XMFLOAT4(0, 0, 0, 0);
+			const GGCapsuleCharacter::Bone& bone = character.bones[i];
+			if (bone.radius <= 0)
+				continue;
+			const TransformComponent* ta = scene.transforms.GetComponent(bone.a);
+			const TransformComponent* tb = scene.transforms.GetComponent(bone.b);
+			if (ta == nullptr || tb == nullptr)
+				continue;
+			// from the eye before the turn: the world's floats are coarse far out
+			const XMFLOAT3 pa = ta->GetPosition(), pb = tb->GetPosition();
+			if (!(wi::math::DistanceSquared(pa, pb) < 150.0f * 150.0f))
+				continue; // a pose not made yet
+			XMFLOAT3 ends[2];
+			XMStoreFloat3(&ends[0], XMVector3TransformNormal(XMVectorSet(pa.x - camera.Eye.x, pa.y - camera.Eye.y, pa.z - camera.Eye.z, 0), V));
+			XMStoreFloat3(&ends[1], XMVector3TransformNormal(XMVectorSet(pb.x - camera.Eye.x, pb.y - camera.Eye.y, pb.z - camera.Eye.z, 0), V));
+			a = XMFLOAT4(ends[0].x, ends[0].y, ends[0].z, bone.radius);
+			b = XMFLOAT4(ends[1].x, ends[1].y, ends[1].z, 0);
+			for (const XMFLOAT3& end : ends)
+			{
+				low = wi::math::Min(low, end);
+				high = wi::math::Max(high, end);
+			}
+			count++;
+		}
+		if (count == 0)
+			continue;
+		const XMFLOAT3 middle = XMFLOAT3((low.x + high.x) * 0.5f, (low.y + high.y) * 0.5f, (low.z + high.z) * 0.5f);
+		const float away = wi::math::Length(middle);
+		const float left = wi::math::saturate((gg_capsules_distance - away) / std::max(1.0f, gg_capsules_distance * 0.3f));
+		if (left <= 0 || middle.z < -gg_capsules_reach)
+			continue;
+		XMFLOAT4 on = XMFLOAT4(0, 0, 1, 1);
+		if (middle.z > gg_capsules_reach * 1.2f)
+		{
+			// the square its sphere covers on screen, a little wide
+			const float z = middle.z - gg_capsules_reach;
+			const float x0 = std::min((middle.x - gg_capsules_reach) / z, (middle.x - gg_capsules_reach) / middle.z) * P._11 + P._31;
+			const float x1 = std::max((middle.x + gg_capsules_reach) / z, (middle.x + gg_capsules_reach) / middle.z) * P._11 + P._31;
+			const float y0 = std::min((middle.y - gg_capsules_reach) / z, (middle.y - gg_capsules_reach) / middle.z) * P._22 + P._32;
+			const float y1 = std::max((middle.y + gg_capsules_reach) / z, (middle.y + gg_capsules_reach) / middle.z) * P._22 + P._32;
+			on = XMFLOAT4(wi::math::saturate(x0 * 0.5f + 0.5f), wi::math::saturate(0.5f - y1 * 0.5f), wi::math::saturate(x1 * 0.5f + 0.5f), wi::math::saturate(0.5f - y0 * 0.5f));
+			if (on.x >= on.z || on.y >= on.w)
+				continue; // out of view
+		}
+		rect = XMFLOAT4(std::min(rect.x, on.x), std::min(rect.y, on.y), std::max(rect.z, on.z), std::max(rect.w, on.w));
+		gg_capsule_cb.ggcap_character[slot] = XMFLOAT4(middle.x, middle.y, middle.z, gg_capsules_reach);
+		gg_capsule_cb.ggcap_b[slot * GG_CAPSULE_BONES].w = left;
+		gg_capsule_cb.ggcap_count++;
+	}
+	// the light: down, leaning away from the sun while it is up
+	XMFLOAT3 axis = XMFLOAT3(0, 1, 0);
+	const XMFLOAT3 sun = scene.weather.sunDirection;
+	if (sun.y > 0.02f)
+	{
+		const float flat = std::sqrt(sun.x * sun.x + sun.z * sun.z);
+		if (flat > 0.001f)
+			axis = XMFLOAT3(sun.x / flat * gg_capsules_lean, 1, sun.z / flat * gg_capsules_lean);
+	}
+	XMFLOAT3 turned;
+	XMStoreFloat3(&turned, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&axis), V)));
+	gg_capsule_cb.ggcap_axis = XMFLOAT4(turned.x, turned.y, turned.z, wi::math::Clamp(gg_capsules_angle, 0.1f, 1.4f));
+	gg_capsule_cb.ggcap_strength = wi::math::saturate(gg_capsules_strength);
+	gg_capsule_rect = rect;
+	gg_capsules_drawn = gg_capsule_cb.ggcap_count;
+}
+
+void GG_CapsuleShadow(const Texture& ao, CommandList cmd)
+{
+	if (gg_capsule_cb.ggcap_count == 0 || !ggCapsuleShadowCS.IsValid() || !ao.IsValid() || gg_lightview == 11 || gg_lightview == 12)
+		return;
+	GGCapsuleCB cb = gg_capsule_cb;
+	cb.ggcap_size = XMUINT2(ao.desc.width, ao.desc.height);
+	cb.ggcap_from = XMUINT2(uint32_t(gg_capsule_rect.x * ao.desc.width) / POSTPROCESS_BLOCKSIZE * POSTPROCESS_BLOCKSIZE, uint32_t(gg_capsule_rect.y * ao.desc.height) / POSTPROCESS_BLOCKSIZE * POSTPROCESS_BLOCKSIZE);
+	const uint32_t right = std::min(ao.desc.width, uint32_t(gg_capsule_rect.z * ao.desc.width) + 1), bottom = std::min(ao.desc.height, uint32_t(gg_capsule_rect.w * ao.desc.height) + 1);
+	if (right <= cb.ggcap_from.x || bottom <= cb.ggcap_from.y)
+		return;
+	auto range = wi::profiler::BeginRangeGPU("Character Shadows", cmd);
+	device->EventBegin("GG_CapsuleShadow", cmd);
+	device->BindDynamicConstantBuffer(cb, CB_GETBINDSLOT(GGCapsuleCB), cmd);
+	device->BindComputeShader(&ggCapsuleShadowCS, cmd);
+	device->Barrier(GPUBarrier::Image(&ao, ao.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+	device->BindUAV(&ao, 0, cmd);
+	device->Dispatch((right - cb.ggcap_from.x + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, (bottom - cb.ggcap_from.y + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, 1, cmd);
+	device->Barrier(GPUBarrier::Image(&ao, ResourceState::UNORDERED_ACCESS, ao.desc.layout), cmd);
+	device->EventEnd(cmd);
+	wi::profiler::EndRange(range);
+}
+
 void GG_SkyVisibility(const Texture& ao, const Texture& lineardepth, CommandList cmd)
 {
 	if (!gg_skyvis_on || !ggSkyMap.IsValid() || !ggSkyVisibilityCS.IsValid() || !ggSkyVisibilityApplyCS.IsValid() || !ao.IsValid())

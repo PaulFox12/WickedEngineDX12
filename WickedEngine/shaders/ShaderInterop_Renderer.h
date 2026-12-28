@@ -1231,6 +1231,9 @@ struct alignas(16) ShaderFrustumCorners
 #endif // __cplusplus
 };
 
+// GG (#311): the characters' soft shadows (ggCapsuleShadowCS.hlsl): how many characters at once and a character's capsules
+static const uint GG_CAPSULE_CHARACTERS = 16;
+static const uint GG_CAPSULE_BONES = 12;
 static const float CAPSULE_SHADOW_AFFECTION_RANGE = 4; // how far away the capsule shadow can reach outside of their own radius
 static const float CAPSULE_SHADOW_BOLDEN = 1.1f; // multiplier for capsule shadow capsule radiuses globally
 

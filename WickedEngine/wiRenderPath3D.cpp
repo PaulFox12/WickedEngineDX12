@@ -937,6 +937,8 @@ namespace wi
 			}
 		}
 
+		wi::renderer::GG_CapsuleShadowPrepare(*scene, *camera); // GG (#311)
+
 		// Check for depth of field allocation:
 		// GG (#314): the focus blur eased in and out over about a fifth of a second
 		{
@@ -2744,6 +2746,7 @@ namespace wi
 			}
 			// GG: the AO multiplied by the share of the sky seen past the buildings and hills round each pixel (#284)
 			wi::renderer::GG_SkyVisibility(rtAO, rtLinearDepth, cmd);
+			wi::renderer::GG_CapsuleShadow(rtAO, cmd); // GG: and by the characters' soft shadows (#311)
 			// GG: this frame's AO averaged with the last's into the texture the lighting reads (PreRender chose it)
 			if (gg_aoTemporalThisFrame)
 			{

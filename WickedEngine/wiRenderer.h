@@ -1454,6 +1454,17 @@ namespace wi::renderer
 	extern bool gg_froxel_force_sun;
 	extern bool gg_froxel_height_medium;
 	extern bool gg_froxel_haze_ease;
+	// GG (#311): the characters' soft shadows: their bones for the frame, nearest first, a pair of joints a capsule (radius 0 none)
+	struct GGCapsuleCharacter
+	{
+		struct Bone { wi::ecs::Entity a = wi::ecs::INVALID_ENTITY, b = wi::ecs::INVALID_ENTITY; float radius = 0; } bones[GG_CAPSULE_BONES];
+	};
+	extern bool gg_capsules;
+	extern float gg_capsules_strength, gg_capsules_reach, gg_capsules_distance, gg_capsules_lean, gg_capsules_angle;
+	extern uint32_t gg_capsules_drawn;
+	extern wi::vector<GGCapsuleCharacter> gg_capsule_characters;
+	void GG_CapsuleShadowPrepare(const wi::scene::Scene& scene, const wi::scene::CameraComponent& camera);
+	void GG_CapsuleShadow(const wi::graphics::Texture& ao, wi::graphics::CommandList cmd);
 	extern float gg_sun_horizon_ease;
 	extern bool gg_rain_tops_own;
 	// GG: the wet patches (Lua SetWetPatch): water spilt on dry ground, each wet as the rain has it. amount 0 none

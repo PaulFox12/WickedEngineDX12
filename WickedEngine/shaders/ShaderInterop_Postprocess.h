@@ -215,6 +215,21 @@ struct PostprocessTileStatistics
 };
 
 // GG: the sky's light held back by the buildings and hills round a point (#284, ggSkyVisibilityCS), after the AO
+// GG (#311): the characters' soft shadows (ggCapsuleShadowCS.hlsl), everything in the camera's own space
+// (GG_CAPSULE_CHARACTERS and GG_CAPSULE_BONES are in ShaderInterop_Renderer.h)
+CBUFFER(GGCapsuleCB, CBSLOT_MSAO)
+{
+	float4 ggcap_axis;		// the way the soft light comes from, half its cone's angle in w
+	uint2 ggcap_size;
+	uint2 ggcap_from;
+	uint ggcap_count;
+	float ggcap_strength;
+	float2 ggcap_pad;
+	float4 ggcap_character[GG_CAPSULE_CHARACTERS];	// its middle, how far its shadow reaches in w
+	float4 ggcap_a[GG_CAPSULE_CHARACTERS * GG_CAPSULE_BONES];	// a capsule's one end, its radius in w (0 none)
+	float4 ggcap_b[GG_CAPSULE_CHARACTERS * GG_CAPSULE_BONES];	// its other end; the first one's w how much of the character's shadow is left
+};
+
 CBUFFER(GGSkyVisCB, CBSLOT_MSAO)
 {
 	float4 ggsky_map; // the height map's x and z at its corner, 1 / its width in world units, its mips
