@@ -16,7 +16,7 @@ float2 gg_ground_relief(ShaderMaterial material, SamplerState sam, float2 uv, fl
 	dark = 1;
 	const float size = GetScene().terrain.chunk_size;
 	const float2 to_edge = min(uv, 1 - uv) * size;
-	const float deep = GG_GROUND_RELIEF * GetFrame().gg_ground_depth * saturate((560 - dist) / 260) * saturate(min(to_edge.x, to_edge.y) * 0.1 - 0.1);
+	const float deep = GG_GROUND_RELIEF * GetFrame().gg_ground_depth * saturate((440 - dist) / 220) * saturate(min(to_edge.x, to_edge.y) * 0.1 - 0.1);
 	const float facing = dot(V, N);
 	[branch]
 	if (deep < 0.03 || facing < 0.05 || size <= 0)
@@ -26,7 +26,7 @@ float2 gg_ground_relief(ShaderMaterial material, SamplerState sam, float2 uv, fl
 	const float g = min(length(uv_dx), length(uv_dy));
 	const float4 dx = float4(g, 0, g, 0), dy = float4(0, g, 0, g);
 	const float2 slope = -(V - N * facing).xz / max(facing, 0.2) * deep * per_unit;
-	const int steps = facing > 0.6 ? 5 : 9;
+	const int steps = facing > 0.6 ? 4 : 6;
 	float was = 1 - material.textures[SURFACEMAP].SampleGrad(sam, uv.xyxy, dx, dy).a;
 	float at = 0;
 	[branch]
@@ -61,9 +61,9 @@ float2 gg_ground_relief(ShaderMaterial material, SamplerState sam, float2 uv, fl
 		const float2 to_sun = (sun - N * high).xz / max(high, 0.12) * deep * per_unit;
 		float shade = 0;
 		[loop]
-		for (int k = 1; k <= 3; ++k)
+		for (int k = 1; k <= 2; ++k)
 		{
-			const float up = at * k / 3.5;
+			const float up = at * k / 2.6;
 			shade = max(shade, at - up - (1 - material.textures[SURFACEMAP].SampleGrad(sam, (uv + to_sun * up).xyxy, dx, dy).a));
 		}
 		dark = 1 - 0.45 * saturate(shade * 6) * saturate(deep / 1.5);
