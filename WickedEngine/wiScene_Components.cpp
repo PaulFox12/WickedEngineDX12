@@ -522,6 +522,10 @@ namespace wi::scene
 		{
 			material.options_stencilref |= SHADERMATERIAL_OPTION_BIT_GG_PAVE;
 		}
+		if (_flags & GG_ROOMS) // GG: rooms behind the windows (#310)
+		{
+			material.options_stencilref |= SHADERMATERIAL_OPTION_BIT_GG_ROOMS;
+		}
 
 		material.options_stencilref |= wi::renderer::CombineStencilrefs(engineStencilRef, userStencilRef) << 24u;
 

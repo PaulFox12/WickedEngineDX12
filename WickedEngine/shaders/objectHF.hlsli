@@ -102,6 +102,7 @@
 #include "ggTerrainRockHF.hlsli" // GGMAX: Steep Rock on the terrain's chunks
 #include "ggTerrainWetHF.hlsli" // GGMAX: the wet ground's response (SetTerrainWetness)
 #include "ggPaveWearHF.hlsli" // GG: worn paving (#306)
+#include "ggRoomsHF.hlsli" // GG: rooms behind the windows (#310)
 
 // DEFINITIONS
 //////////////////
@@ -1203,6 +1204,20 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	surface.emissiveColor *= meshinstance.GetEmissive();
 #endif // !GG_SUPERQUICK
 #endif // OBJECTSHADER_USE_EMISSIVE
+
+#ifdef GG_PAVEWEAR
+	// GG: a room behind the window (#310): lit by the pane's own light, so it follows the lamps' hours and power with them; by
+	// day it takes a little of what falls on the window. The glass keeps its reflections
+	[branch]
+	if (material.IsGGRooms() && GetFrame().gg_rooms_index >= 0)
+	{
+		const float3 gg_ray = normalize(GetCamera().frustum_corners.screen_to_farplane(ScreenCoord) - GetCamera().position);
+		const GGRoom gg_in = gg_room(dist * abs(dot(surface.V, surface.facenormal)), meshinstance.transform.GetMatrix()._m03_m13_m23,
+			surface.facenormal, gg_ray, uvsets.zw, uvsets.xy, -0.5);
+		surface.baseColor.rgb = lerp(surface.baseColor.rgb, lerp(surface.baseColor.rgb * 0.25, gg_in.colour * gg_in.day, 0.8) * GetFrame().gg_rooms_day, gg_in.blend);
+		surface.emissiveColor = lerp(surface.emissiveColor, surface.emissiveColor * gg_in.colour * gg_in.light * GetFrame().gg_rooms_light, gg_in.blend);
+	}
+#endif // GG_PAVEWEAR
 
 #ifndef PREPASS
 	// GGMAX 1.62b tangent-vis: surface-map / emissive contributors

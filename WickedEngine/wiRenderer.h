@@ -1465,6 +1465,9 @@ namespace wi::renderer
 	extern wi::vector<GGCapsuleCharacter> gg_capsule_characters;
 	void GG_CapsuleShadowPrepare(const wi::scene::Scene& scene, const wi::scene::CameraComponent& camera);
 	void GG_CapsuleShadow(const wi::graphics::Texture& ao, wi::graphics::CommandList cmd);
+	extern bool gg_rooms; // GG (#310): the rooms behind the windows
+	extern float gg_rooms_light, gg_rooms_day;
+	extern wi::Resource gg_rooms_picture;
 	extern float gg_sun_horizon_ease;
 	extern bool gg_rain_tops_own;
 	// GG: the wet patches (Lua SetWetPatch): water spilt on dry ground, each wet as the rain has it. amount 0 none

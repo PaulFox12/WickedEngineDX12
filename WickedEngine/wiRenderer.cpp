@@ -291,6 +291,13 @@ bool GG_WetPatchNear(float x, float z, float half)
 // GG: the sun's light on surfaces and in the fog eased out over this much (the sine of an angle: 1.5 degrees) above where its ray
 // meets the planet, in place of a step to 0 at dawn and dusk (the user, run 2968). Into FrameCB gg_brdf.y; 0 the step. Harness
 // SET_SUNEASE
+// GG (#310): rooms seen behind the windows (MaterialComponent::GG_ROOMS, shaders/ggRoomsHF.hlsli): their picture (none without
+// it), a lit room's brightness against the plain pane's, and how much of the daylight a room gives back. Harness SET_ROOMS, Lua
+// SetWindowRooms
+bool gg_rooms = true;
+float gg_rooms_light = 3.0f;
+float gg_rooms_day = 1.0f;
+wi::Resource gg_rooms_picture;
 float gg_sun_horizon_ease = 0.026f;
 
 // GG: the vehicles' boxes a plant's pixels are clipped inside (objectHF.hlsli GGInKillBoxClip), into FrameCB each frame
@@ -8107,6 +8114,11 @@ void UpdatePerFrameData(
 		frameCB.gg_wet_patch_look[frameCB.gg_wet_patch_count] = XMFLOAT4(std::min(patch.amount, 1.0f), 1.0f / std::max(patch.height, 1.0f), wi::math::saturate(patch.drops), 0);
 		frameCB.gg_wet_patch_count++;
 	}
+	frameCB.gg_rooms_index = -1; // GG (#310): the rooms behind the windows
+	if (gg_rooms && gg_rooms_picture.IsValid())
+		frameCB.gg_rooms_index = device->GetDescriptorIndex(&gg_rooms_picture.GetTexture(), SubresourceType::SRV, gg_rooms_picture.GetTextureSRGBSubresource());
+	frameCB.gg_rooms_light = std::max(0.0f, gg_rooms_light);
+	frameCB.gg_rooms_day = std::max(0.0f, gg_rooms_day);
 	frameCB.gg_rain_skymap_index = -1;
 	frameCB.gg_froxel_index = -1; // GG (#263): filled after GG_FroxelFogPrepare (GG_FroxelFogFrameCB)
 	if (gg_rain_rings_ground > 0 || gg_rain_rings_tops > 0)

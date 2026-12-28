@@ -168,7 +168,9 @@ namespace wi::scene
 			GG_WEAPONSHADER = 1 << 28,
 			// GG: worn paving (#306: the spline tool's pavements), its stones each their own and aged by their place; its layout,
 			// wear, moss and tile size in userdata.y, z and w (ShaderInterop_Renderer.h)
-			GG_PAVE = 1 << 29
+			GG_PAVE = 1 << 29,
+			// GG: rooms seen behind the windows (#310): a mesh whose second texture coordinates say which part of a room lies behind
+			GG_ROOMS = 1 << 30
 		};
 		uint32_t _flags = CAST_SHADOW;
 
