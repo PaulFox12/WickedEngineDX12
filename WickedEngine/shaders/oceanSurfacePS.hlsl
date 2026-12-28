@@ -10,23 +10,6 @@
 
 Texture2D<float4> texture_ocean_displacementmap : register(t0);
 Texture2D<float4> texture_gradientmap : register(t1);
-Texture2D<float4> texture_perlin : register(t4); // GG (#316): from Wicked (3cffab68)
-
-// GG (#316): the sea's slopes read again turned by an angle (its sine and cosine) and at another size, the slope turned back: the
-// same waves, so the same roughness, on a tile that never lines up with the first one's
-half4 gg_turned_gradient(float2 uv, float2 sc, float scale, float2 offset)
-{
-	const float2 p = float2(uv.x * sc.y - uv.y * sc.x, uv.x * sc.x + uv.y * sc.y) * scale + offset;
-	const half4 g = texture_gradientmap.Sample(sampler_aniso_wrap, p);
-	return half4(g.x * sc.y + g.y * sc.x, -g.x * sc.x + g.y * sc.y, g.zw);
-}
-// GG (#316): two readings shared by a weight, scaled so that where they mix the waves are no flatter
-half4 gg_share_gradient(half4 a, half4 b, half w)
-{
-	half4 g = lerp(a, b, w);
-	g.xy *= rcp(sqrt(w * w + (1 - w) * (1 - w)));
-	return g;
-}
 
 // GG (2026-11-18): the velocity buffer is a second target in the main pass (wi::gg_ocean_fsr), written as the visibility pass
 // writes a still surface's: this pixel taken back by the camera's rotation and move at its own depth; the waves' own motion
@@ -62,42 +45,6 @@ GGOceanOut main(PSIn input)
 	const half4 gradientNear = texture_gradientmap.Sample(sampler_aniso_wrap, input.uv);
 	const half4 gradientFar = texture_gradientmap.Sample(sampler_aniso_wrap, input.uv * 0.125);
 	half4 gradient = lerp(gradientNear, gradientFar, gradient_fade);
-	// GG (#316): the far sea's pattern repeated every tile; from 20 m out the waves are shared, patch by patch in slow noise, with
-	// a second reading of them turned and at another size (2, ours), or give way to noise by 160 m (1, as Wicked has it)
-	[branch]
-	if (xOceanFar.x > 1.5)
-	{
-		const half gg_out = smoothstep(20 * OCEAN_M_TO_UNITS, 120 * OCEAN_M_TO_UNITS, dist);
-		[branch]
-		if (gg_out > 0)
-		{
-			const half gg_near_w = gg_out * smoothstep(-0.35, 0.35, noise_simplex_2D(input.uv * 0.43));
-			const half gg_far_w = smoothstep(-0.35, 0.35, noise_simplex_2D(input.uv * 0.061 + 17.3));
-			const half4 gg_near = gg_share_gradient(gradientNear, gg_turned_gradient(input.uv, float2(0.5299, 0.8480), 0.7710, float2(0.37, 0.61)), gg_near_w);
-			const half4 gg_far = gg_share_gradient(gradientFar, gg_turned_gradient(input.uv, float2(-0.3420, 0.9397), 0.1637, float2(0.13, 0.83)), gg_far_w * gg_out);
-			gradient = lerp(gg_near, gg_far, gradient_fade);
-		}
-	}
-	else if (xOceanFar.x > 0.5)
-	{
-		const float gg_move = -GetTime() * xOceanTimeScale * 0.06;
-		const float2 gg_noise = texture_perlin.Sample(sampler_linear_wrap, input.uv * 1.12 + gg_move).xy * 1.4
-			+ texture_perlin.Sample(sampler_linear_wrap, input.uv * 0.59 + gg_move).xy * 1.6
-			+ texture_perlin.Sample(sampler_linear_wrap, input.uv * 0.23 + gg_move).xy * 2.2;
-		const half gg_out = smoothstep(0.08, 0.8, saturate(dist * 0.005 / OCEAN_M_TO_UNITS));
-		gradient.rg = lerp(gradientNear.rg, gg_noise * xOceanFar.z, gg_out);
-		gradient.a = gradientNear.a * (1 - gg_out);
-	}
-	// GG (#316): finer ripples on the waves close by (Wicked's 81843412), the mips smoothing them away with distance
-	[branch]
-	if (xOceanFar.y > 0)
-	{
-		half2 gg_fine = 0;
-		[unroll]
-		for (uint gg_i = 1; gg_i <= 3; ++gg_i)
-			gg_fine += texture_gradientmap.Sample(sampler_aniso_wrap, input.uv * float(1u << gg_i)).rg;
-		gradient.rg += gg_fine * (xOceanFar.y / 3);
-	}
 	
 	[branch]
 	if (GetCamera().texture_waterriples_index >= 0)

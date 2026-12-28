@@ -52,8 +52,6 @@ CBUFFER(OceanCB, CBSLOT_OTHER_OCEAN)
 	float xOceanWaveScale;		// GG: wi::Ocean's gg_wave_scale (Lua SetWaterWaves): the waves' height and sway times this, live, no rebuild
 	float xOceanGGPad2;
 
-	float4 xOceanFar;			// GG (#316): x how the far sea's repeating pattern is broken up (wi::gg_ocean_far), y the fine ripples' share (gg_ocean_fine), z the noise's slope
-
 	int4 xOceanLocalIdx;		// GG (#296): the local wave layer: x this frame's state (bindless, -1 none), y last frame's (-1 none), w 1 on a fresh start
 	float4 xOceanLocal;			// GG (#296): its corner's world x, z, 1 / its size in units, its texel in uv
 	float4 xOceanLocalPrev;		// GG (#296): last frame's corner and 1 / size
