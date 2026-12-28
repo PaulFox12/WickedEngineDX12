@@ -50,7 +50,7 @@ CBUFFER(OceanCB, CBSLOT_OTHER_OCEAN)
 	float xOceanTintProbe;		// GG: wi::gg_ocean_tintprobe (tests): above 0 the water drawn magenta where its light's luminance is over this, green under
 	float xOceanTintProbeMode;	// GG: the light the probe reads: 0 all the diffuse light, 1 the sky's alone, 2 the sun's and lamps' alone
 	float xOceanWaveScale;		// GG: wi::Ocean's gg_wave_scale (Lua SetWaterWaves): the waves' height and sway times this, live, no rebuild
-	float xOceanGGPad2;
+	float xOceanUnderWindow;	// GG (#316): wi::gg_ocean_underwindow: above 0 the surface seen from under water shows the sky within Snell's window
 
 	int4 xOceanLocalIdx;		// GG (#296): the local wave layer: x this frame's state (bindless, -1 none), y last frame's (-1 none), w 1 on a fresh start
 	float4 xOceanLocal;			// GG (#296): its corner's world x, z, 1 / its size in units, its texel in uv

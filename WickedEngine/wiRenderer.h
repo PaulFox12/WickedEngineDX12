@@ -1750,6 +1750,12 @@ namespace wi::renderer
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd
 	);
+	// GG (#316): the view under water (underwaterCS): the sun's shafts, the lens's wobble, the waterline's width (each 0 off, 1 as
+	// made) and the water's light by the time of day and the depth (0 the fog's colour unlit, as before)
+	extern float gg_underwater_shafts;
+	extern float gg_underwater_wobble;
+	extern float gg_underwater_line;
+	extern float gg_underwater_light;
 	void Postprocess_Underwater(
 		const wi::graphics::Texture& input,
 		const wi::graphics::Texture& output,

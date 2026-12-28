@@ -26670,6 +26670,10 @@ void Postprocess_NormalsFromDepth(
 
 	device->EventEnd(cmd);
 }
+float gg_underwater_shafts = 1.0f;
+float gg_underwater_wobble = 1.0f;
+float gg_underwater_line = 1.0f;
+float gg_underwater_light = 1.0f;
 void Postprocess_Underwater(
 	const Texture& input,
 	const Texture& output,
@@ -26693,8 +26697,8 @@ void Postprocess_Underwater(
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	// GGMAX 3.120: params0.x = the GG opaque-ceiling mode (underwaterCS); the struct is uninitialised, so both
 	// params are set explicitly.
-	postprocess.params0 = XMFLOAT4(gg_opaque_ceiling ? 1.0f : 0.0f, 0, 0, 0);
-	postprocess.params1 = XMFLOAT4(0, 0, 0, 0);
+	postprocess.params0 = XMFLOAT4(gg_opaque_ceiling ? 1.0f : 0.0f, gg_underwater_shafts, gg_underwater_wobble, gg_underwater_line);
+	postprocess.params1 = XMFLOAT4(gg_underwater_light, std::max(0.01f, wi::gg_ocean_tintlight), 0, 0);
 	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
 	device->BindResource(&input, 0, cmd);

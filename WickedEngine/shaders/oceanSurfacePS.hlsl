@@ -280,6 +280,16 @@ GGOceanOut main(PSIn input)
 	}
 
 	ApplyLighting(surface, lighting, color);
+
+	// GG (#316): the surface from under water: the sky and the shore, bent by the waves, within Snell's window (49 degrees round
+	// straight up), and outside it the water's own colour mirrored; the fog between is underwaterCS's
+	[branch]
+	if (xOceanUnderWindow > 0 && GetCamera().position.y < xOceanWaterHeight && V.y < 0 && GetCamera().texture_refraction_index >= 0)
+	{
+		const half gg_window = (half)smoothstep(0.60, 0.74, abs(dot(V, surface.N)));
+		const half3 gg_sky = bindless_textures[descriptor_index(GetCamera().texture_refraction_index)].SampleLevel(sampler_linear_mirror, ScreenCoord + surface.N.xz * 0.3, 0).rgb;
+		color.rgb = lerp(lerp(color.rgb, gg_tint, 0.75), gg_sky, gg_window);
+	}
 	
 	// Blend out at distance:
 	color.a = saturate(1 - saturate(dist / GetCamera().z_far - 0.8) * 5.0); // fade will be on edge and inwards 20%

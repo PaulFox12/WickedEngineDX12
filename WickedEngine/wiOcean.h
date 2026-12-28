@@ -28,6 +28,8 @@ namespace wi
 	// lamps') is over this luminance, green under
 	extern float gg_ocean_tintprobe;
 	extern int gg_ocean_tintprobemode;
+	// GG (#316): the surface from under water: the sky and the shore within Snell's window, the water's own colour outside it; 0 as before
+	extern float gg_ocean_underwindow;
 	// GG (#296): the local wave layer: a square of the sea round the camera (GG_OCEAN_LOCAL_SIZE texels of gg_ocean_local_texel
 	// units) where a damped wave equation runs while disturbances come (GG_AddWaterDisturbance: a rotor's downwash each frame,
 	// a splash once) and for gg_ocean_local_linger seconds after; its height on the surface, its slope on the normal, the sea's
