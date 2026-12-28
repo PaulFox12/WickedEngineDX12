@@ -153,7 +153,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 			if (dir.y > 0.0001)
 				reach = min(reach, gg_camera_depth / dir.y);
 			const float t = GetTime();
-			float sum = 0;
+			float sum = 0, plain = 0;
 			[loop]
 			for (uint i = 0; i < 24; ++i)
 			{
@@ -162,12 +162,16 @@ void main(uint3 DTid : SV_DispatchThreadID)
 				const float slant = max(0, gg_camera_depth - dir.y * at) / S.y;
 				const float2 entry = GetCamera().position.xz + dir.xz * at + S.xz * slant;
 				const float sharp = exp(-(at + slant * 0.5) * 0.0011);
-				sum += lerp(1, gg_beams(entry, t), sharp) * exp(-k * (at + slant * 0.5)) * (reach * 2 * f / 24.0) * k;
+				const float share = exp(-k * (at + slant * 0.5)) * (reach * 2 * f / 24.0) * k;
+				sum += lerp(1, gg_beams(entry, t), sharp) * share;
+				plain += share;
 			}
+			// the beams against the light between them: a ray crosses many, which evens them out to a veil over the whole view
+			sum = max(0, plain * 0.22 + (sum - plain) * 2.6);
 			const float g = 0.55;
 			const float mu = dot(dir, S);
 			const float phase = (1 - g * g) / (4 * PI * pow(max(0.001, 1 + g * g - 2 * g * mu), 1.5));
-			const float3 tint = lerp(ocean.water_color.rgb / max(0.001, max(ocean.water_color.r, max(ocean.water_color.g, ocean.water_color.b))), 1, 0.25);
+			const float3 tint = lerp(ocean.water_color.rgb / max(0.001, max(ocean.water_color.r, max(ocean.water_color.g, ocean.water_color.b))), 1, 0.1);
 			color.rgb += gg_shafts * 0.35 * gg_sun * saturate(gg_L.y * 4) * tint * sum * phase;
 		}
 
