@@ -6382,6 +6382,10 @@ void RenderMeshes(
 			instancedBatch.lod = lod;
 			instancedBatch.gg_character = gg_character_here; // GGMAX BR-0063
 			instancedBatch.gg_distance = gg_wpe_interleave_here ? wi::math::Distance(vis.camera->Eye, instance.center) : 0.0f; // GGMAX BR-0028 (DrawScene's key, unrounded)
+			// GG: a flat piece lying on the ground or the water (a ripple, a scorch) seen from above, before the emitters standing
+			// on it: they have the same place, and its rings were cut through a bomb's splash
+			if (gg_wpe_interleave_here && vis.camera->Eye.y > instanceAABB._max.y && instanceAABB._max.y - instanceAABB._min.y < 6 && instanceAABB._max.x - instanceAABB._min.x > 12)
+				instancedBatch.gg_distance += instance.radius;
 		}
 
 		float dither = gg_no_fade ? instance.GetTransparency() : std::max(instance.GetTransparency(), std::max(0.0f, batch.GetDistance() - instance.fadeDistance) / instance.radius);
