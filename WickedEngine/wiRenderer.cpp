@@ -16640,8 +16640,8 @@ void RayTraceScene(
 	}
 
 	device->Dispatch(
-		(desc.width + RAYTRACING_LAUNCH_BLOCKSIZE - 1) / RAYTRACING_LAUNCH_BLOCKSIZE,
-		(desc.height + RAYTRACING_LAUNCH_BLOCKSIZE - 1) / RAYTRACING_LAUNCH_BLOCKSIZE,
+		(desc.width + 7) / 8,
+		(desc.height + 3) / 4,
 		1,
 		cmd
 	);
@@ -19664,8 +19664,8 @@ void Postprocess_RTAO(
 	device->ClearUAV(&output, 0, cmd);
 
 	device->Dispatch(
-		(postprocess.resolution.x + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
-		(postprocess.resolution.y + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
+		(postprocess.resolution.x + 7) / 8,
+		(postprocess.resolution.y + 3) / 4,
 		1,
 		cmd
 	);
@@ -19847,14 +19847,16 @@ void Postprocess_RTAO(
 	wi::profiler::EndRange(prof_range);
 	device->EventEnd(cmd);
 }
-void CreateRTDiffuseResources(RTDiffuseResources& res, XMUINT2 resolution)
+void CreateRTDiffuseResources(RTDiffuseResources& res, XMUINT2 resolution, PostProcessQuality quality)
 {
 	res.frame = 0;
+	res.quality = quality;
+	const uint32_t downscale = quality_downscalefactor(quality);
 
 	TextureDesc desc;
 	desc.type = TextureDesc::Type::TEXTURE_2D;
-	desc.width = resolution.x / 2;
-	desc.height = resolution.y / 2;
+	desc.width = resolution.x / downscale;
+	desc.height = resolution.y / downscale;
 	desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 	desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
 
@@ -19935,16 +19937,14 @@ void Postprocess_RTDiffuse(
 
 	BindCommonResources(cmd);
 
-	const TextureDesc& desc = output.desc;
-
-	// Render half-res:
 	PostProcess postprocess;
-	postprocess.resolution.x = desc.width / 2;
-	postprocess.resolution.y = desc.height / 2;
+	postprocess.resolution.x = res.texture_rayIndirectDiffuse.desc.width;
+	postprocess.resolution.y = res.texture_rayIndirectDiffuse.desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	rtdiffuse_range = range;
 	rtdiffuse_frame = (float)res.frame;
+	rtdiffuse_downscalefactor = (float)quality_downscalefactor(res.quality);
 	uint8_t instanceInclusionMask = 0xFF;
 	std::memcpy(&postprocess.params1.x, &instanceInclusionMask, sizeof(instanceInclusionMask));
 
@@ -19981,6 +19981,8 @@ void Postprocess_RTDiffuse(
 	{
 		device->EventBegin("RTDiffuse - spatial resolve", cmd);
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_RTDIFFUSE_SPATIAL], cmd);
+
+		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
 		const GPUResource* resarray[] = {
 			&res.texture_rayIndirectDiffuse,
@@ -20049,6 +20051,8 @@ void Postprocess_RTDiffuse(
 
 		device->EventEnd(cmd);
 	}
+
+	const TextureDesc& desc = output.desc;
 
 	// Full res:
 	postprocess.resolution.x = desc.width;
@@ -20578,14 +20582,16 @@ void Postprocess_SSGI(
 	wi::profiler::EndRange(profilerRange);
 	device->EventEnd(cmd);
 }
-void CreateRTReflectionResources(RTReflectionResources& res, XMUINT2 resolution)
+void CreateRTReflectionResources(RTReflectionResources& res, XMUINT2 resolution, PostProcessQuality quality)
 {
 	res.frame = 0;
+	res.quality = quality;
+	const uint32_t downscale = quality_downscalefactor(quality);
 
 	TextureDesc desc;
 	desc.type = TextureDesc::Type::TEXTURE_2D;
-	desc.width = resolution.x / 2;
-	desc.height = resolution.y / 2;
+	desc.width = resolution.x / downscale;
+	desc.height = resolution.y / downscale;
 	desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 	desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
 
@@ -20596,8 +20602,6 @@ void CreateRTReflectionResources(RTReflectionResources& res, XMUINT2 resolution)
 	device->CreateTexture(&desc, nullptr, &res.texture_rayLengths);
 	device->SetName(&res.texture_rayLengths, "ssr_rayLengths");
 
-	desc.width = resolution.x / 2;
-	desc.height = resolution.y / 2;
 	desc.format = Format::R16G16B16A16_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_resolve);
 	device->CreateTexture(&desc, nullptr, &res.texture_temporal[0]);
@@ -20674,17 +20678,15 @@ void Postprocess_RTReflection(
 
 	device->ClearUAV(&output, 0, cmd);
 
-	const TextureDesc& desc = output.desc;
-
-	// Render half-res:
 	PostProcess postprocess;
-	postprocess.resolution.x = desc.width / 2;
-	postprocess.resolution.y = desc.height / 2;
+	postprocess.resolution.x = res.texture_rayIndirectSpecular.desc.width;
+	postprocess.resolution.y = res.texture_rayIndirectSpecular.desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	rtreflection_range = range;
 	rtreflection_roughness_cutoff = roughnessCutoff;
 	rtreflection_frame = (float)res.frame;
+	rtreflection_downscalefactor = (float)quality_downscalefactor(res.quality);
 	uint8_t instanceInclusionMask = raytracing_inclusion_mask_reflection;
 	std::memcpy(&postprocess.params1.x, &instanceInclusionMask, sizeof(instanceInclusionMask));
 
@@ -20865,6 +20867,8 @@ void Postprocess_RTReflection(
 		device->EventEnd(cmd);
 	}
 
+	const TextureDesc& desc = output.desc;
+
 	// Upscale to full-res:
 	postprocess.resolution.x = desc.width;
 	postprocess.resolution.y = desc.height;
@@ -20910,9 +20914,11 @@ void Postprocess_RTReflection(
 	wi::profiler::EndRange(profilerRange);
 	device->EventEnd(cmd);
 }
-void CreateSSRResources(SSRResources& res, XMUINT2 resolution)
+void CreateSSRResources(SSRResources& res, XMUINT2 resolution, PostProcessQuality quality)
 {
 	res.frame = 0;
+	res.quality = quality;
+	const uint32_t downscale = quality_downscalefactor(quality);
 
 	TextureDesc tile_desc;
 	tile_desc.type = TextureDesc::Type::TEXTURE_2D;
@@ -20944,8 +20950,8 @@ void CreateSSRResources(SSRResources& res, XMUINT2 resolution)
 
 	TextureDesc desc;
 	desc.type = TextureDesc::Type::TEXTURE_2D;
-	desc.width = resolution.x / 2;
-	desc.height = resolution.y / 2;
+	desc.width = resolution.x / downscale;
+	desc.height = resolution.y / downscale;
 	desc.format = Format::R16G16B16A16_FLOAT;
 	desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 	desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
@@ -20954,9 +20960,6 @@ void CreateSSRResources(SSRResources& res, XMUINT2 resolution)
 	desc.format = Format::R16_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_rayLengths);
 	device->SetName(&res.texture_rayLengths, "ssr_rayLengths");
-
-	desc.width = resolution.x / 2;
-	desc.height = resolution.y / 2;
 	desc.format = Format::R16G16B16A16_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_resolve);
 	device->CreateTexture(&desc, nullptr, &res.texture_temporal[0]);
@@ -20967,8 +20970,8 @@ void CreateSSRResources(SSRResources& res, XMUINT2 resolution)
 	device->CreateTexture(&desc, nullptr, &res.texture_temporal_variance[0]);
 	device->CreateTexture(&desc, nullptr, &res.texture_temporal_variance[1]);
 
-	desc.width = (uint32_t)std::pow(2.0f, 1.0f + std::floor(std::log2((float)resolution.x / 2)));
-	desc.height = (uint32_t)std::pow(2.0f, 1.0f + std::floor(std::log2((float)resolution.y / 2)));
+	desc.width = (uint32_t)std::pow(2.0f, 1.0f + std::floor(std::log2((float)resolution.x / downscale)));
+	desc.height = (uint32_t)std::pow(2.0f, 1.0f + std::floor(std::log2((float)resolution.y / downscale)));
 	desc.format = Format::R32G32_FLOAT;
 	desc.mip_levels = 1 + (uint32_t)std::floor(std::log2f(std::max((float)desc.width, (float)desc.height)));
 	device->CreateTexture(&desc, nullptr, &res.texture_depth_hierarchy);
@@ -21001,6 +21004,9 @@ void Postprocess_SSR(
 
 	{
 		GPUBarrier barriers[] = {
+			GPUBarrier::Image(&res.texture_rayIndirectSpecular, res.texture_rayIndirectSpecular.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_rayDirectionPDF, res.texture_rayDirectionPDF.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_rayLengths, res.texture_rayLengths.desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_tile_minmax_roughness_horizontal, res.texture_tile_minmax_roughness_horizontal.desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_tile_minmax_roughness, res.texture_tile_minmax_roughness.desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_resolve, res.texture_resolve.desc.layout, ResourceState::UNORDERED_ACCESS),
@@ -21022,6 +21028,9 @@ void Postprocess_SSR(
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
+		device->ClearUAV(&res.texture_rayIndirectSpecular, 0, cmd);
+		device->ClearUAV(&res.texture_rayDirectionPDF, 0, cmd);
+		device->ClearUAV(&res.texture_rayLengths, 0, cmd);
 		device->ClearUAV(&res.texture_tile_minmax_roughness_horizontal, 0, cmd);
 		device->ClearUAV(&res.texture_tile_minmax_roughness, 0, cmd);
 		device->ClearUAV(&res.texture_resolve, 0, cmd);
@@ -21065,6 +21074,7 @@ void Postprocess_SSR(
 	PostProcess postprocess;
 	ssr_roughness_cutoff = roughnessCutoff;
 	ssr_frame = (float)res.frame;
+	ssr_downscalefactor = (float)quality_downscalefactor(res.quality);
 
 	// Compute tile classification (horizontal):
 	{
@@ -21208,22 +21218,17 @@ void Postprocess_SSR(
 		device->EventEnd(cmd);
 	}
 
-	const TextureDesc& desc = output.GetDesc();
-
 	// Render half-res:
-	postprocess.resolution.x = desc.width / 2;
-	postprocess.resolution.y = desc.height / 2;
+	postprocess.resolution.x = res.texture_rayIndirectSpecular.desc.width;
+	postprocess.resolution.y = res.texture_rayIndirectSpecular.desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	ssr_roughness_cutoff = roughnessCutoff;
 	ssr_frame = (float)res.frame;
 	postprocess.params0.y = (float)gg_ssr_celltest; // GG: ssr_raytraceCS ValidateHit
-
-	// Factor to scale ratio between hierarchy and trace pass
-	postprocess.params1.x = (float)postprocess.resolution.x / (float)res.texture_depth_hierarchy.GetDesc().width;
-	postprocess.params1.y = (float)postprocess.resolution.y / (float)res.texture_depth_hierarchy.GetDesc().height;
-	postprocess.params1.z = 1.0f / postprocess.params1.x;
-	postprocess.params1.w = 1.0f / postprocess.params1.y;
+	ssr_ratiofactorx = (float)postprocess.resolution.x / (float)res.texture_depth_hierarchy.GetDesc().width;
+	ssr_ratiofactory = (float)postprocess.resolution.y / (float)res.texture_depth_hierarchy.GetDesc().height;
+	ssr_downscalefactor = (float)quality_downscalefactor(res.quality);
 
 	// Raytrace pass:
 	{
@@ -21251,9 +21256,6 @@ void Postprocess_SSR(
 				GPUBarrier::Buffer(&res.buffer_tiles_tracing_earlyexit, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 				GPUBarrier::Buffer(&res.buffer_tiles_tracing_cheap, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 				GPUBarrier::Buffer(&res.buffer_tiles_tracing_expensive, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
-				GPUBarrier::Image(&res.texture_rayIndirectSpecular, res.texture_rayIndirectSpecular.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_rayDirectionPDF, res.texture_rayDirectionPDF.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_rayLengths, res.texture_rayLengths.desc.layout, ResourceState::UNORDERED_ACCESS),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -21359,6 +21361,8 @@ void Postprocess_SSR(
 
 		device->EventEnd(cmd);
 	}
+
+	const TextureDesc& desc = output.GetDesc();
 
 	// Upscale to full-res:
 	postprocess.resolution.x = desc.width;
@@ -21573,8 +21577,8 @@ void Postprocess_RTShadow(
 	device->Barrier(GPUBarrier::Memory(), cmd);
 
 	device->Dispatch(
-		(postprocess.resolution.x + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
-		(postprocess.resolution.y + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
+		(postprocess.resolution.x + 7) / 8,
+		(postprocess.resolution.y + 3) / 4,
 		1,
 		cmd
 	);
@@ -26173,7 +26177,7 @@ void Postprocess_Underwater(
 	device->EventEnd(cmd);
 }
 
-static constexpr float meshblend_max_distance = 10.0f;
+static constexpr float meshblend_max_distance = 40.0f; // GG: world units here are inches (10 was metres)
 static constexpr float meshblend_stepsizes[] = { /*256,128,*/64,32,16,8,4,2,1 };
 static constexpr int meshblend_final_read = arraysize(meshblend_stepsizes) % 2;
 static constexpr int meshblend_final_write = 1 - meshblend_final_read;
@@ -26188,11 +26192,16 @@ void CreateMeshBlendResources(MeshBlendResources& res, XMUINT2 resolution)
 	device->CreateTexture(&desc, nullptr, &res.mask);
 	device->SetName(&res.mask, "MeshBlend mask");
 
+	// GG: the one the temp shares memory with asks for memory that can be shared: without it the driver may give it its own, the
+	//	temp is refused, and the first frame with a blended mesh in view ends the game
 	desc.format = Format::R16G16_UINT;
-	device->CreateTexture(&desc, nullptr, &res.expand[0]);
-	device->SetName(&res.expand[0], "MeshBlend expand[0]");
-	device->CreateTexture(&desc, nullptr, &res.expand[1]);
-	device->SetName(&res.expand[1], "MeshBlend expand[1]");
+	for (int i = 0; i < arraysize(res.expand); ++i)
+	{
+		desc.misc_flags = i == meshblend_final_write ? ResourceMiscFlag::ALIASING_TEXTURE_NON_RT_DS : ResourceMiscFlag::NONE;
+		device->CreateTexture(&desc, nullptr, &res.expand[i]);
+		device->SetName(&res.expand[i], i == 0 ? "MeshBlend expand[0]" : "MeshBlend expand[1]");
+	}
+	desc.misc_flags = ResourceMiscFlag::NONE;
 
 	desc.format = Format::R11G11B10_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.tmp, &res.expand[meshblend_final_write]); // aliased! Need to take into account the ping-ponging indices!
@@ -26217,18 +26226,10 @@ void PostProcess_MeshBlend_EdgeProcess(
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	postprocess.params0.y = meshblend_max_distance;
 
-	PushBarrier(GPUBarrier::Aliasing(&res.tmp , &res.expand[meshblend_final_write]));
+	PushBarrier(GPUBarrier::Aliasing(&res.tmp, &res.expand[meshblend_final_write]));
 	PushBarrier(GPUBarrier::Image(&res.mask, res.mask.desc.layout, ResourceState::UNORDERED_ACCESS));
 	PushBarrier(GPUBarrier::Image(&res.expand[0], res.expand[0].desc.layout, ResourceState::UNORDERED_ACCESS));
-	PushBarrier(GPUBarrier::Image(&res.expand[1], res.expand[1].desc.layout, ResourceState::UNORDERED_ACCESS));
 	FlushBarriers(cmd);
-
-	device->ClearUAV(&res.mask, 0, cmd);
-	device->ClearUAV(&res.expand[0], 0, cmd);
-	device->ClearUAV(&res.expand[1], 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&res.mask), cmd);
-	device->Barrier(GPUBarrier::Memory(&res.expand[0]), cmd);
-	device->Barrier(GPUBarrier::Memory(&res.expand[1]), cmd);
 
 	// Create region map
 	{
@@ -26241,15 +26242,15 @@ void PostProcess_MeshBlend_EdgeProcess(
 		device->BindUAV(&res.expand[0], 1, cmd);
 
 		device->Dispatch(
-			(desc.width + 7) / 8,
-			(desc.height + 7) / 8,
+			(desc.width + 15) / 16,
+			(desc.height + 15) / 16,
 			1,
 			cmd
 		);
 
 		PushBarrier(GPUBarrier::Image(&res.mask, ResourceState::UNORDERED_ACCESS, res.mask.desc.layout));
 		PushBarrier(GPUBarrier::Image(&res.expand[0], ResourceState::UNORDERED_ACCESS, res.expand[0].desc.layout));
-		PushBarrier(GPUBarrier::Image(&res.expand[1], ResourceState::UNORDERED_ACCESS, res.expand[1].desc.layout));
+		PushBarrier(GPUBarrier::Image(&res.expand[1], res.expand[1].desc.layout, ResourceState::UNORDERED_ACCESS));
 		FlushBarriers(cmd);
 		device->EventEnd(cmd);
 	}
@@ -26260,16 +26261,14 @@ void PostProcess_MeshBlend_EdgeProcess(
 	{
 		device->EventBegin("Expand", cmd);
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_MESH_BLEND_EXPAND], cmd);
+		device->BindResource(&res.mask, 1, cmd);
 
 		for (int i = 0; i < arraysize(meshblend_stepsizes); ++i)
 		{
-			device->Barrier(GPUBarrier::Image(&res.expand[write], res.expand[write].desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
 			postprocess.params0.x = meshblend_stepsizes[i];
 			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
 			device->BindResource(&res.expand[read], 0, cmd);
-			device->BindResource(&res.mask, 1, cmd);
 			device->BindUAV(&res.expand[write], 0, cmd);
 
 			device->Dispatch(
@@ -26279,7 +26278,16 @@ void PostProcess_MeshBlend_EdgeProcess(
 				cmd
 			);
 
-			device->Barrier(GPUBarrier::Image(&res.expand[write], ResourceState::UNORDERED_ACCESS, res.expand[write].desc.layout), cmd);
+			if (i + 1 < arraysize(meshblend_stepsizes))
+			{
+				PushBarrier(GPUBarrier::Image(&res.expand[write], ResourceState::UNORDERED_ACCESS, res.expand[write].desc.layout));
+				PushBarrier(GPUBarrier::Image(&res.expand[read], res.expand[read].desc.layout, ResourceState::UNORDERED_ACCESS));
+				FlushBarriers(cmd);
+			}
+			else
+			{
+				device->Barrier(GPUBarrier::Image(&res.expand[write], ResourceState::UNORDERED_ACCESS, res.expand[write].desc.layout), cmd);
+			}
 
 			std::swap(read, write);
 		}
@@ -26301,14 +26309,29 @@ void PostProcess_MeshBlend_Resolve(
 	device->EventBegin("PostProcess_MeshBlend_Resolve", cmd);
 	auto range = wi::profiler::BeginRangeGPU("Mesh Blend - Resolve (Gfx)", cmd);
 
-	PushBarrier(GPUBarrier::Aliasing(&res.expand[meshblend_final_write], &res.tmp));
-	PushBarrier(GPUBarrier::Image(&res.tmp, res.tmp.desc.layout, ResourceState::COPY_DST));
-	PushBarrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::COPY_SRC));
-	FlushBarriers(cmd);
-	device->CopyResource(&res.tmp, &output, cmd);
-	PushBarrier(GPUBarrier::Image(&res.tmp, ResourceState::COPY_DST, res.tmp.desc.layout));
-	PushBarrier(GPUBarrier::Image(&output, ResourceState::COPY_SRC, output.desc.layout));
-	FlushBarriers(cmd);
+	bool needs_copy = false;
+	for (uint32_t i = 0; i < renderpass_image_count; ++i)
+	{
+		if (renderpass_images[i].texture == &output)
+		{
+			needs_copy = true;
+			break;
+		}
+	}
+
+	const Texture* input_color = &output;
+	if (needs_copy)
+	{
+		PushBarrier(GPUBarrier::Aliasing(&res.expand[meshblend_final_write], &res.tmp));
+		PushBarrier(GPUBarrier::Image(&res.tmp, res.tmp.desc.layout, ResourceState::COPY_DST));
+		PushBarrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::COPY_SRC));
+		FlushBarriers(cmd);
+		device->CopyResource(&res.tmp, &output, cmd);
+		PushBarrier(GPUBarrier::Image(&res.tmp, ResourceState::COPY_DST, res.tmp.desc.layout));
+		PushBarrier(GPUBarrier::Image(&output, ResourceState::COPY_SRC, output.desc.layout));
+		FlushBarriers(cmd);
+		input_color = &res.tmp;
+	}
 
 	BindCommonResources(cmd);
 
@@ -26325,7 +26348,7 @@ void PostProcess_MeshBlend_Resolve(
 	postprocess.params0.x = meshblend_stepsizes[0] * 4;
 	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
-	device->BindResource(&res.tmp, 0, cmd);
+	device->BindResource(input_color, 0, cmd);
 	device->BindResource(&res.mask, 1, cmd);
 	device->BindResource(&res.expand[meshblend_final_read], 2, cmd);
 

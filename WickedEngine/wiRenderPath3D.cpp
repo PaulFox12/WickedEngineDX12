@@ -1128,9 +1128,9 @@ namespace wi
 			}
 		}
 
-		if (getMeshBlendEnabled() && visibility_main.IsMeshBlendVisible())
+		if (getMeshBlendEnabled())
 		{
-			if (!meshblendResources.IsValid())
+			if (visibility_main.IsMeshBlendVisible() && !meshblendResources.IsValid())
 			{
 				wi::renderer::CreateMeshBlendResources(meshblendResources, internalResolution);
 			}
@@ -4398,7 +4398,7 @@ namespace wi
 			device->CreateTexture(&desc, nullptr, &rtSSR);
 			device->SetName(&rtSSR, "rtSSR");
 
-			wi::renderer::CreateSSRResources(ssrResources, internalResolution);
+			wi::renderer::CreateSSRResources(ssrResources, internalResolution, ssrQuality);
 		}
 		else
 		{
@@ -4452,7 +4452,7 @@ namespace wi
 			device->CreateTexture(&desc, nullptr, &rtSSR);
 			device->SetName(&rtSSR, "rtSSR");
 
-			wi::renderer::CreateRTReflectionResources(rtreflectionResources, internalResolution);
+			wi::renderer::CreateRTReflectionResources(rtreflectionResources, internalResolution, raytracedReflectionsQuality);
 		}
 		else
 		{
@@ -4478,7 +4478,7 @@ namespace wi
 			device->CreateTexture(&desc, nullptr, &rtRaytracedDiffuse);
 			device->SetName(&rtRaytracedDiffuse, "rtRaytracedDiffuse");
 
-			wi::renderer::CreateRTDiffuseResources(rtdiffuseResources, internalResolution);
+			wi::renderer::CreateRTDiffuseResources(rtdiffuseResources, internalResolution, raytracedDiffuseQuality);
 		}
 		else
 		{

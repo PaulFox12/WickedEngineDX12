@@ -103,6 +103,9 @@ namespace wi
 		float ssgiLightCap = 1000;		// GG: the brightest light a pixel gives (stock 1000)
 		wi::renderer::Tonemap tonemap = wi::renderer::Tonemap::ACES;
 		float hdr_calibration = 1;
+		wi::renderer::PostProcessQuality raytracedDiffuseQuality = wi::renderer::PostProcessQuality::Medium;
+		wi::renderer::PostProcessQuality raytracedReflectionsQuality = wi::renderer::PostProcessQuality::Medium;
+		wi::renderer::PostProcessQuality ssrQuality = wi::renderer::PostProcessQuality::Medium;
 
 		AO ao = AO_DISABLED;
 		bool fxaaEnabled = false;
@@ -377,6 +380,9 @@ namespace wi
 		constexpr bool getSSGISkyLight() const { return ssgiSkyLight; }
 		constexpr float getSSGILightCap() const { return ssgiLightCap; }
 		constexpr wi::renderer::Tonemap getTonemap() const { return tonemap; }
+		constexpr wi::renderer::PostProcessQuality getRaytracedDiffuseQuality() const { return raytracedDiffuseQuality; }
+		constexpr wi::renderer::PostProcessQuality getRaytracedReflectionsQuality() const { return raytracedReflectionsQuality; }
+		constexpr wi::renderer::PostProcessQuality getSSRQuality() const { return ssrQuality; }
 
 		constexpr bool getAOEnabled() const { return ao != AO_DISABLED; }
 		constexpr AO getAO() const { return ao; }
@@ -467,6 +473,9 @@ namespace wi
 		constexpr void setSSGILightCap(float value) { ssgiLightCap = value; }
 		constexpr void setTonemap(wi::renderer::Tonemap value) { tonemap = value; }
 		constexpr void setVisibilityComputeShadingEnabled(bool value) { visibility_shading_in_compute = value; }
+		constexpr void setRaytracedDiffuseQuality(wi::renderer::PostProcessQuality value) { raytracedDiffuseQuality = value; }
+		constexpr void setRaytracedReflectionsQuality(wi::renderer::PostProcessQuality value) { raytracedReflectionsQuality = value; }
+		constexpr void setSSRQuality(wi::renderer::PostProcessQuality value) { ssrQuality = value; }
 
 		void setAO(AO value);
 		void setSSREnabled(bool value);
