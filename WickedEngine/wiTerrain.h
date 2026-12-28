@@ -125,6 +125,7 @@ namespace wi::terrain
 		float map_scale = 0;			// world x and z to paint map uv: uv = world * map_scale + 0.5 (map row = z)
 		float smoothing = 0;
 		float softness = 0.5f;
+		float height_edges = 0.7f;	// GG: where painted textures meet, how far their height pictures decide which shows (0 none, 1 all)
 		float breakup = 0;
 		wi::ecs::Entity materials[32] = {};	// the material for paint values 1-32, INVALID_ENTITY for none
 

@@ -345,6 +345,12 @@ GGRoadWear gg_road_wear(float2 world, float texel, float4 band)
 	return o;
 }
 
+#ifdef GG_PAINT_HEIGHTS
+// how much a painted texture's share gains where it stands above its own mean height, and loses where it lies below, as a power
+// of e (#237's height pictures): the tile shaders' own, below their texture scale. 0 with no height picture
+float gg_ground_lift(ByteAddressBuffer buf, uint block, uint materialIndex, float2 uv);
+#endif // GG_PAINT_HEIGHTS
+
 // uv: the tile texel's uv in the chunk (0-1); texel_uv: a texel's size in uv
 GGTerrainPaint gg_terrain_paint(ByteAddressBuffer buf, uint block, float2 uv, float texel_uv)
 {
@@ -477,6 +483,16 @@ GGTerrainPaint gg_terrain_paint(ByteAddressBuffer buf, uint block, float2 uv, fl
 			float n = gg_EdgeNoise(np) * 0.7 + gg_EdgeNoise(np * 2.8 + 11.1) * 0.3;
 			pushed = saturate(pushed + n * 0.3 * breakup);
 		}
+#ifdef GG_PAINT_HEIGHTS
+		// GG: where two of them meet, stones and tiles stand proud and what lies lower fills between them
+		[branch]
+		if (pushed > 0 && blendMat[m] > 0)
+		{
+			const uint lifted = buf.Load(block + (9 + blendMat[m]) * 4);
+			if (lifted != 0xFFFFFFFF)
+				pushed *= exp(gg_ground_lift(buf, block, lifted, uv));
+		}
+#endif // GG_PAINT_HEIGHTS
 		blendWeight[m] = pushed > 0 ? pow(pushed, sharpness) : 0;
 	}
 	float total = dot(blendWeight, float4(1, 1, 1, 1));

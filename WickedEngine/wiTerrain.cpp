@@ -3071,7 +3071,8 @@ namespace wi::terrain
 				// GGMAX 1.53b/c: tiling repeat cap (bits 24..31; 0 = stock) + ladder hold (bits 16..23)
 				push.gg_tile_share = (std::min(gg_terrain_tile_share_mips, 255u) << 24u)
 					| (std::min(gg_terrain_tile_hold_mips, 255u) << 16u)
-					| (gg_splat_blend ? 1u : 0u) | (gg_ground_heights ? 2u : 0u); // GGMAX 3.113, GG #237
+					| (gg_splat_blend ? 1u : 0u) | (gg_ground_heights ? 2u : 0u) // GGMAX 3.113, GG #237
+					| (gg_ground_heights ? uint32_t(saturate(gg_paint_blend.height_edges) * 63.0f + 0.5f) << 2u : 0u);
 
 				for (auto& request : vt->update_requests)
 				{

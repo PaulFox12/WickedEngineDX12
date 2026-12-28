@@ -1,6 +1,7 @@
 #include "globals.hlsli"
 #include "BlockCompress.hlsli"
 #include "ColorSpaceUtility.hlsli"
+#define GG_PAINT_HEIGHTS
 #include "ggTerrainPaintHF.hlsli"
 
 PUSHCONSTANT(push, TerrainVirtualTexturePush);
@@ -58,6 +59,25 @@ float3 gg_tile_uv_scale_lod(float2 dim)
 	}
 	const float lod = log2(max(dim.x * repeats.x, dim.y * repeats.y) * push.resolution_rcp);
 	return float3(repeats, max(0.0, lod));
+}
+
+// GG: bits 2..7 of push.gg_tile_share: the strength, 0-63 for 0-1 (wi::terrain::GGPaintBlend::height_edges)
+float gg_ground_lift(ByteAddressBuffer buf, uint block, uint materialIndex, float2 uv)
+{
+	const float strength = ((push.gg_tile_share >> 2u) & 63u) / 63.0;
+	[branch]
+	if (strength <= 0)
+		return 0;
+	ShaderMaterial material = load_material(materialIndex);
+	[branch]
+	if (!material.textures[DISPLACEMENTMAP].IsValid())
+		return 0;
+	Texture2D tex = bindless_textures[descriptor_index(material.textures[DISPLACEMENTMAP].texture_descriptor)];
+	float2 dim = 0;
+	tex.GetDimensions(dim.x, dim.y);
+	const float mean = tex.SampleLevel(sampler_linear_wrap, 0.5, 14).r; // its smallest mip
+	// half a unit up or down (a paving's joint, a tuft of grass) moves the edge by about a third of its width; big stones no further than twice that
+	return clamp(strength * 14 * (gg_terrain_sample(tex, gg_terrain_tiling(buf, block), uv, gg_tile_uv_scale_lod(dim), true, false).r - mean), -2.2, 2.2);
 }
 
 // GGMAX: one map a pass; terrainVirtualTextureUpdateCS_all.hlsl (UPDATE_ALL) writes all four in one pass with the helpers above
