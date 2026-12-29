@@ -104,22 +104,27 @@ GGOceanOut main(PSIn input)
 	Lighting lighting;
 	lighting.create(0, 0, GetAmbient(surface.N), 0);
 
-	// GG: water under cover (a bridge deck, a pier) loses the sky's light as the ground round it does (#284's sky map: the map
-	// standing over the water by more than the margin at all four corners of its texel, full at twice it; wi::gg_ocean_cover)
+	// GG: water under cover (a bridge deck, a pier, a rock arch) loses the sky's light as the ground round it does (#284's sky map: a
+	// cell of it standing over the water by more than the margin, full at twice it; wi::gg_ocean_cover), blended smoothly between the
+	// cells: one cell's answer each drew their straight edges on the water
 	[branch]
 	if (xOceanSkyMapIndex >= 0)
 	{
-		const float texel = xOceanSkyHeight.z;
-		float coverLow = 1e30;
+		const float2 at = (surface.P.xz - xOceanSkyMap.xy) / xOceanSkyHeight.z;
+		const float2 cell = floor(at);
+		const float2 f = at - cell - 0.5;
+		const float3 wx = float3(0.5 * (0.5 - f.x) * (0.5 - f.x), 0.75 - f.x * f.x, 0.5 * (0.5 + f.x) * (0.5 + f.x));
+		const float3 wz = float3(0.5 * (0.5 - f.y) * (0.5 - f.y), 0.75 - f.y * f.y, 0.5 * (0.5 + f.y) * (0.5 + f.y));
+		const float cells = xOceanSkyHeight.z * xOceanSkyMap.z;	// one over the cells across
+		float covered = 0;
 		[unroll]
-		for (uint k = 0; k < 4; k++)
+		for (uint k = 0; k < 9; k++)
 		{
-			const float2 xz = surface.P.xz + float2((k & 1) ? texel : -texel, (k & 2) ? texel : -texel);
-			const float2 uv = (xz - xOceanSkyMap.xy) * xOceanSkyMap.z;
-			coverLow = min(coverLow, bindless_textures_float[descriptor_index(xOceanSkyMapIndex)].SampleLevel(sampler_point_clamp, uv, 0) * xOceanSkyHeight.y + xOceanSkyHeight.x);
+			const float2 uv = (cell + float2(k % 3, k / 3) - 0.5) * cells;
+			const float low = bindless_textures_float[descriptor_index(xOceanSkyMapIndex)].SampleLevel(sampler_point_clamp, uv, 0) * xOceanSkyHeight.y + xOceanSkyHeight.x;
+			covered += wx[k % 3] * wz[k / 3] * saturate((low - surface.P.y - xOceanSkyHeight.w) / xOceanSkyHeight.w);
 		}
-		const half covered = (half)saturate((coverLow - surface.P.y - xOceanSkyHeight.w) / xOceanSkyHeight.w);
-		lighting.indirect.diffuse *= lerp((half)1, (half)xOceanSkyCoverKeep, covered);
+		lighting.indirect.diffuse *= lerp((half)1, (half)xOceanSkyCoverKeep, (half)covered);
 	}
 
 	TiledLighting(surface, lighting, GetFlatTileIndex(pixel));
@@ -217,7 +222,24 @@ GGOceanOut main(PSIn input)
 			const float gg_bed = texture_lineardepth.SampleLevel(sampler_point_clamp, refraction_uv, 0) * GetCamera().z_far;
 			const float gg_back = max(0, gg_bed - lineardepth) * dist / max(lineardepth, 0.001);
 			const float gg_down = gg_back * saturate(abs(V.y));
-			surface.refraction.rgb *= (half3)exp(-xOceanAbsorb.rgb * (xOceanAbsorb.w * min(400, (gg_back + gg_down) / OCEAN_M_TO_UNITS)));
+			const float gg_way = min(400, (gg_back + gg_down) / OCEAN_M_TO_UNITS);
+			const float3 gg_left = exp(-xOceanAbsorb.rgb * (xOceanAbsorb.w * gg_way));
+			// and the light the water sends back up (gg_ocean_scatter, the share a metre): by how deep the bed lies under it, not by how far
+			// the eye looks through it (from low down an inch of water over a far bank came out as bright as a lagoon), its red lost first:
+			// clear at the edge, turquoise by a metre or two, and gone into the water's own colour below about 20. A pale bed throws the
+			// light back up through it, dark mud and rock hardly any (the bed's brightness for the light on the water, from a smaller copy)
+			[branch]
+			if (any(xOceanScatter.rgb > 0))
+			{
+				const float gg_deep = gg_down / OCEAN_M_TO_UNITS;
+				const float3 gg_lost = max(2 * xOceanAbsorb.rgb * xOceanAbsorb.w, 0.001);
+				const float3 gg_light = gg_light_direct / PI + gg_light_sky;
+				const float gg_pale = dot(texture_refraction.SampleLevel(sampler_linear_mirror, refraction_uv, 3).rgb, gg_lum) / max(dot(gg_light, gg_lum), 0.0001);
+				const float3 gg_sent = xOceanScatter.rgb * (1 - exp(-gg_lost * min(gg_deep, 200))) / gg_lost * exp(-gg_deep / 12) * smoothstep(0.03, 0.3, gg_pale);
+				surface.refraction.rgb = surface.refraction.rgb * (half3)gg_left + (half3)(gg_sent * gg_light);
+			}
+			else
+				surface.refraction.rgb *= (half3)gg_left;
 		}
 		// GG delta 1.24: tint the see-through (refraction) toward the Water Base Color with depth,
 		// so a chosen colour is visible even on fully-transparent water (color.a == 0) — clear

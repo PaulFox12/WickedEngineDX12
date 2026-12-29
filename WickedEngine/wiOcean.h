@@ -35,6 +35,9 @@ namespace wi
 	// GG (#325): the light coming up through the water loses its red first (Beer and Lambert): how much of the red, green and blue a
 	// metre takes, w times all three (0 none, as before), so a pale bed turns turquoise in the shallows and blue-green deeper
 	extern XMFLOAT4 gg_ocean_absorb;
+	// and the light the water itself sends back up, what is left of it by the way: the share a metre does, by colour. It is what turns the
+	// shallows turquoise over a bed with little blue in it (wet sand), which losing the red alone leaves grey. 0 none, as before
+	extern XMFLOAT3 gg_ocean_scatter;
 	// GG (#296): the local wave layer: a square of the sea round the camera (GG_OCEAN_LOCAL_SIZE texels of gg_ocean_local_texel
 	// units) where a damped wave equation runs while disturbances come (GG_AddWaterDisturbance: a rotor's downwash each frame,
 	// a splash once) and for gg_ocean_local_linger seconds after; its height on the surface, its slope on the normal, the sea's

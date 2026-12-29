@@ -29,6 +29,7 @@ namespace wi
 	float gg_ocean_underwindow = 1.0f;
 	float gg_ocean_fine = 1.0f;
 	XMFLOAT4 gg_ocean_absorb = XMFLOAT4(0.35f, 0.06f, 0.04f, 0.0f);
+	XMFLOAT3 gg_ocean_scatter = XMFLOAT3(0.0f, 0.0f, 0.0f);
 	int gg_ocean_local = 1;
 	float gg_ocean_local_texel = 15.625f;
 	float gg_ocean_local_speed = 160.0f;
@@ -440,6 +441,7 @@ namespace wi
 		cb.xOceanTintProbeMode = (float)gg_ocean_tintprobemode;
 		cb.xOceanUnderWindow = gg_ocean_underwindow;
 		cb.xOceanAbsorb = XMFLOAT4(std::max(0.0f, gg_ocean_absorb.x), std::max(0.0f, gg_ocean_absorb.y), std::max(0.0f, gg_ocean_absorb.z), std::max(0.0f, gg_ocean_absorb.w)); // GG (#325)
+		cb.xOceanScatter = XMFLOAT4(std::max(0.0f, gg_ocean_scatter.x), std::max(0.0f, gg_ocean_scatter.y), std::max(0.0f, gg_ocean_scatter.z), 0.0f);
 		cb.xOceanFine = std::min(2.0f, std::max(0.0f, gg_ocean_fine));
 		cb.xOceanLocalIdx = XMINT4(-1, -1, 0, 0); // GG (#296): no local wave layer unless UpdateDisplacementMap steps one
 		cb.xOceanSkyMapIndex = -1;
