@@ -351,8 +351,18 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 		r.colour = lerp(r.colour, (half3)0.42, gg_frame);
 #ifndef ENVMAPRENDERING
 		[branch]
-		if (r.glass > 0 && GetScene().globalprobe >= 0)
-			r.outside = bindless_cubemaps_half4[descriptor_index(GetScene().globalprobe)].SampleLevel(sampler_linear_clamp, dir_world, 1).rgb * 0.8;
+		if (r.glass > 0)
+		{
+			// the sky as it is drawn that way (skyPS_dynamic: tinted to the haze's colour), never below the horizon. Not the sky's
+			// probe: at night it holds a sky about three times as bright as the one over the roofs
+			const float3 gg_way = normalize(float3(dir_world.x, max(dir_world.y, 0.02 * length(dir_world.xz)), dir_world.z));
+			[branch]
+			if (GetFrame().options & OPTION_BIT_REALISTIC_SKY)
+				r.outside = (half3)GetDynamicSkyColor(gg_way, false, false, true);
+			else if (GetScene().globalprobe >= 0)
+				r.outside = bindless_cubemaps_half4[descriptor_index(GetScene().globalprobe)].SampleLevel(sampler_linear_clamp, gg_way, 1).rgb;
+			r.outside = lerp(r.outside, (half3)GetHorizonColor(), (half)saturate(GetWeather().gg_fog_opacity)) * 0.8;
+		}
 #endif // ENVMAPRENDERING
 	}
 
