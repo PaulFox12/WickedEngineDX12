@@ -23009,7 +23009,9 @@ void Postprocess_MotionBlur(
 	const Texture& input,
 	const Texture& output,
 	CommandList cmd,
-	float strength
+	float strength,
+	bool gg_objects,
+	const Texture* gg_noweapon
 )
 {
 	device->EventBegin("Postprocess_MotionBlur", cmd);
@@ -23066,6 +23068,9 @@ void Postprocess_MotionBlur(
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	motionblur_strength = dt > 0 ? (strength * 0.005f / (60.0f * dt)) : 0; // align to shutter speed (100 = 180-degree shutter at 60fps)
+	motionblur_gg_objects = gg_objects ? 1.0f : 0.0f;
+	const uint32_t gg_noweapon_index = gg_objects && gg_noweapon != nullptr ? (uint32_t)(device->GetDescriptorIndex(gg_noweapon, SubresourceType::SRV) + 1) : 0u;
+	std::memcpy(&motionblur_gg_noweapon, &gg_noweapon_index, sizeof(gg_noweapon_index));
 
 	// Compute tile max velocities (horizontal):
 	{

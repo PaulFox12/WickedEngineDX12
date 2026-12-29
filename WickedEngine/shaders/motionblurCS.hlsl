@@ -2,6 +2,7 @@
 #include "ShaderInterop_Postprocess.h"
 
 PUSHCONSTANT(postprocess, PostProcess);
+#include "ggMotionBlurHF.hlsli"
 
 // Implementation based on Jorge Jimenez Siggraph 2014 Next Generation Post Processing in Call of Duty Advanced Warfare
 
@@ -28,11 +29,6 @@ inline float2 DepthCmp(in float centerDepth, in float sampleDepth, in float dept
 inline float2 SpreadCmp(in float offsetLen, in float2 spreadLen, in float pixelToSampleUnitsScale)
 {
 	return saturate(pixelToSampleUnitsScale * spreadLen - offsetLen + 1.0f);
-}
-
-inline float2 velocity_to_pixels(in float2 velocity_uv)
-{
-	return velocity_uv * float2(postprocess.resolution) * motionblur_strength;
 }
 
 inline float SampleWeight(
@@ -70,7 +66,7 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID)
 
 	const float4 center_color = input[pixel];
 
-	const float2 center_velocity = velocity_to_pixels(texture_velocity.SampleLevel(sampler_point_clamp, uv, 0).xy);
+	const float2 center_velocity = gg_motionblur_velocity(uv);
 	const float center_velocity_magnitude = length(center_velocity);
 
 	const float jitter = blue_noise(pixel).x;
@@ -87,7 +83,8 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID)
 	const float blur_velocity_magnitude = length(blur_velocity);
 #endif // MOTIONBLUR_CHEAP
 
-	if (blur_velocity_magnitude < 0.5f)
+	// (GG: with objects alone the first person gun stays as it is)
+	if (blur_velocity_magnitude < 0.5f || (motionblur_gg_objects > 0 && gg_motionblur_is_gun(uv)))
 	{
 		color = center_color;
 	}
@@ -123,10 +120,10 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID)
 			sum += float4(color2, 1);
 #else
 			const float depth1 = texture_lineardepth.SampleLevel(sampler_point_clamp, uv1, 0);
-			const float spread1 = 0.5 * length(velocity_to_pixels(texture_velocity.SampleLevel(sampler_point_clamp, uv1, 0).xy));
+			const float spread1 = 0.5 * length(gg_motionblur_velocity(uv1));
 
 			const float depth2 = texture_lineardepth.SampleLevel(sampler_point_clamp, uv2, 0);
-			const float spread2 = 0.5 * length(velocity_to_pixels(texture_velocity.SampleLevel(sampler_point_clamp, uv2, 0).xy));
+			const float spread2 = 0.5 * length(gg_motionblur_velocity(uv2));
 
 			float weight1 = SampleWeight(center_depth, depth1, offset_sample, center_spread, spread1, pixel_to_sample_scale, depth_scale);
 			float weight2 = SampleWeight(center_depth, depth2, offset_sample, center_spread, spread2, pixel_to_sample_scale, depth_scale);

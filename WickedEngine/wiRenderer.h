@@ -1342,7 +1342,9 @@ namespace wi::renderer
 		const wi::graphics::Texture& input,
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
-		float strength = 100.0f
+		float strength = 100.0f,
+		bool gg_objects = false, // GG (#338): only what moves by itself, not what the camera's move does
+		const wi::graphics::Texture* gg_noweapon = nullptr // and the linear depth without the first person gun, which then stays sharp
 	);
 	struct AerialPerspectiveResources
 	{

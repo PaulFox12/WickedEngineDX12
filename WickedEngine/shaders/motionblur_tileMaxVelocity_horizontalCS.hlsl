@@ -2,6 +2,7 @@
 #include "ShaderInterop_Postprocess.h"
 
 PUSHCONSTANT(postprocess, PostProcess);
+#include "ggMotionBlurHF.hlsli"
 
 RWTexture2D<float2> tilemax_horizontal : register(u0);
 RWTexture2D<float2> tilemin_horizontal : register(u1);
@@ -26,7 +27,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	{
 		const uint2 pixel = uint2(x, tile_upperleft.y);
 		const float2 uv = (pixel + 0.5) * postprocess.resolution_rcp;
-		const float2 velocity = texture_velocity.SampleLevel(sampler_point_clamp, uv, 0).xy * float2(postprocess.resolution) * motionblur_strength;
+		const float2 velocity = gg_motionblur_velocity(uv);
 		const float magnitude = length(velocity);
 		if (magnitude > max_magnitude)
 		{

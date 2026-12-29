@@ -173,6 +173,10 @@ CONSTANTBUFFER(fsr, FSR, CBSLOT_FSR);
 
 static const uint MOTIONBLUR_TILESIZE = 32;
 #define motionblur_strength postprocess.params0.x
+// GG (#338): 1 blurs what moves by itself and not what the camera's move does, and the depth without the first person gun (a
+// bindless texture's index + 1, 0 none)
+#define motionblur_gg_objects postprocess.params0.y
+#define motionblur_gg_noweapon postprocess.params0.z
 
 static const uint DEPTHOFFIELD_TILESIZE = 32;
 #define dof_cocscale postprocess.params0.x

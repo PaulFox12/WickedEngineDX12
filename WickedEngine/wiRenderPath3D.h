@@ -453,6 +453,7 @@ namespace wi
 		// GG (#12): a vignette over the scene, before the HUD (Compose): the share the edge goes to the tint (0 none), how far
 		// from the middle in the screen's uv it reaches it (an ellipse, 0.71 the corners), the tint
 		float gg_vignette_amount = 0.0f;
+		bool gg_motionblur_objects = false; // GG (#338): the motion blur of what moves by itself alone, the first person gun left sharp
 		float gg_vignette_radius = 0.8f;
 		XMFLOAT3 gg_vignette_color = XMFLOAT3(0, 0, 0);
 		constexpr void setDepthOfFieldStrength(float value) { dofStrength = value; }

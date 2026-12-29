@@ -1194,12 +1194,12 @@ namespace wi
 		GraphicsDevice* device = wi::graphics::GetDevice();
 		wi::jobsystem::context ctx;
 
-		// GG: with the AO on and a weapon's depth stamped into the last frame's prepass, the AO reads a depth made before the stamp
+		// GG: with the AO on (or the blur of moving things alone, which leaves the gun sharp by it) and a weapon's depth stamped into the last frame's prepass, the AO reads a depth made before the stamp
 		// (the stamp drawn after the IDs are copied); single sample only, as the copy and its resolve are
 		{
 			const uint32_t stamps = wi::renderer::gg_weapon_stamps.exchange(0, std::memory_order_relaxed);
 			gg_ao_noweapons = wi::renderer::gg_ao_noweapon_depth != 0 && wi::renderer::gg_weapon_forcedepth
-				&& ((getAOEnabled() && getAO() != AO_DISABLED) || (getSSGIEnabled() && (wi::renderer::gg_noweapon_passes & 1))) && stamps > 0 && rtPrimitiveID_render.IsValid() && rtPrimitiveID_render.desc.sample_count == 1
+				&& ((getAOEnabled() && getAO() != AO_DISABLED) || (getSSGIEnabled() && (wi::renderer::gg_noweapon_passes & 1)) || (getMotionBlurEnabled() && gg_motionblur_objects)) && stamps > 0 && rtPrimitiveID_render.IsValid() && rtPrimitiveID_render.desc.sample_count == 1
 				&& rtCustomDepth.IsValid();
 			if (gg_ao_noweapons && !gg_rtPrimitiveID_noweapons.IsValid())
 			{
@@ -3956,7 +3956,9 @@ namespace wi
 					rt_first == nullptr ? *rt_read : *rt_first,
 					*rt_write,
 					cmd,
-					getMotionBlurStrength()
+					getMotionBlurStrength(),
+					gg_motionblur_objects,
+					gg_ao_noweapons ? &gg_rtLinearDepth_noweapons : nullptr
 				);
 
 				rt_first = nullptr;
