@@ -858,6 +858,9 @@ namespace wi::scene
 		bool gg_skin_held = false;
 		uint32_t geometryOffset = 0;
 		uint32_t meshletCount = 0;
+		// GG (#331): of what its objects' records take from it, as the last scene update saw it (gg_far_wake)
+		uint32_t gg_seen_subsets = 0, gg_seen_meshlets = 0;
+		XMFLOAT3 gg_seen_min = XMFLOAT3(0, 0, 0), gg_seen_max = XMFLOAT3(0, 0, 0);
 		uint32_t active_morph_count = 0;
 		uint32_t morphGPUOffset = 0;
 		XMFLOAT2 uv_range_min = XMFLOAT2(0, 0);

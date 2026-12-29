@@ -660,6 +660,8 @@ namespace wi::scene
 			lightmap_request_allocator.store(0);
 			lightmap_requests.reserve(objects.GetCount());
 			wi::jobsystem::Dispatch(ctx, (uint32_t)objects.GetCount(), small_subtask_groupsize, [this](wi::jobsystem::JobArgs args) {
+				if (args.jobIndex < gg_far_left.size() && gg_far_left[args.jobIndex] != 0)
+					return; // GG (#331): asked when it is next worked out whole
 				ObjectComponent& object = objects[args.jobIndex];
 				if (object.IsLightmapRenderRequested())
 				{
@@ -674,11 +676,17 @@ namespace wi::scene
 			// to every upload
 			{
 				uint32_t gg_geometry = 0;
+				bool gg_moved = false;
 				for (size_t i = 0; i < meshes.GetCount(); ++i)
 				{
-					meshes[i].geometryOffset = gg_geometry;
-					gg_geometry += (uint32_t)meshes[i].subsets.size();
+					MeshComponent& gg_mesh = meshes[i];
+					const uint32_t gg_subsets = (uint32_t)gg_mesh.subsets.size();
+					gg_moved |= gg_mesh.gg_seen_subsets != 0 && (gg_mesh.geometryOffset != gg_geometry || gg_mesh.gg_seen_subsets != gg_subsets); // GG (#331)
+					gg_mesh.gg_seen_subsets = gg_subsets;
+					gg_mesh.geometryOffset = gg_geometry;
+					gg_geometry += gg_subsets;
 				}
+				if (gg_moved) gg_far_wake.store(1, std::memory_order_relaxed);
 				geometryAllocator.store(gg_geometry);
 			}
 			skinningAllocator.store(0u);
@@ -6159,6 +6167,14 @@ namespace wi::scene
 					subsetIndex++;
 				}
 			}
+			// GG (#331): a mesh made again with other meshlets or another box: its objects' records are made from both
+			if (mesh.gg_seen_meshlets != mesh.meshletCount || std::memcmp(&mesh.gg_seen_min, &mesh.aabb._min, sizeof(XMFLOAT3)) != 0 || std::memcmp(&mesh.gg_seen_max, &mesh.aabb._max, sizeof(XMFLOAT3)) != 0)
+			{
+				if (mesh.gg_seen_meshlets != 0) gg_far_wake.store(1, std::memory_order_relaxed);
+				mesh.gg_seen_meshlets = mesh.meshletCount;
+				mesh.gg_seen_min = mesh.aabb._min;
+				mesh.gg_seen_max = mesh.aabb._max;
+			}
 
 			// GG: no rays for two seconds: the models' ray tracing copies are let go
 			// the lean ray scene: nor does a mesh none of whose objects stood in it for two seconds keep them
@@ -6511,78 +6527,34 @@ namespace wi::scene
 			GGWrite(gg_upload_instances, instanceArrayMapped + impostorInstanceOffset, &inst, sizeof(inst));
 		}
 	}
-	// GG (#330): what of a mesh and of a material the object update reads, as a number each
-	static inline uint64_t GG_StillMix(uint64_t h, uint64_t v) { h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2); return h * 0xFF51AFD7ED558CCDull; }
-	static inline uint64_t GG_StillBits(float a, float b) { uint32_t u[2]; std::memcpy(u, &a, 4); std::memcpy(u + 1, &b, 4); return ((uint64_t)u[0] << 32) | u[1]; }
-	static uint64_t GG_MeshDigest(const MeshComponent& mesh)
-	{
-		uint64_t h = GG_StillMix(mesh.geometryOffset, mesh.subsets.size());
-		h = GG_StillMix(h, ((uint64_t)mesh._flags << 32) | mesh.subsets_per_lod);
-		h = GG_StillMix(h, ((uint64_t)mesh.meshletCount << 32) | ((uint64_t)mesh.position_format << 8) | (mesh.so_pos.IsValid() ? 1 : 0));
-		h = GG_StillMix(h, mesh.armatureID);
-		h = GG_StillMix(h, GG_StillBits(mesh.aabb._min.x, mesh.aabb._min.y));
-		h = GG_StillMix(h, GG_StillBits(mesh.aabb._min.z, mesh.aabb._max.x));
-		h = GG_StillMix(h, GG_StillBits(mesh.aabb._max.y, mesh.aabb._max.z));
-		h = GG_StillMix(h, GG_StillBits(mesh.GetTessellationFactor(), mesh.gg_lod_error[0]));
-		h = GG_StillMix(h, GG_StillBits(mesh.gg_lod_error[1], mesh.gg_lod_error[2]));
-		for (const MeshComponent::MeshSubset& subset : mesh.subsets)
-			h = GG_StillMix(h, subset.materialID);
-		return h;
-	}
-	static uint32_t GG_MaterialDigest(const MaterialComponent& material)
-	{
-		uint32_t h = (material.GetFilterMask() & 0xFFFF) | (material.HasPlanarReflection() ? 1u << 16 : 0) | (material.GetMeshBlend() > 0 ? 1u << 17 : 0) |
-			(material.IsDoubleSided() ? 1u << 18 : 0) | (material.IsAlphaTestEnabled() ? 1u << 19 : 0) | ((material._flags & MaterialComponent::GG_TERRAIN) ? 1u << 20 : 0);
-		h ^= ((uint32_t)material.shaderType * 0x9E3779B1u) ^ ((uint32_t)material.GetBlendMode() * 0x85EBCA77u) ^ ((uint32_t)material.GetCustomShaderID() * 0xC2B2AE3Du) ^ ((material.GetFilterMask() >> 16) * 0x27D4EB2Fu);
-		return h;
-	}
-
 	void Scene::RunObjectUpdateSystem(wi::jobsystem::context& ctx)
 	{
-		// GG (#330): the objects standing still are left as they are. Not while a hardware ray scene is made (each has its record there), nor
-		// where the instances aren't kept from frame to frame. The numbers of the meshes and the materials are worked out side by side here,
-		// as both passes before this one are done
-		gg_still_now = gg_upload_cached && gg_upload_tracked_now && gg_instinit_objects_own && TLAS_instancesMapped == nullptr ? gg_object_still : 0;
-		if (gg_still_now != 0)
+		// GG (#331): this update's rule for the far objects: none left while the instances aren't kept from frame to frame, nor in an update
+		// that finds the meshes in other places, or their records changed. With a hardware ray scene only a lean one, which holds none of them
+		gg_far_now = gg_object_far_turns > 1 && gg_meshlet_parallel == 1 && gg_upload_cached && gg_upload_tracked_now && gg_instinit_objects_own &&
+			(TLAS_instancesMapped == nullptr || gg_rt_lean) ? gg_object_far : 0;
+		gg_far_turn++;
+		bool gg_far_all = gg_far_wake.exchange(0, std::memory_order_relaxed) != 0 || gg_far_records != gg_upload_instances.cpu.data();
+		gg_far_records = gg_upload_instances.cpu.data();
 		{
-			gg_still_objects.resize(objects.GetCount());
+			const wi::vector<Entity>& ents = meshes.GetEntityArray();
+			const size_t had = gg_far_meshes.size();
+			if (had > ents.size() || (had > 0 && std::memcmp(gg_far_meshes.data(), ents.data(), had * sizeof(Entity)) != 0)) gg_far_all = true;
+			if (gg_far_all || had != ents.size()) gg_far_meshes = ents;
+		}
+		{
 			uint32_t left = 0;
-			for (uint32_t n : gg_still_group) left += n;
-			gg_still_left_last.store(left, std::memory_order_relaxed);
-			gg_still_left_total.fetch_add(left, std::memory_order_relaxed);
-			gg_still_updates.fetch_add(1, std::memory_order_relaxed);
-			gg_still_group.assign(wi::jobsystem::DispatchGroupCount((uint32_t)objects.GetCount(), small_subtask_groupsize), 0);
-			gg_mesh_digests.resize(meshes.GetCount());
-			const bool more = gg_material_digests.size() != materials.GetCount();
-			gg_material_digests.resize(materials.GetCount());
-			gg_material_digest_entities.resize(materials.GetCount());
-			gg_material_digest_changes.store(more ? 1 : 0, std::memory_order_relaxed);
-			wi::jobsystem::context gg_digest_ctx;
-			wi::jobsystem::Dispatch(gg_digest_ctx, (uint32_t)meshes.GetCount(), 128, [this](wi::jobsystem::JobArgs args) {
-				gg_mesh_digests[args.jobIndex] = GG_MeshDigest(meshes[args.jobIndex]);
-			});
-			wi::jobsystem::Dispatch(gg_digest_ctx, (uint32_t)materials.GetCount(), 128, [this](wi::jobsystem::JobArgs args) {
-				const uint32_t now = GG_MaterialDigest(materials[args.jobIndex]);
-				const Entity who = materials.GetEntity(args.jobIndex);
-				if (gg_material_digests[args.jobIndex] == now && gg_material_digest_entities[args.jobIndex] == who)
-					return;
-				gg_material_digests[args.jobIndex] = now;
-				gg_material_digest_entities[args.jobIndex] = who;
-				gg_material_digest_changes.store(1, std::memory_order_relaxed);
-			});
-			wi::jobsystem::Wait(gg_digest_ctx);
-			const uint64_t key[4] = { (uint64_t)impostors.GetCount(), (uint64_t)softbodies.GetCount(), (uint64_t)(gg_lod_step >= 0) | ((uint64_t)(gg_terrain_lod_step >= 0) << 1), (uint64_t)(uintptr_t)gg_upload_instances.cpu.data() };
-			if (gg_material_digest_changes.load(std::memory_order_relaxed) != 0 || std::memcmp(key, gg_still_key, sizeof(key)) != 0)
-			{
-				gg_still_epoch++;
-				gg_still_epochs.fetch_add(1, std::memory_order_relaxed);
-				std::memcpy(gg_still_key, key, sizeof(key));
-			}
+			for (uint32_t n : gg_far_group) left += n;
+			gg_far_left_last.store(left, std::memory_order_relaxed);
+			gg_far_left_total.fetch_add(left, std::memory_order_relaxed);
+			gg_far_updates.fetch_add(1, std::memory_order_relaxed);
+			if (gg_far_all) gg_far_wakes.fetch_add(1, std::memory_order_relaxed);
+			gg_far_group.assign(wi::jobsystem::DispatchGroupCount((uint32_t)objects.GetCount(), small_subtask_groupsize), 0);
 		}
-		else
-		{
-			gg_still_objects.clear();
-		}
+		if (gg_far_now == 0) { gg_far_rest.clear(); gg_far_left.clear(); }
+		gg_far_rest.resize(objects.GetCount(), 0);
+		gg_far_left.resize(objects.GetCount(), 0);
+		gg_object_meshlet_counts.resize(objects.GetCount(), 0);
 
 		// GG: the slots whose object changed since last frame (a removed object's slot takes the last object, a new one goes
 		// on the end). With gg_prev_by_entity an object moved to another slot takes its own last matrix and occlusion history
@@ -6610,7 +6582,7 @@ namespace wi::scene
 					if (i < ggOld && ents[i] == gg_matrix_entities[i])
 						continue;
 					ggChanged.push_back(i);
-					if (i < gg_still_objects.size()) gg_still_objects[i].entity = INVALID_ENTITY; // (#330) another object's place now
+					gg_far_rest[i] = 0; // (#331) another object's place now
 					auto it = was.find(ents[i]);
 					if (it != was.end())
 						ggMoved.push_back(std::make_pair(i, matrix_objects[it->second]));
@@ -6677,7 +6649,21 @@ namespace wi::scene
 				const size_t gg_to = std::min(gg_from + small_subtask_groupsize, objects.GetCount());
 				uint32_t gg_sum = 0;
 				for (size_t i = gg_from; i < gg_to; ++i)
-					gg_sum += gg_object_meshlets(i);
+				{
+					// GG (#331): which are left as they are this update; those keep the count their last whole visit found
+					bool gg_left = false;
+					if (gg_far_now != 0 && !gg_far_all && gg_far_rest[i] >= 30 && ((uint32_t)i + gg_far_turn) % gg_object_far_turns != 0)
+					{
+						const AABB& box = aabb_objects[i];
+						const float dx = (box._min.x + box._max.x) * 0.5f - camera.Eye.x, dy = (box._min.y + box._max.y) * 0.5f - camera.Eye.y, dz = (box._min.z + box._max.z) * 0.5f - camera.Eye.z;
+						const float w = box._max.x - box._min.x, h = box._max.y - box._min.y, d = box._max.z - box._min.z;
+						const float reach = (TLAS_instancesMapped != nullptr ? std::max(gg_object_far_from, 10000.0f) : gg_object_far_from) + std::sqrt(w * w + h * h + d * d) * 0.5f;
+						gg_left = dx * dx + dy * dy + dz * dz > reach * reach;
+					}
+					gg_far_left[i] = gg_left ? 1 : 0;
+					if (!gg_left) gg_object_meshlet_counts[i] = gg_object_meshlets(i);
+					gg_sum += gg_object_meshlet_counts[i];
+				}
 				gg_meshlet_group_base[args.jobIndex] = gg_sum;
 			});
 			wi::jobsystem::Wait(gg_sum_ctx);
@@ -6714,16 +6700,14 @@ namespace wi::scene
 			const AABB gg_box_was = aabb; // GG (#332)
 			GraphicsDevice* device = wi::graphics::GetDevice();
 
-			// GG: this object's meshlet offset, counted on from its group's base (gg_meshlet_parallel), its mesh found as the
-			// summing found it (last frame's index, before it is set again below)
+			// GG: this object's meshlet offset, counted on from its group's base (gg_meshlet_parallel) by the counts summed there
+			const uint32_t gg_offset_was = gg_object_meshlet_offsets[args.jobIndex];
 			if (gg_meshlet_mode_now != 0)
 			{
 				if (args.isFirstJobInGroup)
 					gg_meshlet_running[args.groupID] = gg_meshlet_group_base[args.groupID];
 				const uint32_t gg_offset = gg_meshlet_running[args.groupID];
-				const MeshComponent* gg_mesh = object.mesh_index < meshes.GetCount() && meshes.GetEntity(object.mesh_index) == object.meshID ?
-					&meshes[object.mesh_index] : meshes.GetComponent(object.meshID);
-				gg_meshlet_running[args.groupID] += gg_mesh != nullptr ? gg_mesh->meshletCount : 0;
+				gg_meshlet_running[args.groupID] += gg_object_meshlet_counts[args.jobIndex];
 				if (gg_meshlet_mode_now == 2)
 				{
 					gg_meshlet_checked.fetch_add(1, std::memory_order_relaxed);
@@ -6769,80 +6753,31 @@ namespace wi::scene
 			occlusion_result.gg_culled_at_query[queryheap_idx] = false; // GGMAX BR-0046 instrument
 			occlusion_result.gg_small_at_query[queryheap_idx] = false; // GG instrument
 
-			// GG (#330): an object that stands still, with nothing of it changed since it was last worked out: all this update would write is
-			// there already; its LOD picked, and its meshlets' place, which moves with the objects before it
-			bool gg_same = false;
-			struct { AABB aabb; uint32_t filter, sort, flags, lod, lod_prev, mesh_index; float fade, radius; XMFLOAT3 center; bool blend; ShaderMeshInstance inst; } gg_before;
-			if (gg_still_now != 0)
+			// GG (#331): a far object standing still, left as it is: only its meshlets' place moves, with the objects before it
+			const bool gg_left = gg_far_now != 0 && gg_far_left[args.jobIndex] != 0;
+			if (gg_left && gg_far_now == 1)
 			{
-				const GGStillObject& kept = gg_still_objects[args.jobIndex];
-				gg_same = kept.entity == entity && kept.epoch == gg_still_epoch && object.meshID == kept.meshID && object._flags == kept.flags &&
-					object.mesh_index < meshes.GetCount() && meshes.GetEntity(object.mesh_index) == object.meshID && gg_mesh_digests[object.mesh_index] == kept.mesh_digest &&
-					object.filterMask == kept.filterMask && object.sort_priority == kept.sort_priority && object.vb_ao_srv == kept.vb_ao_srv && object.gg_forcelod == kept.forcelod &&
-					object.userStencilRef == kept.userStencilRef && object.alphaRef == kept.alphaRef && object.draw_distance == kept.draw_distance &&
-					std::memcmp(&object.color, &kept.color, sizeof(XMFLOAT4)) == 0 && std::memcmp(&object.emissiveColor, &kept.emissiveColor, sizeof(XMFLOAT4)) == 0 &&
-					std::memcmp(&object.rimHighlightColor, &kept.rimHighlightColor, sizeof(XMFLOAT4)) == 0 && std::memcmp(&object.gg_texOffset, &kept.texOffset, sizeof(XMFLOAT2)) == 0 &&
-					object.lightmapTextureData.empty() && !object.lightmap.IsValid();
-				if (gg_same)
+				if (gg_object_meshlet_offsets[args.jobIndex] != gg_offset_was)
 				{
-					gg_same = kept.transform_index < transforms.GetCount() && transforms.GetEntity(kept.transform_index) == entity &&
-						std::memcmp(&transforms[kept.transform_index].world, matrix_objects.data() + args.jobIndex, sizeof(XMFLOAT4X4)) == 0;
-				}
-				if (gg_same)
-				{
-					if (kept.layer_index == ~0u) gg_same = layers.GetCount() == kept.layer_count;
-					else gg_same = kept.layer_index < layers.GetCount() && layers.GetEntity(kept.layer_index) == entity && layers[kept.layer_index].GetLayerMask() == kept.layerMask;
-				}
-				if (gg_same && kept.lod_mode != 0)
-				{
-					// the LOD as it is chosen below
-					const float dist = wi::math::Distance(camera.Eye, object.center);
-					float comein[4] = { 0, gg_lod_step * 2, gg_lod_step * 3, gg_lod_step * 4 };
-					if (kept.lod_mode == 2 && camera.height > 0 && camera.fov > 0)
-					{
-						const float pixels_per_unit_at_1 = camera.height / (2.0f * std::tan(camera.fov * 0.5f));
-						const float budget = std::max(gg_lod_pixel_budget, 0.05f);
-						for (int k = 1; k <= 3; ++k)
-							comein[k] = std::max(comein[k - 1], kept.lod_error[k - 1] * pixels_per_unit_at_1 / budget);
-					}
-					uint32_t lod = 0;
-					if (dist > comein[1]) lod = 1;
-					if (dist > comein[2]) lod = 2;
-					if (dist > comein[3]) lod = 3;
-					lod = std::min(lod, kept.lod_count - 1);
-					const uint32_t current = std::min((uint32_t)object.lod, kept.lod_count - 1);
-					if (object.gg_lod_prev != 0xFF && lod < current)
-					{
-						uint32_t keep = current;
-						while (keep > lod && dist < comein[keep] * (1.0f - gg_lod_hysteresis))
-							keep--;
-						lod = keep;
-					}
-					gg_same = object.gg_lod_prev != 0xFF && lod == current && current == object.lod; // another: worked out whole
-				}
-				if (gg_same && gg_still_now == 1)
-				{
-					if (kept.lod_mode != 0 && object.gg_lod_fade < 1e8f)
-						object.gg_lod_fade += dt;
 					ShaderMeshInstance& there = instanceArrayMapped[args.jobIndex];
-					if (there.meshletOffset != gg_object_meshlet_offsets[args.jobIndex])
-					{
-						there.meshletOffset = gg_object_meshlet_offsets[args.jobIndex];
-						GGMark(gg_upload_instances, &there, sizeof(there));
-					}
-					AABB& gg_bounds = parallel_bounds[args.groupID];
-					gg_bounds = args.isFirstJobInGroup ? aabb : AABB::Merge(gg_bounds, aabb);
-					gg_still_group[args.groupID]++;
-					return;
+					there.meshletOffset = gg_object_meshlet_offsets[args.jobIndex];
+					GGMark(gg_upload_instances, &there, sizeof(there));
 				}
-				if (gg_same)
-				{
-					gg_before = { aabb, object.filterMaskDynamic, object.sort_bits, object._flags, object.lod, object.gg_lod_prev, object.mesh_index, object.fadeDistance, object.radius, object.center,
-						object.mesh_blend_required, instanceArrayMapped[args.jobIndex] };
-					gg_before.inst.meshletOffset = gg_object_meshlet_offsets[args.jobIndex];
-				}
-				gg_still_objects[args.jobIndex].entity = INVALID_ENTITY; // until it is worked out below
+				AABB& gg_bounds = parallel_bounds[args.groupID];
+				gg_bounds = args.isFirstJobInGroup ? aabb : AABB::Merge(gg_bounds, aabb);
+				gg_far_group[args.groupID]++;
+				return;
 			}
+			struct { AABB aabb; uint32_t filter, sort, flags, lod, lod_prev, mesh_index; float fade, radius; XMFLOAT3 center; bool blend; ShaderMeshInstance inst; } gg_before;
+			if (gg_left)
+			{
+				gg_before = { aabb, object.filterMaskDynamic, object.sort_bits, object._flags, object.lod, object.gg_lod_prev, object.mesh_index, object.fadeDistance, object.radius, object.center,
+					object.mesh_blend_required, instanceArrayMapped[args.jobIndex] };
+				gg_before.inst.meshletOffset = gg_object_meshlet_offsets[args.jobIndex];
+			}
+			uint8_t& gg_rest = gg_far_rest[args.jobIndex];
+			const uint8_t gg_rested = gg_rest;
+			gg_rest = 0; // until it is found standing still below
 
 			const LayerComponent* layer = layers.GetComponent(entity);
 			uint32_t layerMask;
@@ -7349,45 +7284,15 @@ namespace wi::scene
 					}
 				}
 
-				if (gg_still_now != 0 && std::memcmp(matrix_objects.data() + args.jobIndex, matrix_objects_prev.data() + args.jobIndex, sizeof(XMFLOAT4X4)) == 0 &&
-					std::memcmp(matrix_objects.data() + args.jobIndex, &transform.world, sizeof(XMFLOAT4X4)) == 0 &&
+				// GG (#331): it stood still, and has nothing worked out anew each frame. A terrain chunk's LOD follows the camera with its neighbours'
+				if (gg_far_now != 0 && std::memcmp(matrix_objects.data() + args.jobIndex, matrix_objects_prev.data() + args.jobIndex, sizeof(XMFLOAT4X4)) == 0 &&
 					!mesh.IsSkinned() && !mesh.IsDynamic() && impostor == nullptr && softbody == nullptr && !object.IsWetmapEnabled() && !object.wetmap.IsValid() &&
-					!object.IsLightmapRenderRequested() && !object.lightmap.IsValid() && object.lightmapTextureData.empty())
+					!object.IsLightmapRenderRequested() && !object.lightmap.IsValid() && object.lightmapTextureData.empty() &&
+					(object.filterMask & FILTER_TERRAIN) == 0 && object.gg_lod_fade >= gg_lod_fade_time)
 				{
-					// GG (#330): it stood still for this frame: what it was worked out from, for the next. A terrain chunk, or an object
-					// whose LOD goes by its size on screen, is worked out whole each frame
-					const MaterialComponent* first = gg_terrain_lod_step >= 0 && !mesh.subsets.empty() ? materials.GetComponent(mesh.subsets[0].materialID) : nullptr;
-					const bool chunk = first != nullptr && (first->_flags & MaterialComponent::GG_TERRAIN);
-					if (mesh.subsets_per_lod == 0 || object.gg_forcelod > 0 || (!chunk && gg_lod_step >= 0))
-					{
-						GGStillObject& kept = gg_still_objects[args.jobIndex];
-						kept.meshID = object.meshID;
-						kept.mesh_digest = gg_mesh_digests[object.mesh_index];
-						kept.epoch = gg_still_epoch;
-						kept.transform_index = (uint32_t)transforms.GetIndex(entity);
-						kept.layer_index = layer == nullptr ? ~0u : (uint32_t)layers.GetIndex(entity);
-						kept.layer_count = (uint32_t)layers.GetCount();
-						kept.layerMask = layerMask;
-						kept.flags = object._flags;
-						kept.filterMask = object.filterMask;
-						kept.sort_priority = object.sort_priority;
-						kept.vb_ao_srv = object.vb_ao_srv;
-						kept.forcelod = object.gg_forcelod;
-						kept.userStencilRef = object.userStencilRef;
-						kept.lod_mode = mesh.subsets_per_lod == 0 || object.gg_forcelod > 0 ? 0 : mesh.gg_lod_error[0] > 0 ? 2 : 1;
-						kept.lod_count = mesh.GetLODCount();
-						for (int k = 0; k < 3; ++k)
-							kept.lod_error[k] = (mesh.gg_lod_error[k] > 0 ? mesh.gg_lod_error[k] : mesh.gg_lod_error[0]) * size;
-						kept.alphaRef = object.alphaRef;
-						kept.draw_distance = object.draw_distance;
-						kept.color = object.color;
-						kept.emissiveColor = object.emissiveColor;
-						kept.rimHighlightColor = object.rimHighlightColor;
-						kept.texOffset = object.gg_texOffset;
-						kept.entity = entity;
-					}
+					gg_rest = std::min<uint8_t>(gg_rested + 1, 30);
 				}
-				if (gg_still_now == 2 && gg_same)
+				if (gg_left) // (gg_object_far 2)
 				{
 					uint32_t wrong = 0;
 					if (std::memcmp(&gg_before.aabb._min, &aabb._min, sizeof(XMFLOAT3)) != 0 || std::memcmp(&gg_before.aabb._max, &aabb._max, sizeof(XMFLOAT3)) != 0) wrong |= 1;
@@ -7400,11 +7305,11 @@ namespace wi::scene
 					if (gg_before.blend != object.mesh_blend_required || gg_before.mesh_index != object.mesh_index) wrong |= 128;
 					if (std::memcmp(&gg_before.inst, instanceArrayMapped + args.jobIndex, sizeof(ShaderMeshInstance)) != 0) wrong |= 256;
 					if (std::memcmp(matrix_objects.data() + args.jobIndex, matrix_objects_prev.data() + args.jobIndex, sizeof(XMFLOAT4X4)) != 0) wrong |= 512;
-					gg_still_checked.fetch_add(1, std::memory_order_relaxed);
+					gg_far_checked.fetch_add(1, std::memory_order_relaxed);
 					if (wrong != 0)
 					{
-						gg_still_wrong.fetch_add(1, std::memory_order_relaxed);
-						gg_still_wrong_what.fetch_or(wrong, std::memory_order_relaxed);
+						gg_far_late.fetch_add(1, std::memory_order_relaxed);
+						gg_far_late_what.fetch_or(wrong, std::memory_order_relaxed);
 					}
 				}
 				// parallel bounds computation using shared memory:

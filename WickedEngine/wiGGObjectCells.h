@@ -16,12 +16,14 @@
 
 namespace wi::scene
 {
-	// #330 (wiScene.h's GGStillObject): 0 every object worked out whole each frame as before, 1 one that stands still left as it is, 2
-	// worked out whole and compared: gg_still_wrong must stay 0 (harness SET_OBJECTSTILL)
-	// (off: no time gained, 2026-12-29: comparing what an object is made of costs as much as working it out)
-	inline int gg_object_still = 0;
-	inline std::atomic<unsigned long long> gg_still_checked{ 0 }, gg_still_wrong{ 0 }, gg_still_epochs{ 0 }, gg_still_left_total{ 0 }, gg_still_updates{ 0 };
-	inline std::atomic<unsigned int> gg_still_wrong_what{ 0 }, gg_still_left_last{ 0 }; // left_last: objects left as they were, last update
+	// #331 (wiScene.h's gg_far_rest): an object that stands still further from the eye than gg_object_far_from is worked out whole one frame in
+	// gg_object_far_turns and left as it is in between: 0 every object whole each frame as before, 1 on, 2 whole and compared: gg_far_late
+	// counts what changed while it would have been left, found up to that many frames late (harness SET_OBJECTFAR)
+	inline int gg_object_far = 1;
+	inline float gg_object_far_from = 12000.0f;
+	inline uint32_t gg_object_far_turns = 8;
+	inline std::atomic<unsigned long long> gg_far_checked{ 0 }, gg_far_late{ 0 }, gg_far_left_total{ 0 }, gg_far_updates{ 0 }, gg_far_wakes{ 0 }; // wakes: updates with all worked out whole, a mesh's records having moved
+	inline std::atomic<unsigned int> gg_far_late_what{ 0 }, gg_far_left_last{ 0 };
 	inline int gg_object_cells = 1;
 	inline std::atomic<unsigned long long> gg_cells_calls{ 0 }, gg_cells_boxes{ 0 }, gg_cells_checked{ 0 }, gg_cells_missed{ 0 }, gg_cells_extra{ 0 }, gg_cells_wide{ 0 }; // wide: asked for so much that the walk over all is quicker
 	inline std::atomic<unsigned int> gg_cells_set{ 0 }; // boxes put in another place, last update

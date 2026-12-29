@@ -455,36 +455,19 @@ namespace wi::scene
 			if (gg_upload_cached && gg_upload_tracked_now) arr.Mark(p, size);
 		}
 		bool gg_upload_tracked_now = false; // this frame's gg_upload_tracked, fixed at the arrays' Prepare
-		// GG (#330): what the object update last worked out an object from, kept once it has stood still for a frame: while nothing of
-		// it has changed (its matrix, its mesh, its layer, its own settings, any material's kind) the update leaves its box, its
-		// instance record and the rest as they stand, and only picks its LOD again (gg_object_still)
-		struct GGStillObject
-		{
-			wi::ecs::Entity entity = wi::ecs::INVALID_ENTITY;	// none: worked out whole
-			wi::ecs::Entity meshID = wi::ecs::INVALID_ENTITY;
-			uint64_t mesh_digest = 0;
-			uint32_t epoch = 0;
-			uint32_t transform_index = 0, layer_index = ~0u, layer_count = 0, layerMask = 0;
-			uint32_t flags = 0, filterMask = 0, sort_priority = 0;
-			int vb_ao_srv = -1;
-			uint16_t forcelod = 0;
-			uint8_t userStencilRef = 0;
-			uint8_t lod_mode = 0;								// 0 no LODs or a forced one, 1 by gg_lod_step, 2 by the mesh's outline errors
-			uint32_t lod_count = 1;
-			float lod_error[3] = {};							// times the object's scale
-			float alphaRef = 0, draw_distance = 0;
-			XMFLOAT4 color, emissiveColor, rimHighlightColor;
-			XMFLOAT2 texOffset;
-		};
-		wi::vector<GGStillObject> gg_still_objects;				// by the object's place in the list
-		wi::vector<uint64_t> gg_mesh_digests;					// what of a mesh the object update reads, by its place in the list
-		wi::vector<uint32_t> gg_material_digests;				// what of a material it reads
-		wi::vector<wi::ecs::Entity> gg_material_digest_entities;
-		std::atomic<uint32_t> gg_material_digest_changes{ 0 };
-		uint32_t gg_still_epoch = 1;							// moved on when any material's digest changes, and all are worked out whole
-		uint64_t gg_still_key[4] = {};
-		int gg_still_now = 0;									// this update's gg_object_still
-		wi::vector<uint32_t> gg_still_group;					// objects left, by group of the object jobs (a group runs on one thread)
+		// GG (#331): the objects left as they are for some updates (gg_object_far), by their place in the list. One is left when it stood
+		// still through its last 30 whole visits, with no LOD fade under way, and is far from the eye; its box, instance record and the rest
+		// stay as they stand. All are worked out whole in an update that finds a mesh's place, geometry or box changed (gg_far_wake): an
+		// object's record points into them
+		wi::vector<uint8_t> gg_far_rest;						// whole visits in a row it stood still at, to 30
+		wi::vector<uint8_t> gg_far_left;						// 1 left as it is, this update
+		wi::vector<uint32_t> gg_object_meshlet_counts;			// as its last whole visit found its mesh
+		wi::vector<wi::ecs::Entity> gg_far_meshes;				// the meshes in their places, last update
+		std::atomic<uint32_t> gg_far_wake{ 1 };
+		const void* gg_far_records = nullptr;					// where the instance records were
+		uint32_t gg_far_turn = 0;
+		int gg_far_now = 0;										// this update's gg_object_far
+		wi::vector<uint32_t> gg_far_group;						// objects left, by group of the object jobs
 		uint32_t gg_hair_geometry_offset = 0;	// the hairs' geometry records, then the emitters', start here
 		wi::vector<uint32_t> gg_object_meshlet_offsets;
 		wi::vector<uint32_t> gg_meshlet_group_base, gg_meshlet_running, gg_meshlet_check; // gg_meshlet_parallel's
