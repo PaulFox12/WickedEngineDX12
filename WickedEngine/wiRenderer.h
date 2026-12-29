@@ -2115,6 +2115,20 @@ namespace wi::renderer
 	void GG_TracksStamp(const GGTrackStamp& stamp);
 	void GG_TracksClear();
 	void GG_TracksUpdate(wi::graphics::CommandList cmd);
+	// GG (#339): grass pressed down, from a to b (world x and z): deep 0 to 1 flat, up again in seconds, grow more each time it is stamped
+	// while still held; way the direction it lies in, from +z toward +x, else out from the middle
+	struct GGPressStamp
+	{
+		XMFLOAT2 a = XMFLOAT2(0, 0), b = XMFLOAT2(0, 0);
+		float half_width = 10, deep = 1, seconds = 25, grow = 0, way = 0;
+		bool has_way = false;
+	};
+	extern bool gg_press;
+	extern uint32_t gg_press_stamped;
+	void GG_PressStamp(const GGPressStamp& stamp);
+	void GG_PressClear();
+	float GG_PressLeft();
+	void GG_PressUpdate(wi::graphics::CommandList cmd);
 	void GG_ContactShadow(
 		const wi::graphics::Texture& scenedepth,
 		const wi::graphics::Texture& lineardepth,

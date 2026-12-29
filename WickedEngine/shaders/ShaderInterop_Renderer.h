@@ -1544,6 +1544,30 @@ struct alignas(16) FrameCB
 	float2 gg_tracks_centre;	// GG (#320): the tracks' map's middle; last, so nothing before moves
 	int gg_furniture_index;		// GG (#326): the solid things in the rooms behind the windows (ggRoomsHF.hlsli), -1 none
 	float gg_furniture_near;	// drawn where a pixel takes in less of the window than this, units
+	float2 gg_press_centre;		// GG (#339): the map of pressed grass (ggPressHF.hlsli), its middle, its descriptor (-1 none) and now in half seconds
+	int gg_press_index;
+	float gg_press_now;
+};
+
+// GG (#339): a stamp into the map of pressed grass (ggPressCS): cells from start on, a and b in units from there. kind: what, the way it
+// lies (GG_PRESS_WAY: bits 14 to 21, 256 of them round) and the time now (bits 4 to 13); seconds: until it is up, and how many more a held
+// place gains, two half floats
+#define GG_PRESS_MAP 2048
+#define GG_PRESS_CELL 4
+#define GG_PRESS_CLEAR 0
+#define GG_PRESS_DOWN 1
+#define GG_PRESS_SWEEP 2
+#define GG_PRESS_WAY 0x80000000u
+struct GGPressPush
+{
+	int2 start;
+	uint2 size;
+	float2 a;
+	float2 b;
+	float half_width;
+	float deep;		// 0 to 1, flat
+	uint kind;
+	uint seconds;
 };
 
 // GG (#320): a stamp into the map of tracks (ggTracksCS): texels from start on, a and b from there; half_width a boot's size

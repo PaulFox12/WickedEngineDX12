@@ -2301,6 +2301,7 @@ static Shader ggVolumetricTemporalCS; // GG: the volumetric lights averaged over
 static Shader ggCapsuleShadowCS; // GG: the characters' soft shadows into the AO (#311)
 static Shader ggFocusCS; // GG: what the focus blur is focused on (#314)
 static Shader ggTracksCS; // GG: tracks and footprints (#320)
+static Shader ggPressCS; // GG: grass pressed down (#339)
 static Shader ggContactShadowCS; // GG: the sun's contact shadows (#309)
 static Shader ggSkyVisibilityCS; // GG: the share of the sky seen past the buildings, at half resolution (#284)
 static Shader ggSkyVisibilityApplyCS; // GG: and multiplied into the AO
@@ -2574,6 +2575,7 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, ggFroxelApplyPS, "ggFroxelApplyPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggFocusCS, "ggFocusCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggTracksCS, "ggTracksCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggPressCS, "ggPressCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggCapsuleShadowCS, "ggCapsuleShadowCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggContactShadowCS, "ggContactShadowCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, ggSkyVisibilityCS, "ggSkyVisibilityCS.cso"); });
@@ -8070,6 +8072,138 @@ void GG_TracksUpdate(CommandList cmd)
 	wi::profiler::EndRange(range);
 	device->EventEnd(cmd);
 }
+// GG (#339): the map of pressed grass, GG_PRESS_CELL units a texel, laid over the world again and again: it follows the camera by clearing
+// the strips it newly covers. Each cell holds when it was pressed and for how long, so only what is up again has to be swept out
+bool gg_press = true;
+uint32_t gg_press_stamped = 0;
+static Texture gg_press_map;
+static wi::vector<GGPressPush> gg_press_jobs;
+static wi::vector<GGPressStamp> gg_press_stamps;
+static int gg_press_x = INT_MAX, gg_press_z = 0; // in cells
+static double gg_press_time = 0;
+static float gg_press_left = 0;		// seconds until the last of it is up
+static float gg_press_fresh = 0;	// seconds since a stamp for which a still view's grass is simulated every frame
+static float gg_press_bands = 0;
+static uint32_t gg_press_band = 0;
+void GG_PressStamp(const GGPressStamp& stamp)
+{
+	if (gg_press && gg_press_stamps.size() < 160)
+		gg_press_stamps.push_back(stamp);
+}
+void GG_PressClear()
+{
+	gg_press_stamps.clear();
+	gg_press_left = 0;
+	gg_press_fresh = 0;
+	gg_press_x = INT_MAX;
+}
+float GG_PressLeft() { return gg_press_left; }
+static bool GG_PressFresh() { return gg_press_fresh > 0; }
+static void GG_PressPrepare(const Visibility& vis, FrameCB& frameCB, float dt)
+{
+	frameCB.gg_press_index = -1;
+	gg_press_time += dt;
+	if (!gg_press || vis.camera == nullptr || (gg_press_stamps.empty() && gg_press_left <= 0))
+	{
+		gg_press_stamps.clear();
+		gg_press_left = 0;
+		gg_press_fresh = 0;
+		gg_press_x = INT_MAX;
+		return;
+	}
+	if (!gg_press_map.IsValid())
+	{
+		TextureDesc desc;
+		desc.width = GG_PRESS_MAP;
+		desc.height = GG_PRESS_MAP;
+		desc.format = Format::R32_UINT;
+		desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
+		desc.layout = ResourceState::SHADER_RESOURCE;
+		device->CreateTexture(&desc, nullptr, &gg_press_map);
+		device->SetName(&gg_press_map, "gg_press_map");
+		gg_press_x = INT_MAX;
+	}
+	const uint tick = (uint)((uint64_t)(gg_press_time * 2) & 1023);
+	const int size = GG_PRESS_MAP, snap = 32;
+	const int x = (int)std::floor((vis.camera->Eye.x / GG_PRESS_CELL - size / 2) / snap) * snap, z = (int)std::floor((vis.camera->Eye.z / GG_PRESS_CELL - size / 2) / snap) * snap;
+	auto job = [&](uint kind, int cx, int cz, int w, int h) {
+		GGPressPush push = {};
+		push.start = int2(cx, cz);
+		push.size = uint2((uint)w, (uint)h);
+		push.kind = kind | (tick << 4);
+		if (w > 0 && h > 0) gg_press_jobs.push_back(push);
+	};
+	if (gg_press_x == INT_MAX || std::abs(x - gg_press_x) >= size || std::abs(z - gg_press_z) >= size)
+	{
+		job(GG_PRESS_CLEAR, x, z, size, size);
+	}
+	else
+	{
+		const int dx = x - gg_press_x, dz = z - gg_press_z;
+		job(GG_PRESS_CLEAR, dx > 0 ? gg_press_x + size : x, z, std::abs(dx), size);
+		job(GG_PRESS_CLEAR, x, dz > 0 ? gg_press_z + size : z, size, std::abs(dz));
+	}
+	gg_press_x = x;
+	gg_press_z = z;
+	// what is up again swept out, the whole map once a minute: the clock comes round in 512 seconds
+	gg_press_left -= dt;
+	gg_press_fresh = std::max(0.0f, gg_press_fresh - dt);
+	gg_press_bands = std::min(gg_press_bands + dt * 64 / 60, 4.0f);
+	while (gg_press_bands >= 1)
+	{
+		job(GG_PRESS_SWEEP, 0, (int)gg_press_band * (size / 64), size, size / 64);
+		gg_press_band = (gg_press_band + 1) % 64;
+		gg_press_bands -= 1;
+	}
+	for (const GGPressStamp& stamp : gg_press_stamps)
+	{
+		const float reach = stamp.half_width * 1.2f + GG_PRESS_CELL;
+		const int x0 = (int)std::floor((std::min(stamp.a.x, stamp.b.x) - reach) / GG_PRESS_CELL), x1 = (int)std::ceil((std::max(stamp.a.x, stamp.b.x) + reach) / GG_PRESS_CELL);
+		const int z0 = (int)std::floor((std::min(stamp.a.y, stamp.b.y) - reach) / GG_PRESS_CELL), z1 = (int)std::ceil((std::max(stamp.a.y, stamp.b.y) + reach) / GG_PRESS_CELL);
+		if (x0 < x || z0 < z || x1 >= x + size || z1 >= z + size || x1 - x0 > 400 || z1 - z0 > 400)
+			continue;
+		GGPressPush push = {};
+		push.start = int2(x0, z0);
+		push.size = uint2((uint)(x1 - x0), (uint)(z1 - z0));
+		push.a = float2(stamp.a.x - (float)x0 * GG_PRESS_CELL, stamp.a.y - (float)z0 * GG_PRESS_CELL);
+		push.b = float2(stamp.b.x - (float)x0 * GG_PRESS_CELL, stamp.b.y - (float)z0 * GG_PRESS_CELL);
+		push.half_width = stamp.half_width;
+		push.deep = wi::math::saturate(stamp.deep);
+		push.kind = GG_PRESS_DOWN | (tick << 4);
+		if (stamp.has_way)
+			push.kind |= GG_PRESS_WAY | (((uint)(int)std::round(stamp.way / XM_2PI * 256) & 255u) << 14);
+		push.seconds = (uint)XMConvertFloatToHalf(stamp.seconds) | ((uint)XMConvertFloatToHalf(stamp.grow) << 16);
+		gg_press_jobs.push_back(push);
+		gg_press_left = 400;
+		gg_press_fresh = 1;
+		gg_press_stamped++;
+	}
+	gg_press_stamps.clear();
+	frameCB.gg_press_index = device->GetDescriptorIndex(&gg_press_map, SubresourceType::SRV);
+	frameCB.gg_press_now = (float)std::fmod(gg_press_time * 2, 1024.0);
+	frameCB.gg_press_centre = float2((float)(x + size / 2) * GG_PRESS_CELL, (float)(z + size / 2) * GG_PRESS_CELL);
+}
+void GG_PressUpdate(CommandList cmd)
+{
+	if (gg_press_jobs.empty() || !gg_press_map.IsValid() || !ggPressCS.IsValid())
+		return;
+	static_assert(sizeof(GGPressPush) == 48, "12 root constants");
+	device->EventBegin("GG_Press", cmd);
+	auto range = wi::profiler::BeginRangeGPU("Pressed Grass", cmd);
+	device->BindComputeShader(&ggPressCS, cmd);
+	device->BindUAV(&gg_press_map, 0, cmd);
+	device->Barrier(GPUBarrier::Image(&gg_press_map, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS), cmd);
+	for (const GGPressPush& push : gg_press_jobs)
+	{
+		device->PushConstants(&push, sizeof(push), cmd);
+		device->Dispatch((push.size.x + 7) / 8, (push.size.y + 7) / 8, 1, cmd);
+		device->Barrier(GPUBarrier::Memory(&gg_press_map), cmd); // one over another
+	}
+	device->Barrier(GPUBarrier::Image(&gg_press_map, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE), cmd);
+	gg_press_jobs.clear();
+	wi::profiler::EndRange(range);
+	device->EventEnd(cmd);
+}
 // GG (#315): the smoke's shadow map
 static const uint32_t GG_SMOKE_MAP = 1024;
 float gg_smoke_strength = 0.75f;
@@ -8449,6 +8583,7 @@ void UpdatePerFrameData(
 	frameCB.gg_ground_depth = wi::terrain::gg_ground_heights ? std::min(2.0f, std::max(0.0f, gg_ground_relief)) : -1.0f;
 	GG_SmokeShadowPrepare(scene, vis, frameCB); // GG (#315)
 	GG_TracksPrepare(vis, frameCB, dt); // GG (#320)
+	GG_PressPrepare(vis, frameCB, dt); // GG (#339)
 	frameCB.gg_rain_skymap_index = -1;
 	frameCB.gg_froxel_index = -1; // GG (#263): filled after GG_FroxelFogPrepare (GG_FroxelFogFrameCB)
 	if (gg_rain_rings_ground > 0 || gg_rain_rings_tops > 0)
@@ -9899,9 +10034,10 @@ void UpdateRenderData(
 			gg_hair_fullrate_cooldown = 60; // GGMAX 1.37c: ~1s of guaranteed stock full-rate
 			gg_sim_needed = true;
 		}
-		else if (gg_hair_fullrate_cooldown > 0)
+		else if (gg_hair_fullrate_cooldown > 0 || GG_PressFresh()) // GG (#339): something treads the grass a still view shows
 		{
-			gg_hair_fullrate_cooldown--;
+			if (gg_hair_fullrate_cooldown > 0)
+				gg_hair_fullrate_cooldown--;
 			gg_sim_needed = true;
 		}
 		else if (
@@ -9913,6 +10049,10 @@ void UpdateRenderData(
 			// perfectly REGULAR cadence (slow-motion sway) instead of freezing or full-rate.
 			const uint32_t interval = std::max(1u, gg_hair_sim_wind_interval);
 			gg_sim_needed = (gg_hair_parked_frames % interval) == 0;
+		}
+		else if (GG_PressLeft() > 0)
+		{
+			gg_sim_needed = (gg_hair_parked_frames % 8) == 0; // GG (#339): the pressed grass coming up
 		}
 		else
 		{

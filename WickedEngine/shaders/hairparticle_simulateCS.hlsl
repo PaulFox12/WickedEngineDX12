@@ -1,6 +1,7 @@
 #include "globals.hlsli"
 #include "hairparticleHF.hlsli"
 #include "ShaderInterop_HairParticle.h"
+#include "ggPressHF.hlsli"
 
 static const half3 HAIRPATCH[] = {
 	// root (for every strand):
@@ -629,6 +630,29 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 	const half dragForce = gg_drag;
 	const half3 boneAxis = target;
 	const half boneLength = len;
+
+	// GG (#339): grass a foot, a wheel, a hull or a body pressed down lies the way it was pressed and comes up slowly, each blade in its own time
+	half gg_press = 0;
+	float3 gg_press_way = 0;
+	[branch]
+	if (GetFrame().gg_press_index >= 0 && !distance_culled)
+	{
+		const uint gg_h = DTid.x * 2654435761u;
+		const float2 gg_jitter = float2((gg_h >> 8u) & 255u, (gg_h >> 16u) & 255u) / 255.0 - 0.5;
+		const int2 gg_cell = (int2)floor(base.xz / GG_PRESS_CELL + gg_jitter);
+		const uint gg_pressed = bindless_textures_uint[descriptor_index(GetFrame().gg_press_index)][(uint2)gg_cell & (GG_PRESS_MAP - 1)];
+		const float2 gg_away = abs(base.xz - GetFrame().gg_press_centre);
+		const float gg_edge = saturate((GG_PRESS_MAP * GG_PRESS_CELL * 0.5 - 80 - max(gg_away.x, gg_away.y)) / 400);
+		[branch]
+		if (gg_pressed != 0u && gg_edge > 0)
+		{
+			const GGPress gg_p = gg_press_read(gg_pressed, GetFrame().gg_press_now);
+			gg_press = (half)(gg_press_lean(gg_p, 0.7 + 0.6 * ((gg_h >> 24u) / 255.0)) * gg_edge);
+			const float gg_turn = gg_p.turn + gg_jitter.x * 1.1;
+			gg_press_way = float3(sin(gg_turn), 0, cos(gg_turn));
+			gg_press_way = normalize(gg_press_way - boneAxis * dot(gg_press_way, boneAxis));
+		}
+	}
 	
 	for (uint segmentID = 0; segmentID < xHairSegmentCount; ++segmentID)
 	{
@@ -759,6 +783,18 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 			gg_out = normalize(gg_out + boneAxis * 0.14);
 			to_tail = normalize(lerp(to_tail, gg_out, gg_ring * 0.92));
 			tail_next = base + to_tail * boneLength;
+		}
+
+		// GG (#339): no more upright than the pressed grass lies; what bends it further is left to
+		[branch]
+		if (gg_press > 0.01)
+		{
+			const float3 gg_lay = normalize(lerp((float3)boneAxis, gg_press_way + boneAxis * 0.12, gg_press));
+			if (dot(to_tail, boneAxis) > dot(gg_lay, boneAxis))
+			{
+				to_tail = (half3)normalize(lerp((float3)to_tail, gg_lay, regenerate_frame ? 1.0 : 0.3));
+				tail_next = base + to_tail * boneLength;
+			}
 		}
 
 		// Don't allow tail to go below the axis plane:
