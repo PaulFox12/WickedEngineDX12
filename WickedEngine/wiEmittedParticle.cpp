@@ -698,6 +698,7 @@ namespace wi
 		cb.xParticleSpreadScale = spread_scale; // GG: the wrapping volume's box widened as the emit volume
 		cb.xEmitterWorld.Create(worldMatrix); // GG: the wrapping volume's box and a streak's emitter motion
 		cb.xParticleScatter = wi::renderer::GetParticleScatter(); // GG: the sun's forward scattering on the lit layers (0 off)
+		cb.xParticleLampScatter = gg_lamp_scatter; // GG (#333)
 		// GG: its slot of the shared counter and argument pages
 		cb.xEmitterCounterOffset = gg_slot != nullptr ? gg_slot->index * PARTICLECOUNTER_STRIDE : 0;
 		cb.xEmitterArgsOffset = gg_slot != nullptr ? gg_slot->index * ARGUMENTBUFFER_STRIDE : 0;
@@ -705,7 +706,6 @@ namespace wi
 		// smoke and dust under a bridge or in a narrow street are no longer lit by the whole sky
 		cb.xParticleSkySeen = (wi::renderer::gg_particle_skyvis && wi::renderer::gg_skyvis_on && wi::renderer::gg_particle_skyseen != nullptr) ?
 			wi::renderer::gg_particle_skyseen(center.x, center.y, center.z) : 1.0f;
-		cb.xEmitterPadding1 = 0;
 
 		cb.xEmitterOptions = 0;
 		if (IsSPHEnabled())

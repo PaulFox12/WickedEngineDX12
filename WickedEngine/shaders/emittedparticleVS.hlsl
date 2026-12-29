@@ -70,6 +70,59 @@ float3 ParticleLight(float3 P, float3 N)
 	return light;
 }
 
+// GG (#333): the lamps', headlamps' and signs' light passed on through a drop of rain toward the eye, brightest looking toward the lamp
+// through it, as the sun's above: a drop's own face is turned to the eye, so a lamp behind it lit only its edges and rain under a
+// streetlamp stayed dark. Each light is taken with the surface turned to face it, so its range, its cone and its shadow all count
+float3 ParticleLampScatter(float3 P)
+{
+	ShaderMaterial material = EmitterGetMaterial();
+	Surface surface;
+	surface.init();
+	surface.create(material, half4(1, 1, 1, 1), surfacemap_simple);
+	surface.P = P;
+	surface.f0 = 0;
+	const float3 look = normalize(P - GetCamera().position);
+	const float4 clip = mul(GetCamera().view_projection, float4(P, 1));
+	const float2 ndc = clip.xy / max(clip.w, 0.0001);
+	const float2 res = float2(GetCamera().internal_resolution);
+	surface.pixel = (min16uint2)clamp((ndc * float2(0.5, -0.5) + 0.5) * res, 0, res - 1);
+	const uint tile = GetFlatTileIndex(surface.pixel);
+	float3 light = 0;
+	ShaderEntityIterator iterator = lights();
+	for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
+	{
+		uint bits = iterator.mask_entity(bucket, load_entitytile(tile + bucket));
+		[loop]
+		while (bits != 0)
+		{
+			const uint bit_index = firstbitlow(bits);
+			bits ^= 1u << bit_index;
+			ShaderEntity lamp = load_entity(bucket * 32 + bit_index);
+			const uint type = lamp.GetType();
+			if (type == ENTITY_TYPE_DIRECTIONALLIGHT || lamp.IsStaticLight())
+				continue;
+			const float3 L = normalize(lamp.position - P);
+			const float phase = ComputeScattering(saturate(dot(L, look)));
+			if (phase < 0.03) // off to the side or behind the eye
+				continue;
+			surface.N = L;
+			surface.V = L; // no Fresnel, and the half vector is never none
+			surface.update();
+			Lighting lit;
+			lit.create(0, 0, 0, 0);
+			[branch]
+			switch (type)
+			{
+			case ENTITY_TYPE_SPOTLIGHT: light_spot(lamp, surface, lit); break;
+			case ENTITY_TYPE_POINTLIGHT: light_point(lamp, surface, lit); break;
+			case ENTITY_TYPE_RECTLIGHT: light_rect(lamp, surface, lit); break;
+			}
+			light += phase * lit.direct.diffuse;
+		}
+	}
+	return light;
+}
+
 // the sprite's rounded normal at a place on it (0-1 across, unrotated), as the pixel shader makes it
 float3 ParticleNormal(float2 unrotated_uv)
 {
@@ -134,6 +187,13 @@ VertextoPixel main(uint vid : SV_VertexID, uint instanceID : SV_InstanceID)
 	{
 		Out.litCorner = ParticleLight(position, ParticleNormal(float2(Out.unrotated_uv)));
 		Out.litCentre = ParticleLight(particle.position, ParticleNormal(float2(0.5, 0.5)));
+		[branch]
+		if (xParticleLampScatter > 0)
+		{
+			const float3 through = xParticleLampScatter * ParticleLampScatter(particle.position); // GG (#333): the same over the whole drop
+			Out.litCorner += through;
+			Out.litCentre += through;
+		}
 	}
 #endif // EMITTEDPARTICLE_LIGHTING
 	// GG: the scene's fog here for the pixel shader, none for a layer that skips it (option bit 4)

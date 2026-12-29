@@ -146,7 +146,7 @@ CBUFFER(EmittedParticleCB, CBSLOT_OTHER_EMITTEDPARTICLE)
 	uint		xEmitterCounterOffset;		// this emitter's ParticleCounters in the counter page, in bytes
 	uint		xEmitterArgsOffset;			// its indirect arguments in the argument page, in bytes
 	float		xParticleSkySeen;			// GG: the share of the sky seen at the emitter, times a lit layer's ambient (1 open)
-	uint		xEmitterPadding1;
+	float		xParticleLampScatter;		// GG (#333): a lamp's or a sign's light passed on through a lit layer's particles (0 off)
 
 	float4		xEmitterKillBoxMin[EMITTER_KILLBOX_COUNT];
 	float4		xEmitterKillBoxMax[EMITTER_KILLBOX_COUNT];

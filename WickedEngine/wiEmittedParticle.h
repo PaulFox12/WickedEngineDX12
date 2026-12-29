@@ -248,6 +248,7 @@ namespace wi
 		bool bWrapMotion = false;
 		float size_scale = 1.0f; // multiplies the particle size (WParticleEffectSetSize)
 		float opacity_scale = 1.0f; // multiplies the opacity (WParticleEffectSetOpacity)
+		float gg_lamp_scatter = 0; // GG (#333): a lamp's or a sign's light passed on through this layer's particles, brightest looking toward it (WParticleEffectSetLampScatter; 0 none)
 		XMFLOAT3 color_tint = XMFLOAT3(1, 1, 1); // multiplies the colour
 		uint32_t killbox_count = 0; // boxes a particle dies in (WParticleEffectSetKillBox)
 		XMFLOAT4 killbox_min[8] = {};
