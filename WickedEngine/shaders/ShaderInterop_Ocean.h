@@ -52,6 +52,8 @@ CBUFFER(OceanCB, CBSLOT_OTHER_OCEAN)
 	float xOceanWaveScale;		// GG: wi::Ocean's gg_wave_scale (Lua SetWaterWaves): the waves' height and sway times this, live, no rebuild
 	float xOceanUnderWindow;	// GG (#316): wi::gg_ocean_underwindow: above 0 the surface seen from under water shows the sky within Snell's window
 
+	float4 xOceanAbsorb;		// GG (#325): wi::gg_ocean_absorb: how much of the red, green and blue light a metre of water takes, w its strength (0 none)
+
 	int4 xOceanLocalIdx;		// GG (#296): the local wave layer: x this frame's state (bindless, -1 none), y last frame's (-1 none), w 1 on a fresh start
 	float4 xOceanLocal;			// GG (#296): its corner's world x, z, 1 / its size in units, its texel in uv
 	float4 xOceanLocalPrev;		// GG (#296): last frame's corner and 1 / size

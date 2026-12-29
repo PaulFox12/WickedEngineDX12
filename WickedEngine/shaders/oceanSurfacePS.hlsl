@@ -209,6 +209,16 @@ GGOceanOut main(PSIn input)
 		float3 transmittance = saturate(exp(-water_depth * surface.extinction * gg_extinction_a));
 		surface.refraction.a = waterfog;
 		surface.refraction.rgb *= transmittance;
+		// GG (#325): what the water takes out of the light, the red first, by the metres it came through: down to the bed and back up
+		// to the eye (the water fog below fades all colours alike, and switches the extinction above off)
+		[branch]
+		if (xOceanAbsorb.w > 0 && GetCamera().position.y >= xOceanWaterHeight)
+		{
+			const float gg_bed = texture_lineardepth.SampleLevel(sampler_point_clamp, refraction_uv, 0) * GetCamera().z_far;
+			const float gg_back = max(0, gg_bed - lineardepth) * dist / max(lineardepth, 0.001);
+			const float gg_down = gg_back * saturate(abs(V.y));
+			surface.refraction.rgb *= (half3)exp(-xOceanAbsorb.rgb * (xOceanAbsorb.w * min(400, (gg_back + gg_down) / OCEAN_M_TO_UNITS)));
+		}
 		// GG delta 1.24: tint the see-through (refraction) toward the Water Base Color with depth,
 		// so a chosen colour is visible even on fully-transparent water (color.a == 0) — clear
 		// shallows, coloured depths. xOceanWaterColorDepth 0 = off (stock).

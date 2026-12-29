@@ -32,6 +32,9 @@ namespace wi
 	extern float gg_ocean_underwindow;
 	// GG (#316): finer ripples on the waves close by (after Wicked's 81843412), gone by 200 m: their share, 0 none as before
 	extern float gg_ocean_fine;
+	// GG (#325): the light coming up through the water loses its red first (Beer and Lambert): how much of the red, green and blue a
+	// metre takes, w times all three (0 none, as before), so a pale bed turns turquoise in the shallows and blue-green deeper
+	extern XMFLOAT4 gg_ocean_absorb;
 	// GG (#296): the local wave layer: a square of the sea round the camera (GG_OCEAN_LOCAL_SIZE texels of gg_ocean_local_texel
 	// units) where a damped wave equation runs while disturbances come (GG_AddWaterDisturbance: a rotor's downwash each frame,
 	// a splash once) and for gg_ocean_local_linger seconds after; its height on the surface, its slope on the normal, the sea's
