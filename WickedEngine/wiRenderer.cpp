@@ -300,6 +300,8 @@ float gg_rooms_day = 1.0f;
 float gg_pave_depth = 0.7f;
 float gg_ground_relief = 1.0f;
 wi::Resource gg_rooms_picture;
+wi::graphics::GPUBuffer gg_rooms_furniture;
+float gg_rooms_furniture_near = 0.6f;
 float gg_sun_horizon_ease = 0.026f;
 
 // GG: the vehicles' boxes a plant's pixels are clipped inside (objectHF.hlsli GGInKillBoxClip), into FrameCB each frame
@@ -8439,6 +8441,8 @@ void UpdatePerFrameData(
 	frameCB.gg_froxel_index = -1; // GG (#263): filled after GG_FroxelFogPrepare (GG_FroxelFogFrameCB)
 	if (gg_rain_rings_ground > 0 || gg_rain_rings_tops > 0)
 	{
+	frameCB.gg_furniture_index = gg_rooms_furniture.IsValid() && gg_rooms_furniture_near > 0 ? device->GetDescriptorIndex(&gg_rooms_furniture, SubresourceType::SRV) : -1;
+	frameCB.gg_furniture_near = gg_rooms_furniture_near;
 		XMFLOAT4 gg_at, gg_height;
 		const int gg_index = GG_SkyMap_Descriptor(&gg_at, &gg_height);
 		if (gg_index >= 0)

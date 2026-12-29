@@ -1240,8 +1240,9 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 		GGRoom gg_in = gg_room(GetMesh().gg_vb_rooms, uvsets.z, surface.P, abs(dot(GetCamera().position - surface.P, surface.facenormal)),
 			surface.facenormal, gg_ray, meshinstance.transformRaw.GetMatrix(), uvsets.xy, -0.5);
 		gg_in.blend *= saturate(surface.baseColor.a); // a frame or a curtain painted on the glass stays
-		surface.baseColor.rgb = lerp(surface.baseColor.rgb, lerp(surface.baseColor.rgb * 0.25, gg_in.colour * gg_in.day, 0.8) * GetFrame().gg_rooms_day, gg_in.blend);
-		surface.emissiveColor = lerp(surface.emissiveColor, surface.emissiveColor * gg_in.colour * gg_in.light * GetFrame().gg_rooms_light, gg_in.blend);
+		// (where the ray leaves by another window of the room: what is outside it, by its own light, #334)
+		surface.baseColor.rgb = lerp(surface.baseColor.rgb, lerp(surface.baseColor.rgb * 0.25, gg_in.colour * gg_in.day * (1 - gg_in.glass), 0.8) * GetFrame().gg_rooms_day, gg_in.blend);
+		surface.emissiveColor = lerp(surface.emissiveColor, lerp(surface.emissiveColor * gg_in.colour * gg_in.light * GetFrame().gg_rooms_light, gg_in.outside, gg_in.glass), gg_in.blend);
 	}
 #endif // GG_PAVEWEAR
 

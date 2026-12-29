@@ -1542,7 +1542,8 @@ struct alignas(16) FrameCB
 	float4 gg_wet_patch_at[8];
 	float4 gg_wet_patch_look[8];
 	float2 gg_tracks_centre;	// GG (#320): the tracks' map's middle; last, so nothing before moves
-	float2 gg_tracks_pad;
+	int gg_furniture_index;		// GG (#326): the solid things in the rooms behind the windows (ggRoomsHF.hlsli), -1 none
+	float gg_furniture_near;	// drawn where a pixel takes in less of the window than this, units
 };
 
 // GG (#320): a stamp into the map of tracks (ggTracksCS): texels from start on, a and b from there; half_width a boot's size

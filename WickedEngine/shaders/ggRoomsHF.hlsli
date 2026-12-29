@@ -15,6 +15,8 @@
 // the front wall's alpha the room's depth / 2048 (1 the engine's own). The pane's kind is its row of the 16 in the windows' own
 // pictures, and counts only while the room names no picture itself. The windows' own colour picture's alpha is how bare the glass is:
 // 0 a painted frame or curtain, which stays. Nothing here is geometry: it costs a pixel of a lit window three texture reads.
+// A room with windows on more than one wall shows the others from inside (#334): room 0's first float, over 0, says where the table's
+// lists start, four floats a room for its left, right, back and front wall (first * 32 + how many), each window two corners on its wall
 
 struct GGRoom
 {
@@ -22,6 +24,8 @@ struct GGRoom
 	half light;		// how much of its lamp reaches there, 1 on the room's average
 	half day;		// how much of the window's daylight reaches there
 	half blend;		// 0 the pane as it was: no room, a blind or a curtain, or too far off to see into
+	half glass;		// 1 where the ray goes out again by another window of the room
+	half3 outside;	// and what it sees there
 };
 
 // the picture for a window's kind; under 0 the pane stays as it is
@@ -44,6 +48,165 @@ int gg_room_picture(in uint kind, in uint chance)
 	case 15: return chance % 6;
 	default: return -1;					// a blind, a curtain, the stairs
 	}
+}
+
+// solid things in a room (#326; FrameCB gg_furniture_index, made by WickedCall_LoadRoomFurniture from interior_furniture.txt): one float4
+// (how many pictures, the things' own picture's descriptor or -1), one a picture (its first, how many, the row + 1 of the same room
+// painted bare, for where they are drawn, 0 none), then four a thing:
+//   where its middle is: a share of the room's width + cm, a share of its depth + cm (0 at the left wall, at the window)
+//   how far off the floor, how wide, how high, how deep, cm
+//   its colour; which way its front looks (0 the window, 1 right, 2 the back, 3 left), + 4 a flat card turned to the eye
+//   its piece of the picture (none where the third isn't over the first): its top, its front and its side across
+// at, dir the eye's ray in the room, one the width of the room or of one of its repeats, cm a centimetre in the building's space, lists
+// the room's other windows (nothing tall stands before one), hit how far to the wall it met there, met that place
+struct GGThing
+{
+	half3 colour;
+	float t;	// how far along the ray, under 0 nothing met
+	float3 p;	// where, 0 to 1 in its own repeat, that one's way round
+	float3 n;
+	half shade;	// what stands by the wall or floor met keeps from it
+};
+GGThing gg_room_thing(in int picture, in float3 at, in float3 dir, in float3 size, in float one, in uint repeats, in bool flip, in float cm, in float4 lists, in float hit, in float3 met, in float texel)
+{
+	GGThing r = (GGThing)0;
+	r.t = -1;
+	r.shade = 1;
+	Buffer<float4> things = bindless_buffers_float4[descriptor_index(GetFrame().gg_furniture_index)];
+	const float4 head = things[0];
+	if (picture >= (int)head.x)
+		return r;
+	const float2 list = things[1 + picture].xy;
+	if (list.y < 1)
+		return r;
+	if (flip)
+	{
+		at.x = size.x - at.x;
+		met.x = size.x - met.x;
+		dir.x = -dir.x;
+	}
+	int cell = clamp((int)floor(at.x / one), 0, (int)repeats - 1);
+	const int last = clamp((int)floor(met.x / one), 0, (int)repeats - 1);
+	const int way = last > cell ? 1 : -1;
+	const float2 flat_dir = normalize(dir.xz + 1e-6);
+	float best = hit;
+	int found = -1;
+	float3 found_at = 0, found_dir = 0;
+	for (uint c = 0; c < 4; c++)
+	{
+		float3 o = at, d = dir, m = met;
+		o.x -= cell * one;
+		m.x -= cell * one;
+		const bool turned = (cell & 1) != 0;
+		if (turned)
+		{
+			o.x = one - o.x;
+			m.x = one - m.x;
+			d.x = -d.x;
+		}
+		const float3 inv = rcp(select(abs(d) < 1e-6, 1e-6, d));
+		for (uint k = 0; k < min((uint)list.y, 24u); k++)
+		{
+			const uint i = (uint)list.x + k * 4;
+			const float4 place = things[i], big = things[i + 1] * cm, look = things[i + 2];
+			const uint kind = (uint)look.w;
+			// nothing over a metre high before another window
+			if (big.x + big.z > 100 * cm)
+			{
+				const bool other = turned != flip;
+				const float w = place.x <= 0 ? (other ? lists.y : lists.x) : place.x >= 1 ? (other ? lists.x : lists.y) : place.z >= 1 ? lists.z : place.z <= 0 ? lists.w : 0;
+				if (((uint)w & 31) > 0)
+					continue;
+			}
+			const float3 mid = float3(place.x * one + place.y * cm, big.x + big.z * 0.5, place.z * size.z + place.w * cm);
+			const float3 h = float3((kind & 1) ? big.w : big.y, big.z, (kind & 1) ? big.y : big.w) * 0.5;
+			// what stands near keeps the light from the floor and the walls
+			const float3 off = max(0, abs(m - mid) - h);
+			r.shade = min(r.shade, (half)lerp(0.5, 1, saturate(length(off) / (30 * cm))));
+			float t;
+			if (kind < 4)
+			{
+				const float3 t0 = (mid - h - o) * inv, t1 = (mid + h - o) * inv;
+				const float3 lo = min(t0, t1), hi = max(t0, t1);
+				t = max(lo.x, max(lo.y, lo.z));
+				if (t >= min(hi.x, min(hi.y, hi.z)) || t <= 0 || t >= best)
+					continue;
+			}
+			else
+			{
+				float2 fd = flat_dir;
+				if (turned)
+					fd.x = -fd.x;
+				t = dot(mid.xz - o.xz, fd) / max(1e-4, dot(d.xz, fd));
+				const float3 q = o + d * t - mid;
+				const float2 on = float2(dot(q.xz, float2(fd.y, -fd.x)) / big.y + 0.5, 0.5 - q.y / big.z);
+				const float4 piece = things[i + 3];
+				if (t <= 0 || t >= best || any(on < 0) || any(on > 1) || head.y < 0 || piece.z <= piece.x)
+					continue;
+				if (bindless_textures[descriptor_index((int)head.y)].SampleLevel(sampler_linear_clamp, lerp(piece.xy, piece.zw, on), 0).a < 0.5)
+					continue;
+			}
+			best = t;
+			found = (int)i;
+			found_at = o;
+			found_dir = d;
+		}
+		if (cell == last || found >= 0)
+			break;
+		cell += way;
+	}
+	if (found < 0)
+		return r;
+
+	const float4 place = things[found], big = things[found + 1] * cm, look = things[found + 2], piece = things[found + 3];
+	const uint kind = (uint)look.w;
+	const float3 mid = float3(place.x * one + place.y * cm, big.x + big.z * 0.5, place.z * size.z + place.w * cm);
+	const float3 h = float3((kind & 1) ? big.w : big.y, big.z, (kind & 1) ? big.y : big.w) * 0.5;
+	const float3 q = found_at + found_dir * best;
+	const float3 rel = q - mid;
+	r.t = best;
+	r.p = saturate(q / float3(one, size.yz));
+	r.colour = (half3)look.rgb;
+	float2 on;
+	float third = 0;
+	if (kind < 4)
+	{
+		const float2 front = kind == 0 ? float2(0, -1) : kind == 1 ? float2(1, 0) : kind == 2 ? float2(0, 1) : float2(-1, 0);
+		const float across = dot(rel.xz, float2(-front.y, front.x)) / big.y, out_by = dot(rel.xz, front) / big.w;
+		const float3 e = abs(rel) / h;
+		if (e.y >= e.x && e.y >= e.z)	{ r.n = float3(0, sign(rel.y), 0); on = float2(across + 0.5, out_by + 0.5); }
+		else if (e.x >= e.z)			{ r.n = float3(sign(rel.x), 0, 0); third = 2; }
+		else							{ r.n = float3(0, 0, sign(rel.z)); third = 2; }
+		if (third > 0)
+		{
+			const bool is_front = dot(r.n.xz, front) > 0.5;
+			third = is_front ? 1 : 2;
+			on = float2(abs(dot(r.n.xz, front)) > 0.5 ? across + 0.5 : out_by + 0.5, 0.5 - rel.y / big.z);
+		}
+	}
+	else
+	{
+		r.n = float3(0, 0.6, -0.8);
+		on = float2(dot(rel.xz, float2(found_dir.z, -found_dir.x) / max(1e-4, length(found_dir.xz))) / big.y + 0.5, 0.5 - rel.y / big.z);
+	}
+	[branch]
+	if (head.y >= 0 && piece.z > piece.x)
+	{
+		Texture2D tex = bindless_textures[descriptor_index((int)head.y)];
+		float2 dim;
+		tex.GetDimensions(dim.x, dim.y);
+		const float2 lo = kind < 4 ? float2(piece.x + (piece.z - piece.x) * third / 3, piece.y) : piece.xy;
+		const float2 hi = kind < 4 ? float2(piece.x + (piece.z - piece.x) * (third + 1) / 3, piece.w) : piece.zw;
+		const float lod = clamp(log2(max(1e-4, texel * (hi.x - lo.x) * dim.x / max(1, big.y))), 0, 4);
+		const float2 inset = min(0.5 * exp2(ceil(lod)) / dim, (hi - lo) * 0.5);
+		r.colour = tex.SampleLevel(sampler_linear_clamp, clamp(lerp(lo, hi, saturate(on)), lo + inset, hi - inset), lod).rgb;
+	}
+	else if (r.n.y < 0.5)
+	{
+		// a plain one: a little darker toward its foot
+		r.colour *= (half)(0.8 + 0.2 * saturate(rel.y / big.z + 0.5));
+	}
+	return r;
 }
 
 // table the mesh's rooms, room the pane's second coordinates, P where the pane is seen, away the eye's distance to the pane's plane,
@@ -97,7 +260,7 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 	const float t_y = dir.y > 1e-5 ? max(0, size.y - at.y) / dir.y : dir.y < -1e-5 ? max(0, at.y) / -dir.y : 1e9;
 	const float t_z = dir.z > 1e-5 ? max(0, size.z - at.z) / dir.z : dir.z < -1e-5 ? max(0, at.z) / -dir.z : 1e9;
 	const float hit = min(t_x, min(t_y, t_z));
-	const float3 met = at + dir * hit;
+	float3 met = at + dir * hit;
 	const bool flip = (chance & 2) != 0;		// every other room the other way round
 	float3 p = float3((met.x - c.y * met.z) / max(1, size.x + (c.z - c.y) * met.z), met.y / size.y, met.z / size.z);
 	p = saturate(p);
@@ -137,11 +300,62 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 	uv = clamp(uv, inset, 1 - inset);
 	r.colour = gg_rooms.SampleLevel(sampler_linear_clamp, (float2(side, picture) + uv) / float2(6, gg_rows), lod).rgb;
 
+#ifndef ENVMAPRENDERING
+	// (#326) what stands in the room, near enough to see into: met by the same ray before the wall is
+	const float gg_solid = GetFrame().gg_furniture_index >= 0 ? saturate((GetFrame().gg_furniture_near - texel) * 4 / max(0.01, GetFrame().gg_furniture_near)) : 0;
+	[branch]
+	if (gg_solid > 0)
+	{
+		const float4 lists = gg_table[0].x > 0 ? gg_table[(uint)gg_table[0].x + id] : 0;
+		Buffer<float4> gg_things = bindless_buffers_float4[descriptor_index(GetFrame().gg_furniture_index)];
+		const float gg_bare = picture < (int)gg_things[0].x ? gg_things[1 + picture].z : 0;
+		if (gg_bare > 0 && gg_bare <= gg_rows)
+			r.colour = lerp(r.colour, gg_rooms.SampleLevel(sampler_linear_clamp, (float2(side, gg_bare - 1) + uv) / float2(6, gg_rows), lod).rgb, (half)gg_solid);
+		const GGThing thing = gg_room_thing(picture, at, dir, size, size.x / repeats, repeats, flip, 0.3937 / sqrt(scale2.y), lists, hit, met, wall);
+		r.colour *= lerp(1, thing.shade, (half)gg_solid);
+		if (thing.t >= 0)
+			r.colour = lerp(r.colour, thing.colour, (half)gg_solid);
+		if (thing.t >= 0 && gg_solid > 0.5)
+		{
+			side = 6;
+			met = at + dir * thing.t;
+			p = thing.p;
+			n = thing.n;
+		}
+	}
+#endif // ENVMAPRENDERING
+
 	// one lamp under the middle of the ceiling, with what the walls hand on; and the daylight, falling off from the window
 	const float3 tolamp = (float3(0.5, 0.94, 0.5) - p) * float3(size.x / repeats, size.yz);
 	const float d2 = dot(tolamp, tolamp);
 	const float reach = size.y * size.y;
 	r.light = 0.45 + 1.1 * (side == 2 ? 0.45 : saturate(dot(n, tolamp) / sqrt(max(d2, 1)))) * reach / (d2 + 0.35 * reach);
+	// GG (#334): the ray meets a wall where the room has another window: its frame, and through its glass the sky and the ground outside
+	[branch]
+	if (side != 2 && side != 3 && side != 6 && gg_table[0].x > 0)
+	{
+		const bool gg_side_wall = side < 2;
+		const float4 gg_lists = gg_table[(uint)gg_table[0].x + id];
+		const uint gg_list = (uint)(gg_side_wall ? (t_left <= t_right ? gg_lists.x : gg_lists.y) : (dir.z > 0 ? gg_lists.z : gg_lists.w));
+		const float2 gg_on = float2(gg_side_wall ? met.z : met.x, met.y);
+		float gg_in_by = -1e3;	// how far inside the nearest window's edge
+		for (uint k = 0; k < (gg_list & 31); k++)
+		{
+			const float4 w = gg_table[(gg_list >> 5) + k];
+			const float2 e = min(gg_on - w.xy, w.zw - gg_on);
+			gg_in_by = max(gg_in_by, min(e.x, e.y));
+		}
+		const float gg_soft = max(wall, 0.05);
+		const half gg_frame = (half)saturate(gg_in_by / gg_soft + 0.5);
+		r.glass = (half)saturate((gg_in_by - 2.5) / gg_soft + 0.5);	// a frame 6 cm wide
+		r.colour = lerp(r.colour, (half3)0.42, gg_frame);
+#ifndef ENVMAPRENDERING
+		[branch]
+		if (r.glass > 0 && GetScene().globalprobe >= 0)
+			r.outside = bindless_cubemaps_half4[descriptor_index(GetScene().globalprobe)].SampleLevel(sampler_linear_clamp, dir_world, 1).rgb * 0.8;
+#endif // ENVMAPRENDERING
+	}
+
 	const float2 from = normalize(float2(dot(out_of.xz, along), dot(out_of.xz, in_to)));
 	r.day = 0.5 / (1 + 4 * saturate(-dot(met.xz - at.xz, from) / max(1, abs(from.x) * size.x + abs(from.y) * size.z)));
 	return r;

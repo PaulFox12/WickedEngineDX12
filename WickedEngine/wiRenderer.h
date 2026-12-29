@@ -1489,6 +1489,8 @@ namespace wi::renderer
 	extern float gg_ground_relief;	// and the ground's relief, times its height pictures' own (0 flat)
 	extern wi::Resource gg_rooms_picture;
 	extern float gg_sun_horizon_ease;
+	extern wi::graphics::GPUBuffer gg_rooms_furniture;	// GG (#326): the solid things in the rooms, and how near a window must be for them (units a pixel, 0 none)
+	extern float gg_rooms_furniture_near;
 	extern bool gg_rain_tops_own;
 	// GG: the wet patches (Lua SetWetPatch): water spilt on dry ground, each wet as the rain has it. amount 0 none
 	struct GGWetPatch
