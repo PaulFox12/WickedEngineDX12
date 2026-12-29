@@ -843,7 +843,7 @@ namespace wi::scene
 			MikkTSpaceUserdata userdata;
 			userdata.mesh = this;
 			uint32_t indexOffsetLOD0 = ~0u;
-			uint32_t indexCountLOD0 = 0;
+			uint32_t indexEndLOD0 = 0;
 			uint32_t first_subset = 0;
 			uint32_t last_subset = 0;
 			GetLODSubsetRange(0, first_subset, last_subset);
@@ -851,10 +851,12 @@ namespace wi::scene
 			{
 				const MeshComponent::MeshSubset& subset = subsets[subsetIndex];
 				indexOffsetLOD0 = std::min(indexOffsetLOD0, subset.indexOffset);
-				indexCountLOD0 = std::max(indexCountLOD0, subset.indexCount);
+				// GG: the end of the last subset, not the longest one's count: a mesh of several materials had tangents for its
+				// first faces only (Wicked's own e3a0da68)
+				indexEndLOD0 = std::max(indexEndLOD0, subset.indexOffset + subset.indexCount);
 			}
 			userdata.indicesLOD0 = indices.data() + indexOffsetLOD0;
-			userdata.faceCountLOD0 = int(indexCountLOD0) / 3;
+			userdata.faceCountLOD0 = indexOffsetLOD0 < indexEndLOD0 ? int(indexEndLOD0 - indexOffsetLOD0) / 3 : 0;
 
 			SMikkTSpaceInterface iface = {};
 			iface.m_getNumFaces = get_num_faces;
