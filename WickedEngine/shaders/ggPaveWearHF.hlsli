@@ -225,12 +225,17 @@ void gg_pave_age(GGPaveStone stone, float2 uv, float3 world, float up, float tex
 	}
 	const float h1 = gg_pave_hash(stone.id + int2(1009, 3)), h2 = gg_pave_hash(stone.id + int2(19, 2003)), h3 = gg_pave_hash(stone.id + int2(701, 509));
 
+	// a strongly coloured paving (red tiles; the streets' grey stone is none): a stone lighter or darker than the next is still
+	// a clean one there, so less of that, and its age lies over the colour (below)
+	const float high = max(colour.r, max(colour.g, colour.b));
+	const float strong = smoothstep(0.42, 0.58, (high - min(colour.r, min(colour.g, colour.b))) / max(high, 0.001)) * saturate(wear * 3);
+
 	// each stone its own shade; a few laid newer, a few stained
 	[branch]
 	if (stone.found && near > 0)
 	{
-		float tone = 1 + (h1 - 0.5) * 0.95 * wear;
-		tone = h2 < 0.03 * wear ? 1.75 : h2 > 1 - 0.07 * wear ? 0.5 : tone;
+		float tone = 1 + (h1 - 0.5) * lerp(0.95, 0.6, strong) * wear;
+		tone = h2 < 0.03 * wear ? lerp(1.75, 1.25, strong) : h2 > 1 - 0.07 * wear ? 0.5 : tone;
 		const float warm = (h3 - 0.5) * 0.3 * wear * near;
 		colour *= lerp(1, tone, near) * float3(1 + warm, 1, 1 - warm);
 	}
@@ -241,12 +246,39 @@ void gg_pave_age(GGPaveStone stone, float2 uv, float3 world, float up, float tex
 	colour *= lerp(1, float3(0.40, 0.33, 0.24), grime);
 	colour = colour * (1 - 0.45 * pale) + float3(0.075, 0.071, 0.062) * pale;
 	surface.g = saturate(surface.g + grime * 0.1 - pale * 0.06);
+	// dust and trodden earth over a strong colour: a film everywhere, thick in patches that cross from stone to stone, more of it
+	// on some stones, along their edges and in what is worn out of their faces; old stains; and the colour itself bleached
+	[branch]
+	if (strong > 0)
+	{
+		const float mid = gg_pave_noise(p / 41 + float2(57, 23)) * 0.55 + gg_pave_noise(p / 13 + float2(9, 151)) * 0.45;
+		const float small = lerp(0.5, gg_pave_noise(p / 5.3 + float2(71, 5)) * 0.4 + gg_pave_noise(p / 1.9 + float2(13, 37)) * 0.35 + gg_pave_noise(p / 0.7) * 0.25, close);
+		const float grey = dot(colour, float3(0.2126, 0.7152, 0.0722));
+		colour = lerp(colour, grey * float3(1.18, 0.97, 0.82), strong * wear * (0.24 + 0.4 * smoothstep(0.35, 0.7, mid)));
+		// scoured by feet and rain: paler scuffs with broken edges
+		const float scuff = smoothstep(0.44, 0.68, small * 0.7 + mid * 0.3 + (h2 - 0.5) * 0.12 * near) * strong * saturate(wear * 1.4);
+		colour = lerp(colour, colour * 1.18 + float3(0.022, 0.017, 0.012), scuff * 0.7);
+		// earth: thick only in patches, ragged along the edges
+		const float edge = stone.found ? (1 - smoothstep(0.15, 0.5 + 3.4 * small * small, joint)) * near : 0;
+		const float patch = smoothstep(0.46, 0.74, wide * 0.45 + mid * 0.35 + small * 0.2);
+		const float dust = saturate(0.10 + 0.22 * h3 * near + 0.55 * patch * (0.45 + 1.1 * small) + 0.6 * edge) * strong * saturate(wear * 1.6);
+		colour = lerp(colour, float3(0.112, 0.090, 0.064) * (0.45 + 1.1 * small), dust * 0.85);
+		// old stains, and the pits of the face holding dirt
+		const float stain = smoothstep(0.52, 0.72, gg_pave_noise(p / 58 + float2(401, 19)) * 0.55 + small * 0.25 + mid * 0.2) * strong * wear;
+		const float grain = gg_pave_noise(p / 0.42 + float2(19, 67)) * 0.6 + gg_pave_noise(p / 1.05 + float2(113, 7)) * 0.4;
+		const float pit = (1 - smoothstep(0.20, 0.34, grain + (small - 0.5) * 0.5)) * strong * saturate(wear * 1.4) * saturate(1.5 - texel / 0.6);
+		colour *= lerp(1, float3(0.45, 0.42, 0.38), saturate(stain * 0.9 + pit * 0.45));
+		surface.g = saturate(lerp(surface.g, 0.92, saturate(dust + pit * 0.5)) - scuff * 0.08 - stain * 0.12);
+		bump.xy *= 1 - 0.35 * dust;
+	}
 	// the foot of a kerb's face
 	if (up <= 0.5)
 		colour *= 1 - 0.45 * saturate(wear * 1.6) * smoothstep(1, 6, uv.y * tile + (fine - 0.5) * 3);
 
-	// dirt in the joints
-	colour *= 1 - 0.43 * (1 - smoothstep(0.1, 0.42 + 0.4 * fine, joint)) * saturate(wear * 1.6) * near;
+	// dirt in the joints; on worn tiles as wide as their own edges leave it, not a ruled line
+	const float open_joint = saturate((0.97 - surface.r) / 0.12);
+	joint = max(0, joint + strong * near * ((gg_pave_noise(p / 2.3 + float2(43, 211)) - 0.5) * 1.1 + 0.3));
+	colour *= 1 - lerp(0.43, 0.15 + 0.35 * open_joint, strong) * (1 - smoothstep(0.1, 0.42 + 0.4 * fine, joint)) * saturate(wear * 1.6) * near;
 
 	// moss: along the joints in patches, and a film over the stones where it is worst
 	float green = 0;
@@ -275,9 +307,11 @@ void gg_pave_age(GGPaveStone stone, float2 uv, float3 world, float up, float tex
 		if (e1 < 0.17 * wear || e1 > 1 - 0.1 * wear)
 		{
 			const float e2 = gg_pave_hash(stone.id + int2(1511, 37)), e3 = gg_pave_hash(stone.id + int2(607, 151));
-			const float bent = ((gg_pave_noise(p / 1.5 + float2(3, 0)) - 0.5) * 0.9 + (gg_pave_noise(p / 0.45) - 0.5) * 0.22) * saturate(2 - texel);
-			// a stone's size against the 5 x 10 unit one these were drawn on
+			// a stone's size against the 5 x 10 unit one these were drawn on: a larger one's crack bends as much for its length,
+			// or it curls back on itself
 			const float scale = min(stone.reach.x / 2.46, 4);
+			const float2 q = p / max(scale, 1);
+			const float bent = ((gg_pave_noise(q / 1.5 + float2(3, 0)) - 0.5) * 0.9 + (gg_pave_noise(q / 0.45) - 0.5) * 0.22) * saturate(2 - texel);
 			[branch]
 			if (e1 < 0.5)
 			{
