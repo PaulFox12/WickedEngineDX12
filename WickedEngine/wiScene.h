@@ -15,6 +15,7 @@
 #include "wiUnorderedSet.h"
 #include "wiVoxelGrid.h"
 #include "wiPathQuery.h"
+#include "wiGGObjectCells.h" // GG: the objects by where they stand (#332)
 
 #include <string>
 #include <memory>
@@ -337,6 +338,11 @@ namespace wi::scene
 		wi::vector<wi::primitive::AABB> aabb_decals;
 		wi::vector<wi::primitive::AABB> aabb_fonts;
 
+		// GG (#332): aabb_objects by place, and what the last update changed: the objects whose box did, and those whose matrix did
+		GGObjectCells gg_cells;
+		wi::vector<uint32_t> gg_box_changed, gg_matrix_changed;
+		std::atomic<uint32_t> gg_box_changed_count{ 0 }, gg_matrix_changed_count{ 0 };
+
 		// Separate stream of world matrices:
 		wi::vector<XMFLOAT4X4> matrix_objects;
 		wi::vector<XMFLOAT4X4> matrix_objects_prev;
@@ -449,6 +455,36 @@ namespace wi::scene
 			if (gg_upload_cached && gg_upload_tracked_now) arr.Mark(p, size);
 		}
 		bool gg_upload_tracked_now = false; // this frame's gg_upload_tracked, fixed at the arrays' Prepare
+		// GG (#330): what the object update last worked out an object from, kept once it has stood still for a frame: while nothing of
+		// it has changed (its matrix, its mesh, its layer, its own settings, any material's kind) the update leaves its box, its
+		// instance record and the rest as they stand, and only picks its LOD again (gg_object_still)
+		struct GGStillObject
+		{
+			wi::ecs::Entity entity = wi::ecs::INVALID_ENTITY;	// none: worked out whole
+			wi::ecs::Entity meshID = wi::ecs::INVALID_ENTITY;
+			uint64_t mesh_digest = 0;
+			uint32_t epoch = 0;
+			uint32_t transform_index = 0, layer_index = ~0u, layer_count = 0, layerMask = 0;
+			uint32_t flags = 0, filterMask = 0, sort_priority = 0;
+			int vb_ao_srv = -1;
+			uint16_t forcelod = 0;
+			uint8_t userStencilRef = 0;
+			uint8_t lod_mode = 0;								// 0 no LODs or a forced one, 1 by gg_lod_step, 2 by the mesh's outline errors
+			uint32_t lod_count = 1;
+			float lod_error[3] = {};							// times the object's scale
+			float alphaRef = 0, draw_distance = 0;
+			XMFLOAT4 color, emissiveColor, rimHighlightColor;
+			XMFLOAT2 texOffset;
+		};
+		wi::vector<GGStillObject> gg_still_objects;				// by the object's place in the list
+		wi::vector<uint64_t> gg_mesh_digests;					// what of a mesh the object update reads, by its place in the list
+		wi::vector<uint32_t> gg_material_digests;				// what of a material it reads
+		wi::vector<wi::ecs::Entity> gg_material_digest_entities;
+		std::atomic<uint32_t> gg_material_digest_changes{ 0 };
+		uint32_t gg_still_epoch = 1;							// moved on when any material's digest changes, and all are worked out whole
+		uint64_t gg_still_key[4] = {};
+		int gg_still_now = 0;									// this update's gg_object_still
+		wi::vector<uint32_t> gg_still_group;					// objects left, by group of the object jobs (a group runs on one thread)
 		uint32_t gg_hair_geometry_offset = 0;	// the hairs' geometry records, then the emitters', start here
 		wi::vector<uint32_t> gg_object_meshlet_offsets;
 		wi::vector<uint32_t> gg_meshlet_group_base, gg_meshlet_running, gg_meshlet_check; // gg_meshlet_parallel's

@@ -6789,7 +6789,10 @@ void UpdateVisibility(Visibility& vis)
 	if (vis.flags & Visibility::ALLOW_OBJECTS)
 	{
 		// Cull objects:
-		const uint32_t object_loop = (uint32_t)std::min(vis.scene->aabb_objects.size(), vis.scene->objects.GetCount());
+		const uint32_t gg_object_count = (uint32_t)std::min(vis.scene->aabb_objects.size(), vis.scene->objects.GetCount());
+		// GG (#332): only the objects in the cells the view meets
+		const uint32_t* gg_around = vis.scene->gg_cells.Around(vis.scene->aabb_objects, gg_object_count, [&](const AABB& b) { return vis.frustum.CheckBoxFast(b); }, vis.gg_candidates) ? vis.gg_candidates.data() : nullptr;
+		const uint32_t object_loop = gg_around != nullptr ? (uint32_t)vis.gg_candidates.size() : gg_object_count;
 		vis.visibleObjects.resize(object_loop);
 
 		// GGMAX delta 1.30: apparent-size cull. Precompute the squared tangent threshold + camera eye once
@@ -6803,7 +6806,7 @@ void UpdateVisibility(Visibility& vis)
 		// GGMAX 1.35: frame stamp for the visibility-pause consumers (animation system).
 		const uint32_t gg_vis_frame_stamp = (uint32_t)GetDevice()->GetFrameCount();
 
-		wi::jobsystem::Dispatch(ctx, object_loop, groupSize, [&](wi::jobsystem::JobArgs args) {
+		wi::jobsystem::Dispatch(ctx, object_loop, groupSize, [&, gg_around, apparentCullTangentSq, apparentCullEye, gg_vis_frame_stamp](wi::jobsystem::JobArgs args) {
 
 			// Setup stream compaction:
 			StreamCompaction& stream_compaction = *(StreamCompaction*)args.sharedmemory;
@@ -6812,7 +6815,8 @@ void UpdateVisibility(Visibility& vis)
 				stream_compaction.count = 0; // first thread initializes local counter
 			}
 
-			const AABB& aabb = vis.scene->aabb_objects[args.jobIndex];
+			const uint32_t gg_index = gg_around != nullptr ? gg_around[args.jobIndex] : args.jobIndex; // GG (#332)
+			const AABB& aabb = vis.scene->aabb_objects[gg_index];
 
 			bool visible = (aabb.layerMask & vis.layerMask) && vis.frustum.CheckBoxFast(aabb);
 
@@ -6820,7 +6824,7 @@ void UpdateVisibility(Visibility& vis)
 			// Cull when (radius/distance) < threshold, i.e. radius^2 < threshold^2 * distance^2. The
 			// distSq > radiusSq guard keeps objects the camera is inside/next-to always visible.
 			// GGMAX: an object marked APPARENT_CULL_DISABLED (a lamp head) is never dropped for its size
-			if (visible && apparentCullTangentSq > 0.0f && !vis.scene->objects[args.jobIndex].IsApparentCullDisabled())
+			if (visible && apparentCullTangentSq > 0.0f && !vis.scene->objects[gg_index].IsApparentCullDisabled())
 			{
 				const float distSq = wi::math::DistanceSquared(apparentCullEye, aabb.getCenter());
 				const float radius = aabb.getRadius();
@@ -6832,7 +6836,7 @@ void UpdateVisibility(Visibility& vis)
 			}
 			// GG: the DX11 build's apparent size cull, by its measure: the bounding box's largest face area over the
 			// squared distance to its centre
-			if (visible && vis.gg_min_apparent_area > 0.0f && !vis.scene->objects[args.jobIndex].IsApparentCullDisabled())
+			if (visible && vis.gg_min_apparent_area > 0.0f && !vis.scene->objects[gg_index].IsApparentCullDisabled())
 			{
 				const float sx = aabb._max.x - aabb._min.x;
 				const float sy = aabb._max.y - aabb._min.y;
@@ -6850,9 +6854,9 @@ void UpdateVisibility(Visibility& vis)
 				// Local stream compaction:
 				stream_compaction.list[stream_compaction.count++] = args.groupIndex;
 
-				ObjectComponent& object = vis.scene->objects[args.jobIndex]; // GGMAX 1.35: non-const for the visibility stamp
+				ObjectComponent& object = vis.scene->objects[gg_index]; // GGMAX 1.35: non-const for the visibility stamp
 				object.gg_last_visible_frame = gg_vis_frame_stamp; // GGMAX 1.35
-				Scene::OcclusionResult& occlusion_result = vis.scene->occlusion_results_objects[args.jobIndex];
+				Scene::OcclusionResult& occlusion_result = vis.scene->occlusion_results_objects[gg_index];
 				bool occluded = false;
 				// GGMAX BR-0056: No-Occlusion Radius - a box within this distance of the camera is never occlusion
 				// culled and takes no query (the opt-out path below), so a near occluder's edge cannot hide it.
@@ -6899,7 +6903,7 @@ void UpdateVisibility(Visibility& vis)
 						vis.closestRefPlane = dist;
 						XMVECTOR P = XMLoadFloat3(&object.center);
 						XMVECTOR N = XMVectorSet(0, 1, 0, 0);
-						N = XMVector3TransformNormal(N, XMLoadFloat4x4(&vis.scene->matrix_objects[args.jobIndex]));
+						N = XMVector3TransformNormal(N, XMLoadFloat4x4(&vis.scene->matrix_objects[gg_index]));
 						N = XMVector3Normalize(N);
 						XMVECTOR _refPlane = XMPlaneFromPointNormal(P, N);
 						XMStoreFloat4(&vis.reflectionPlane, _refPlane);
@@ -6941,7 +6945,7 @@ void UpdateVisibility(Visibility& vis)
 							occlusion_result.occlusionHistory |= 1;
 						}
 						else if (!occluded && occlusion_result.gg_asked_again == 0 && wi::scene::gg_occlusion_visible_every > 1
-							&& (args.jobIndex + (uint32_t)device->GetFrameCount()) % wi::scene::gg_occlusion_visible_every != 0)
+							&& (gg_index + (uint32_t)device->GetFrameCount()) % wi::scene::gg_occlusion_visible_every != 0)
 						{
 							// GG: in view as far as the last answer goes, and not its turn to be asked: no query is no answer, taken as visible
 						}
@@ -6979,7 +6983,8 @@ void UpdateVisibility(Visibility& vis)
 				uint32_t groupOffset = args.groupID * groupSize;
 				for (uint32_t i = 0; i < stream_compaction.count; ++i)
 				{
-					vis.visibleObjects[prev_count + i] = groupOffset + stream_compaction.list[i];
+					const uint32_t gg_at = groupOffset + stream_compaction.list[i];
+					vis.visibleObjects[prev_count + i] = gg_around != nullptr ? gg_around[gg_at] : gg_at;
 				}
 			}
 
@@ -7817,8 +7822,13 @@ void UpdateVisibility(Visibility& vis)
 				&& vis.scene->matrix_objects.size() == vis.scene->objects.GetCount()
 				&& vis.scene->matrix_objects_prev.size() == vis.scene->objects.GetCount())
 			{
-				for (size_t i = 0; i < vis.scene->aabb_objects.size(); ++i)
+				// GG (#332): only the objects the scene's update found moved
+				const size_t gg_moved_count = wi::scene::gg_object_cells != 0 ? std::min<size_t>(vis.scene->gg_matrix_changed_count.load(), vis.scene->gg_matrix_changed.size()) : vis.scene->aabb_objects.size();
+				for (size_t gg_m = 0; gg_m < gg_moved_count; ++gg_m)
 				{
+					const size_t i = wi::scene::gg_object_cells != 0 ? vis.scene->gg_matrix_changed[gg_m] : gg_m;
+					if (i >= vis.scene->aabb_objects.size())
+						continue;
 					const ObjectComponent& object = vis.scene->objects[i];
 					if (!object.IsRenderable() || !object.IsCastingShadow())
 						continue;
@@ -8431,6 +8441,8 @@ void UpdatePerFrameData(
 	frameCB.gg_rooms_index = -1; // GG (#310): the rooms behind the windows
 	if (gg_rooms && gg_rooms_picture.IsValid())
 		frameCB.gg_rooms_index = device->GetDescriptorIndex(&gg_rooms_picture.GetTexture(), SubresourceType::SRV, gg_rooms_picture.GetTextureSRGBSubresource());
+	frameCB.gg_furniture_index = gg_rooms_furniture.IsValid() && gg_rooms_furniture_near > 0 ? device->GetDescriptorIndex(&gg_rooms_furniture, SubresourceType::SRV) : -1;
+	frameCB.gg_furniture_near = gg_rooms_furniture_near;
 	frameCB.gg_rooms_light = std::max(0.0f, gg_rooms_light);
 	frameCB.gg_rooms_day = std::max(0.0f, gg_rooms_day);
 	frameCB.gg_pave_depth = std::min(3.0f, std::max(0.0f, gg_pave_depth));
@@ -8441,8 +8453,6 @@ void UpdatePerFrameData(
 	frameCB.gg_froxel_index = -1; // GG (#263): filled after GG_FroxelFogPrepare (GG_FroxelFogFrameCB)
 	if (gg_rain_rings_ground > 0 || gg_rain_rings_tops > 0)
 	{
-	frameCB.gg_furniture_index = gg_rooms_furniture.IsValid() && gg_rooms_furniture_near > 0 ? device->GetDescriptorIndex(&gg_rooms_furniture, SubresourceType::SRV) : -1;
-	frameCB.gg_furniture_near = gg_rooms_furniture_near;
 		XMFLOAT4 gg_at, gg_height;
 		const int gg_index = GG_SkyMap_Descriptor(&gg_at, &gg_height);
 		if (gg_index >= 0)
@@ -11862,6 +11872,17 @@ static inline bool gg_ShadowFadeBatchDistance(const ObjectComponent& object, flo
 	return true;
 }
 
+// GG (#332): does any of a light's shadow cameras see the box
+static inline bool GG_AnyFrustum(const SHCAM* cams, uint32_t count, const AABB& b)
+{
+	for (uint32_t c = 0; c < count; ++c) if (cams[c].frustum.CheckBoxFast(b)) return true;
+	return false;
+}
+static inline bool GG_AnyFrustum(const Frustum* frusta, uint32_t count, const AABB& b)
+{
+	for (uint32_t c = 0; c < count; ++c) if (frusta[c].CheckBoxFast(b)) return true;
+	return false;
+}
 void DrawShadowmaps(
 	const Visibility& vis,
 	CommandList cmd
@@ -12078,8 +12099,10 @@ void DrawShadowmaps(
 			const bool ggCensus = gg_shadow_census;
 			if (ggCensus)
 				std::memset(gg_shadow_census_work, 0, sizeof(gg_shadow_census_work));
-			for (size_t i = 0; i < vis.scene->aabb_objects.size(); ++i)
+			const wi::scene::GGObjectList gg_near = vis.scene->gg_cells.Near(vis.scene->aabb_objects, vis.scene->aabb_objects.size(), [&](const AABB& b) { return ggCensus || GG_AnyFrustum(shcams, cascade_count, b); }); // GG (#332)
+			for (size_t gg_k = 0; gg_k < gg_near.size(); ++gg_k)
 			{
+				const size_t i = gg_near[gg_k];
 				const AABB& aabb = vis.scene->aabb_objects[i];
 				if (aabb.layerMask & vis.layerMask)
 				{
@@ -12430,8 +12453,10 @@ void DrawShadowmaps(
 
 				const Sphere gg_spotCasterSphere(light.position, light.GetRange() * 1.5f);
 				gg_dbg_spot_shadow_passes.fetch_add(1, std::memory_order_relaxed);
-				for (size_t i = 0; i < vis.scene->aabb_objects.size(); ++i)
+				const wi::scene::GGObjectList gg_near = vis.scene->gg_cells.Near(vis.scene->aabb_objects, vis.scene->aabb_objects.size(), [&](const AABB& b) { return (!gg_spot_shadow_spherecull || gg_spotCasterSphere.intersects(b)) && GG_AnyFrustum(frusta, camera_count, b); }); // GG (#332)
+				for (size_t gg_k = 0; gg_k < gg_near.size(); ++gg_k)
 				{
+					const size_t i = gg_near[gg_k];
 					const AABB& aabb = vis.scene->aabb_objects[i];
 					if (!(aabb.layerMask & vis.layerMask))
 						continue;
@@ -12564,8 +12589,10 @@ void DrawShadowmaps(
 			if (gg_spotSphereCull)
 				gg_dbg_spot_shadow_passes.fetch_add(1, std::memory_order_relaxed);
 
-			for (size_t i = 0; i < vis.scene->aabb_objects.size(); ++i)
+			const wi::scene::GGObjectList gg_near = vis.scene->gg_cells.Near(vis.scene->aabb_objects, vis.scene->aabb_objects.size(), [&](const AABB& b) { return (!gg_spotSphereCull || !gg_spot_shadow_spherecull || gg_spotCasterSphere.intersects(b)) && shcam.frustum.CheckBoxFast(b); }); // GG (#332)
+			for (size_t gg_k = 0; gg_k < gg_near.size(); ++gg_k)
 			{
+				const size_t i = gg_near[gg_k];
 				const AABB& aabb = vis.scene->aabb_objects[i];
 				if ((aabb.layerMask & vis.layerMask) && shcam.frustum.CheckBoxFast(aabb))
 				{
@@ -12783,8 +12810,10 @@ void DrawShadowmaps(
 				}
 			}
 
-			for (size_t i = 0; i < vis.scene->aabb_objects.size(); ++i)
+			const wi::scene::GGObjectList gg_near = vis.scene->gg_cells.Near(vis.scene->aabb_objects, vis.scene->aabb_objects.size(), [&](const AABB& b) { return boundingsphere.intersects(b); }); // GG (#332)
+			for (size_t gg_k = 0; gg_k < gg_near.size(); ++gg_k)
 			{
+				const size_t i = gg_near[gg_k];
 				const AABB& aabb = vis.scene->aabb_objects[i];
 				if ((aabb.layerMask & vis.layerMask) && boundingsphere.intersects(aabb))
 				{
@@ -12981,8 +13010,10 @@ void DrawShadowmaps(
 		CreateDirLightShadowCams(vis.scene->rain_blocker_dummy_light, *vis.camera, &shcam, 1, vis.rain_blocker_shadow_rect);
 
 		renderQueue.init();
-		for (size_t i = 0; i < vis.scene->aabb_objects.size(); ++i)
+		const wi::scene::GGObjectList gg_near = vis.scene->gg_cells.Near(vis.scene->aabb_objects, vis.scene->aabb_objects.size(), [&](const AABB& b) { return shcam.frustum.CheckBoxFast(b); }); // GG (#332)
+		for (size_t gg_k = 0; gg_k < gg_near.size(); ++gg_k)
 		{
+			const size_t i = gg_near[gg_k];
 			const AABB& aabb = vis.scene->aabb_objects[i];
 			if (aabb.layerMask & vis.layerMask)
 			{
@@ -15394,8 +15425,10 @@ void RefreshEnvProbes(const Visibility& vis, CommandList cmd)
 			Sphere culler(probe.position, zFarP);
 
 			renderQueue.init();
-			for (size_t i = 0; i < vis.scene->aabb_objects.size(); ++i)
+			const wi::scene::GGObjectList gg_near = vis.scene->gg_cells.Near(vis.scene->aabb_objects, vis.scene->aabb_objects.size(), [&](const AABB& b) { return culler.intersects(b); }); // GG (#332)
+			for (size_t gg_k = 0; gg_k < gg_near.size(); ++gg_k)
 			{
+				const size_t i = gg_near[gg_k];
 				const AABB& aabb = vis.scene->aabb_objects[i];
 				if ((aabb.layerMask & vis.layerMask) && (aabb.layerMask & probe_aabb.layerMask) && culler.intersects(aabb))
 				{
