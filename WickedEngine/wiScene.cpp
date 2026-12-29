@@ -8808,9 +8808,9 @@ namespace wi::scene
 			return false;
 		const MeshComponent::MeshSubset& subset = mesh.subsets[first_subset];
 		// a chunk with finer meshes in it draws the rest of its cells only: the whole grid is still first in its indices
-		const uint32_t grid_offset = mesh.gg_grid_holes != 0 ? 0 : subset.indexOffset;
+		const uint32_t grid_offset = mesh.gg_grid_holes != 0 || mesh.gg_grid_first ? 0 : subset.indexOffset;
 		const uint32_t grid_count = uint32_t((W - 1) * (W - 1) * 6);
-		if ((mesh.gg_grid_holes == 0 && subset.indexCount != grid_count) || mesh.indices.size() < size_t(grid_offset) + grid_count)
+		if ((mesh.gg_grid_holes == 0 && !mesh.gg_grid_first && subset.indexCount != grid_count) || mesh.indices.size() < size_t(grid_offset) + grid_count)
 			return false;
 		const int block = std::max(1, (W - 1) / 6);
 		// the layout the walk assumes, checked: quad (x 0, z 0) is topLeft, lowerLeft, lowerRight then topLeft, lowerRight, topRight, and the
