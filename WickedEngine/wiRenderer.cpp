@@ -271,6 +271,26 @@ float gg_rain_rings_margin = 16.0f;
 // user, run 2968: grey stone tile like glass). Into FrameCB gg_rain_rings.w. Harness SET_RAINRINGS own=
 bool gg_rain_tops_own = true;
 GGWetPatch gg_wet_patches[8];
+// GG (#342): the garments bent this frame, the game's to set, and the buffer the shaders read them from (made with the first)
+static GGGarmentNet gg_garments[GG_GARMENT_MAX];
+static uint32_t gg_garment_count = 0;
+static GPUBuffer gg_garment_buffer;
+void GG_SetGarments(const GGGarmentNet* garments, uint32_t count)
+{
+	gg_garment_count = garments != nullptr ? std::min(count, (uint32_t)GG_GARMENT_MAX) : 0;
+	for (uint32_t i = 0; i < gg_garment_count; ++i)
+		gg_garments[i] = garments[i];
+	if (gg_garment_count > 0 && !gg_garment_buffer.IsValid())
+	{
+		GPUBufferDesc desc;
+		desc.size = sizeof(gg_garments);
+		desc.bind_flags = BindFlag::SHADER_RESOURCE;
+		desc.misc_flags = ResourceMiscFlag::BUFFER_RAW;
+		GraphicsDevice* device = GetDevice();
+		device->CreateBuffer(&desc, nullptr, &gg_garment_buffer);
+		device->SetName(&gg_garment_buffer, "gg_garment_buffer");
+	}
+}
 bool GG_WetPatchAny()
 {
 	for (const GGWetPatch& patch : gg_wet_patches)
@@ -8718,6 +8738,8 @@ void UpdatePerFrameData(
 		frameCB.gg_wet_patch_look[frameCB.gg_wet_patch_count] = XMFLOAT4(std::min(patch.amount, 1.0f), 1.0f / std::max(patch.height, 1.0f), wi::math::saturate(patch.drops), 0);
 		frameCB.gg_wet_patch_count++;
 	}
+	frameCB.gg_garment_count = gg_garment_buffer.IsValid() ? gg_garment_count : 0; // GG (#342)
+	frameCB.gg_garment_index = frameCB.gg_garment_count > 0 ? device->GetDescriptorIndex(&gg_garment_buffer, SubresourceType::SRV) : -1;
 	frameCB.gg_rooms_index = -1; // GG (#310): the rooms behind the windows
 	if (gg_rooms && gg_rooms_picture.IsValid())
 		frameCB.gg_rooms_index = device->GetDescriptorIndex(&gg_rooms_picture.GetTexture(), SubresourceType::SRV, gg_rooms_picture.GetTextureSRGBSubresource());
@@ -9846,6 +9868,10 @@ void UpdateRenderData(
 		PushBarrier(GPUBarrier::Buffer(&vis.entityBuffer, ResourceState::SHADER_RESOURCE, ResourceState::COPY_DST));
 		PushBarrier(GPUBarrier::Buffer(&vis.matrixBuffer, ResourceState::SHADER_RESOURCE, ResourceState::COPY_DST));
 	}
+	if (frameCB.gg_garment_count > 0)
+	{
+		PushBarrier(GPUBarrier::Buffer(&gg_garment_buffer, ResourceState::SHADER_RESOURCE, ResourceState::COPY_DST)); // GG (#342)
+	}
 	if (vis.scene->instanceBuffer.IsValid())
 	{
 		PushBarrier(GPUBarrier::Buffer(&vis.scene->instanceBuffer, ResourceState::SHADER_RESOURCE, ResourceState::COPY_DST));
@@ -9866,6 +9892,11 @@ void UpdateRenderData(
 
 	device->UpdateBuffer(&buffers[BUFFERTYPE_FRAMECB], &frameCB, cmd);
 	PushBarrier(GPUBarrier::Buffer(&buffers[BUFFERTYPE_FRAMECB], ResourceState::COPY_DST, ResourceState::CONSTANT_BUFFER));
+	if (frameCB.gg_garment_count > 0)
+	{
+		device->UpdateBuffer(&gg_garment_buffer, gg_garments, cmd, sizeof(GGGarmentNet) * frameCB.gg_garment_count);
+		PushBarrier(GPUBarrier::Buffer(&gg_garment_buffer, ResourceState::COPY_DST, ResourceState::SHADER_RESOURCE));
+	}
 	if (vis.entityBuffer.IsValid())
 	{
 		device->UpdateBuffer(&vis.entityBuffer, vis.entityArray.data(), cmd, sizeof(ShaderEntity) * std::max(1u, vis.entityArrayCount));

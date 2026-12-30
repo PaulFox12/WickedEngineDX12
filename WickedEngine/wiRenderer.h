@@ -2119,6 +2119,8 @@ namespace wi::renderer
 	void GG_TracksStamp(const GGTrackStamp& stamp);
 	void GG_TracksClear();
 	void GG_TracksUpdate(wi::graphics::CommandList cmd);
+	// GG (#342): the garments on washing lines something is going through this frame (GG_GARMENT_MAX at most)
+	void GG_SetGarments(const GGGarmentNet* garments, uint32_t count);
 	// GG (#339): grass pressed down, from a to b (world x and z): deep 0 to 1 flat, up again in seconds, grow more each time it is stamped
 	// while still held; way the direction it lies in, from +z toward +x, else out from the middle
 	struct GGPressStamp

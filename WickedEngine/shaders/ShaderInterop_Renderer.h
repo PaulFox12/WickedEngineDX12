@@ -1549,6 +1549,27 @@ struct alignas(16) FrameCB
 	float gg_press_now;
 };
 
+// GG (#342): a garment on a washing line bent by what goes through it: where its middle hangs, its width, the way its line runs and its height,
+// how much of the wind it is held from now and last frame; then its net's points, how far each is from where it hangs still (along the line,
+// up, out of its face), a row of GG_GARMENT_COLS at a time from the first under the line down, now and last frame
+#define GG_GARMENT_COLS 5
+#define GG_GARMENT_ROWS 5
+#define GG_GARMENT_MAX 16
+struct GGGarmentNet
+{
+	float3 at;
+	float width;
+	float2 along;
+	float height;
+	float held;
+	float held_prev;
+	float pad0;
+	float pad1;
+	float pad2;
+	float4 net[GG_GARMENT_ROWS * GG_GARMENT_COLS];
+	float4 net_prev[GG_GARMENT_ROWS * GG_GARMENT_COLS];
+};
+
 // GG (#339): a stamp into the map of pressed grass (ggPressCS): cells from start on, a and b in units from there. kind: what, the way it
 // lies (GG_PRESS_WAY: bits 14 to 21, 256 of them round) and the time now (bits 4 to 13); seconds: until it is up, and how many more a held
 // place gains, two half floats

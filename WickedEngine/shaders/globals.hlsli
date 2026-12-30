@@ -2310,6 +2310,11 @@ bool gg_is_rigid(in ShaderMaterial material)
 {
 	return (material.userdata.z & 0x10000) != 0;
 }
+// a garment (#342): a real one, front and back, its points' axis how far each stands out of the cloth's middle
+bool gg_is_garment(in ShaderMaterial material)
+{
+	return (material.userdata.z & 0x20000) != 0;
+}
 // how far a turn moves v: turn.xz the way it swings times the angle's sine, turn.y its cosine
 float3 gg_turned(float3 v, float3 turn)
 {
@@ -2317,9 +2322,147 @@ float3 gg_turned(float3 v, float3 turn)
 	const float along = -a / (1 + turn.y) - v.y;
 	return float3(turn.x * along, a + v.y * (turn.y - 1), turn.z * along);
 }
+// GG (#342): a garment bent by what goes through it (GGGarment.h's net, of the garments touched just now): the one hanging at pivot, down
+// under the line: false where that is none of them. moved how far its cloth's middle is from where it hangs still; face the way its front to
+// back lies and way the line's, as bent; held how much of the wind it is kept from
+bool gg_garment_bend(float3 pivot, float down, bool prev, out float3 moved, out float2 line_way, out float3 along, out float3 face, out float held)
+{
+	moved = 0;
+	line_way = float2(1, 0);
+	along = float3(1, 0, 0);
+	face = float3(0, 0, 1);
+	held = 0;
+	const uint count = GetFrame().gg_garment_count;
+	[branch]
+	if (count == 0)
+		return false;
+	ByteAddressBuffer garments = bindless_buffers[descriptor_index(GetFrame().gg_garment_index)];
+	for (uint g = 0; g < count; ++g)
+	{
+		const uint base = g * sizeof(GGGarmentNet);
+		const float4 at = garments.Load<float4>(base);
+		const float4 lay = garments.Load<float4>(base + 16);
+		const float3 rel = pivot - at.xyz;
+		const float x = dot(rel.xz, lay.xy);
+		if (abs(x) > at.w * 0.5 + 0.6 || abs(rel.x * -lay.y + rel.z * lay.x) > 6 || abs(rel.y) > 12)
+			continue;
+		held = prev ? garments.Load<float>(base + 32) : lay.w;
+		line_way = lay.xy;
+		// smooth through the net's points (Catmull-Rom), carried on straight past its edges; the line's own row never moves
+		const float s = saturate(x / at.w + 0.5) * (GG_GARMENT_COLS - 1), t = saturate(down / lay.z) * GG_GARMENT_ROWS;
+		const int c0 = min((int)s, GG_GARMENT_COLS - 2), r0 = min((int)t, GG_GARMENT_ROWS - 1);
+		const float a = s - c0, b = t - r0;
+		const float4 wa = 0.5 * float4(-a + 2 * a * a - a * a * a, 2 - 5 * a * a + 3 * a * a * a, a + 4 * a * a - 3 * a * a * a, -a * a + a * a * a);
+		const float4 wb = 0.5 * float4(-b + 2 * b * b - b * b * b, 2 - 5 * b * b + 3 * b * b * b, b + 4 * b * b - 3 * b * b * b, -b * b + b * b * b);
+		const float4 da = 0.5 * float4(-1 + 4 * a - 3 * a * a, -10 * a + 9 * a * a, 1 + 8 * a - 9 * a * a, -2 * a + 3 * a * a);
+		const float4 db = 0.5 * float4(-1 + 4 * b - 3 * b * b, -10 * b + 9 * b * b, 1 + 8 * b - 9 * b * b, -2 * b + 3 * b * b);
+		const uint net = base + 48 + (prev ? GG_GARMENT_ROWS * GG_GARMENT_COLS * 16 : 0);
+		float3 D = 0, Ds = 0, Dt = 0;
+		for (int i = 0; i < 4; ++i)
+		{
+			float3 row = 0, rows = 0;
+			const int r = r0 - 1 + i;
+			// (a row past the foot is the last two carried on; the one over the line, the first under it turned over)
+			const int r1 = r < 0 ? 1 : min(r, GG_GARMENT_ROWS), r2 = r > GG_GARMENT_ROWS ? GG_GARMENT_ROWS - 1 : 0;
+			const float m1 = r < 0 ? -1 : (r > GG_GARMENT_ROWS ? 2 : 1);
+			for (int j = 0; j < 4; ++j)
+			{
+				const int c = c0 - 1 + j;
+				const int k1 = clamp(c, 0, GG_GARMENT_COLS - 1), k2 = c < 0 ? 1 : GG_GARMENT_COLS - 2;
+				const bool past = c != k1;
+				float3 v = 0;
+				[branch]
+				if (r1 > 0)
+				{
+					v = garments.Load<float3>(net + ((r1 - 1) * GG_GARMENT_COLS + k1) * 16) * (past ? 2 : 1);
+					if (past)
+						v -= garments.Load<float3>(net + ((r1 - 1) * GG_GARMENT_COLS + k2) * 16);
+					v *= m1;
+				}
+				[branch]
+				if (r2 > 0)
+				{
+					v -= garments.Load<float3>(net + ((r2 - 1) * GG_GARMENT_COLS + k1) * 16) * (past ? 2 : 1);
+					if (past)
+						v += garments.Load<float3>(net + ((r2 - 1) * GG_GARMENT_COLS + k2) * 16);
+				}
+				row += v * wa[j];
+				rows += v * da[j];
+			}
+			D += row * wb[i];
+			Ds += rows * wb[i];
+			Dt += row * db[i];
+		}
+		// the cloth's own ways there: along the line, and its face square to it and to the way down
+		const float3 S = normalize(float3(1, 0, 0) + Ds * ((GG_GARMENT_COLS - 1) / at.w));
+		const float3 N = cross(float3(0, -1, 0) + Dt * (GG_GARMENT_ROWS / lay.z), S);
+		const float3 F = dot(N, N) > 1e-6 ? normalize(N) : float3(0, 0, 1);
+		const float3 w0 = float3(lay.x, 0, lay.y), w1 = float3(0, 1, 0), w2 = float3(-lay.y, 0, lay.x);
+		moved = w0 * D.x + w1 * D.y + w2 * D.z;
+		along = w0 * S.x + w1 * S.y + w2 * S.z;
+		face = w0 * F.x + w1 * F.y + w2 * F.z;
+		return true;
+	}
+	return false;
+}
+// a direction of a garment as it hangs still, as it lies bent
+float3 gg_garment_turned(float3 v, float2 line_way, float3 along, float3 face)
+{
+	return along * dot(v.xz, line_way) + cross(face, along) * v.y + face * (v.z * line_way.x - v.x * line_way.y);
+}
+// the way and how far the wind swings what hangs at P
+float2 gg_cloth_swing(in ShaderMaterial material, float3 P, float weight, bool prev, out float2 d)
+{
+	const float t = prev ? GetFrame().time_previous : GetFrame().time;
+	const float2 rawdir = GetWeather().wind.direction.xz;
+	d = dot(rawdir, rawdir) > 1e-12 ? rawdir * rsqrt(dot(rawdir, rawdir)) : float2(0.8, 0.6);
+	const float wind = clamp(GetWeather().wind.speed, 0, 2) * asfloat(material.userdata.x); // (1 a breeze, 2 and over a storm: nearly level)
+	const float gust = 0.5 + 0.3 * sin(t * 0.83 + P.x * 0.0021 - P.z * 0.0017) + 0.2 * sin(t * 1.9 + P.z * 0.0043 + P.x * 0.0012);
+	const float place = P.x * 0.047 + P.z * 0.061;
+	const float ripple = sin(t * 6.1 + place - weight * 2.2) * 0.6 + sin(t * 9.7 + place * 1.7 - weight * 3.1) * 0.4;
+	return d * ((0.05 + 0.55 * wind) * gust + (0.03 + 0.20 * wind) * (0.35 + 0.65 * gust) * ripple) + gg_rotorwash_lean(P, prev).xz * 0.03;
+}
+// GG (#342): a real garment's point: swung as the point of the line over it is, front and back as one, its thickness turned with the cloth, so
+// they never cross; then bent by what goes through it. n and tan its normal and tangent as it hangs still, turned the same
+float3 gg_garment_sway(in ShaderMaterial material, float3 P, float weight, float2 axis, bool prev, inout float3 n, inout float3 tan)
+{
+	const float drop = asfloat(material.userdata.y), down = weight * drop;
+	const float3 thick = float3(axis.x * drop, 0, axis.y * drop), hung = thick - float3(0, down, 0), pivot = P - hung;
+	float3 moved, along, face;
+	float2 line_way, d;
+	float held;
+	const bool bent = gg_garment_bend(pivot, down, prev, moved, line_way, along, face, held);
+	const float2 swing = gg_cloth_swing(material, pivot, weight, prev, d) * (1 - 0.85 * held);
+	const float amount = length(swing);
+	const float2 way = amount > 1e-4 ? swing / amount : d;
+	float s, c;
+	sincos(min(amount, 1.35), s, c);
+	const float3 lean = float3(way.x * s, c, way.y * s);
+	float3 go = gg_turned(hung, lean);
+	n += gg_turned(n, lean);
+	tan += gg_turned(tan, lean);
+	[branch]
+	if (bent)
+	{
+		const float3 t = thick + gg_turned(thick, lean);
+		go += moved + gg_garment_turned(t, line_way, along, face) - t;
+		n = gg_garment_turned(n, line_way, along, face);
+		tan = gg_garment_turned(tan, line_way, along, face);
+	}
+	const float far = asfloat(material.userdata.w);
+	const float keep = far > 0 ? saturate((far - distance(pivot, GetCamera().position)) / (far * 0.25)) : 1;
+	return go * keep - hung * (1 - keep);
+}
 float3 gg_cloth_sway(in ShaderMaterial material, float3 P, float weight, float2 axis, bool prev, out float3 lean)
 {
 	const bool rigid = gg_is_rigid(material);
+	[branch]
+	if (gg_is_garment(material))
+	{
+		lean = float3(0, 0, 1);
+		float3 tan = lean;
+		return gg_garment_sway(material, P, weight, axis, prev, lean, tan);
+	}
 	const float down = weight * asfloat(material.userdata.y);
 	lean = float3(0, rigid ? 1 : 0, 0);
 	[branch]
@@ -2329,15 +2472,8 @@ float3 gg_cloth_sway(in ShaderMaterial material, float3 P, float weight, float2 
 	P -= hung;
 	if (rigid)
 		weight = 0.6;
-	const float t = prev ? GetFrame().time_previous : GetFrame().time;
-	const float2 rawdir = GetWeather().wind.direction.xz;
-	const float2 d = dot(rawdir, rawdir) > 1e-12 ? rawdir * rsqrt(dot(rawdir, rawdir)) : float2(0.8, 0.6);
-	const float wind = saturate(GetWeather().wind.speed) * asfloat(material.userdata.x);
-	const float gust = 0.5 + 0.3 * sin(t * 0.83 + P.x * 0.0021 - P.z * 0.0017) + 0.2 * sin(t * 1.9 + P.z * 0.0043 + P.x * 0.0012);
-	const float place = P.x * 0.047 + P.z * 0.061;
-	const float ripple = sin(t * 6.1 + place - weight * 2.2) * 0.6 + sin(t * 9.7 + place * 1.7 - weight * 3.1) * 0.4;
-	float2 swing = d * ((0.05 + 0.55 * wind) * gust + (0.03 + 0.20 * wind) * (0.35 + 0.65 * gust) * ripple);
-	swing += gg_rotorwash_lean(P, prev).xz * 0.03;
+	float2 d;
+	const float2 swing = gg_cloth_swing(material, P, weight, prev, d);
 	const float amount = length(swing);
 	const float angle = min(amount, 1.35);
 	const float2 way = amount > 1e-4 ? swing / amount : d;

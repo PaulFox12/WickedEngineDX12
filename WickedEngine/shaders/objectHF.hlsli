@@ -564,11 +564,21 @@ struct VertexSurface
 		[branch]
 		if (gg_is_cloth(material))
 		{
-			float3 ggLean;
-			const float3 ggSwing = gg_cloth_sway(material, position.xyz, pos_wind.w, input.GetUVSets().zw, false, ggLean);
+			float3 ggLean, ggSwing;
+			[branch]
+			if (gg_is_garment(material)) // (#342)
+			{
+				ggSwing = gg_garment_sway(material, position.xyz, pos_wind.w, input.GetUVSets().zw, false, normal, tangent.xyz);
+				normal = normalize(normal);
+				tangent.xyz = any(tangent.xyz) ? normalize(tangent.xyz) : 0;
+			}
+			else
+			{
+				ggSwing = gg_cloth_sway(material, position.xyz, pos_wind.w, input.GetUVSets().zw, false, ggLean);
+				normal = gg_cloth_normal(material, normal, ggLean);
+			}
 			position.xyz += ggSwing;
 			gg_local += ggSwing;
-			normal = gg_cloth_normal(material, normal, ggLean);
 		}
 		else if (material.GetOptions() & SHADERMATERIAL_OPTION_BIT_GG_THINWIRE)
 		{

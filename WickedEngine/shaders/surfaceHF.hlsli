@@ -413,11 +413,11 @@ struct Surface
 
 		return true;
 	}
-	// GG (#280): how far each corner of a bulb or a lantern stands to the side of where it hangs, along x and along z (gg_cloth_sway)
+	// GG (#280, #342): how far each corner of a bulb, a lantern or a garment stands to the side of where it hangs, along x and along z (gg_cloth_sway)
 	float2x3 gg_cloth_axis()
 	{
 		[branch]
-		if (!gg_is_rigid(material) || geometry.vb_uvs < 0)
+		if (!(gg_is_rigid(material) || gg_is_garment(material)) || geometry.vb_uvs < 0)
 			return 0;
 		Buffer<float4> buf = bindless_buffers_float4[NonUniformResourceIndex(descriptor_index(geometry.vb_uvs))];
 		return transpose(float3x2(
