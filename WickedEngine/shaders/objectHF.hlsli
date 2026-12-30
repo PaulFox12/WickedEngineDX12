@@ -1618,6 +1618,33 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	if (camera.texture_ao_index >= 0)
 	{
 		ggSkySeen = bindless_textures_half4[descriptor_index(camera.texture_ao_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).r;
+#ifndef WATER
+		// GG (#342): the AO and the sky's share are made from the depth, each triangle its own flat way, so a garment swinging in a narrow
+		// street had whole triangles black beside lit ones. Its share is taken from the cloth 6 units round, the lighter parts first (cloth
+		// is thin: the light on its other side comes through)
+		[branch]
+		if (gg_is_garment(material) && camera.texture_lineardepth_index >= 0)
+		{
+			Texture2D<float> ggDepth = bindless_textures_float[descriptor_index(camera.texture_lineardepth_index)];
+			const float ggAt = ggDepth.SampleLevel(sampler_point_clamp, ScreenCoord, 0) * camera.z_far;
+			const float ggReach = 6.0 * camera.projection[1][1] * 0.5 / max(ggAt, 1);
+			const float2 ggRound = float2(ggReach * camera.internal_resolution.y * camera.internal_resolution_rcp.x, ggReach);
+			float ggSum = 0, ggWeights = 0;
+			[unroll]
+			for (uint ggTap = 0; ggTap < 16; ++ggTap)
+			{
+				float2 ggWay;
+				sincos(ggTap * 2.39996, ggWay.y, ggWay.x);
+				const float2 ggUV = ScreenCoord + ggWay * sqrt((ggTap + 0.5) / 16.0) * ggRound;
+				const float ggSeen = bindless_textures_half4[descriptor_index(camera.texture_ao_index)].SampleLevel(sampler_linear_clamp, ggUV, 0).r;
+				const float ggNear = saturate(1.5 - abs(ggDepth.SampleLevel(sampler_point_clamp, ggUV, 0) * camera.z_far - ggAt) / 8.0);
+				const float ggWeight = ggNear * (0.01 + ggSeen * ggSeen * ggSeen);
+				ggSum += ggSeen * ggWeight;
+				ggWeights += ggWeight;
+			}
+			ggSkySeen = max(ggSkySeen, half(ggSum / max(ggWeights, 1e-5)));
+		}
+#endif // WATER
 	}
 #ifndef WATER
 	// GG: SSGI's alpha is the share of the sky its neighbours on screen leave seen (1 unless gg_ssgi_count_once, #285): the
