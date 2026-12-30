@@ -7,7 +7,9 @@
 //   the way along its front wall to the right x, z; how wide; how deep (0 the picture's own depth)
 //   how high; how far its left and its right wall lean over a unit of depth (0 square to the front); its number, 0 to 15, + 16 for
 //   each time more than once its picture repeats along its width: a cafe or a hall wider than a picture is one room, every other
-//   repeat the other way round so they join, a lamp in each and no wall between
+//   repeat the other way round so they join, a lamp in each and no wall between; + 256 for each unit from its walls to a core in
+//   its middle, 0 none (an open floor's lifts and stairs: a block to the ceiling, its walls the picture's back wall)
+// Its picture repeats along its depth too, as often as its own depth goes into the room's
 // A pane's second coordinates only name its room, (number of the box + 0.5) / 4096, box 0 none: where the eye's ray meets the pane says
 // the rest, so a room is the same one from every window that looks into it, whichever way that window faces, and the wall between two
 // rooms one wall from both. The ray is followed in to the wall, floor or ceiling it meets, and that is looked up in FrameCB
@@ -245,7 +247,8 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 	const float3 at = float3(dot(here.xz, along), here.y, dot(here.xz, in_to));
 	const float3 dir = float3(dot(ray.xz, along), ray.y, dot(ray.xz, in_to));
 	const float gg_own = gg_rooms.SampleLevel(sampler_point_clamp, float2(5.5 / 6, (picture + 0.5) / gg_rows), 0).a;
-	const float deep = b.w > 0 ? b.w : gg_own < 0.995 ? max(40, gg_own * 2048) : picture == 7 ? 280 : picture == 6 ? 220 : 160 + 12 * (chance & 3);
+	const float own_deep = gg_own < 0.995 ? max(40, gg_own * 2048) : picture == 7 ? 280 : picture == 6 ? 220 : 160 + 12 * (chance & 3);
+	const float deep = b.w > 0 ? b.w : own_deep;
 	const float3 size = float3(max(1, b.z), max(1, c.x), deep);
 	const float texel = sqrt(max(dot(step_x, step_x), dot(step_y, step_y)));	// units a pixel
 	r.blend = saturate((size.y * sqrt(scale2.y) / max(texel, 0.0001) - 10) / 20);	// a storey under 10 pixels high as before, from 30 all of it
@@ -259,14 +262,40 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 	const float t_x = min(t_left, t_right);
 	const float t_y = dir.y > 1e-5 ? max(0, size.y - at.y) / dir.y : dir.y < -1e-5 ? max(0, at.y) / -dir.y : 1e9;
 	const float t_z = dir.z > 1e-5 ? max(0, size.z - at.z) / dir.z : dir.z < -1e-5 ? max(0, at.z) / -dir.z : 1e9;
-	const float hit = min(t_x, min(t_y, t_z));
+	float hit = min(t_x, min(t_y, t_z));
+	// the core in the middle, met before the walls
+	const float core = (float)((uint)c.w >> 8);
+	int core_side = 0;	// 1 a wall across the way in, 2 one along it
+	[branch]
+	if (core > 0 && size.x > core * 2 + 1 && size.z > core * 2 + 1)
+	{
+		const float2 inv = rcp(select(abs(dir.xz) < 1e-6, 1e-6, dir.xz));
+		const float2 t0 = (core - at.xz) * inv, t1 = (size.xz - core - at.xz) * inv;
+		const float2 lo = min(t0, t1), hi = max(t0, t1);
+		const float t = max(lo.x, lo.y);
+		if (t > 0 && t < min(hi.x, hi.y) && t < hit)
+		{
+			hit = t;
+			core_side = lo.y > lo.x ? 1 : 2;
+		}
+	}
 	float3 met = at + dir * hit;
 	const bool flip = (chance & 2) != 0;		// every other room the other way round
 	float3 p = float3((met.x - c.y * met.z) / max(1, size.x + (c.z - c.y) * met.z), met.y / size.y, met.z / size.z);
 	p = saturate(p);
 	if (flip)
 		p.x = 1 - p.x;
-	const uint repeats = 1 + ((uint)c.w >> 4);
+	const uint repeats = 1 + (((uint)c.w >> 4) & 15);
+	const uint repeats_in = b.w > 0 ? clamp((uint)(b.w / own_deep + 0.25), 1, 16) : 1;
+	[branch]
+	if (repeats_in > 1)
+	{
+		const float in_it = p.z * repeats_in;
+		const uint which = min((uint)in_it, repeats_in - 1);
+		p.z = saturate(in_it - which);
+		if (which & 1)
+			p.z = 1 - p.z;
+	}
 	[branch]
 	if (repeats > 1)
 	{
@@ -279,7 +308,19 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 	float2 uv;
 	int side;
 	float3 n;
-	if (t_z <= t_x && t_z <= t_y)
+	if (core_side > 0)
+	{
+		// the picture's back wall, as wide as one of the room's repeats or near it
+		const float face = (core_side == 1 ? size.x : size.z) - core * 2;
+		const uint times = clamp((uint)(face * repeats / size.x + 0.5), 1, 32);
+		const float on = saturate(((core_side == 1 ? met.x : met.z) - core) / face) * times;
+		const uint which = min((uint)on, times - 1);
+		const float u = saturate(on - which);
+		side = 4;
+		uv = float2((which & 1) ? 1 - u : u, 1 - p.y);
+		n = core_side == 1 ? float3(0, 0, dir.z > 0 ? -1 : 1) : float3(dir.x > 0 ? -1 : 1, 0, 0);
+	}
+	else if (t_z <= t_x && t_z <= t_y)
 	{
 		if (dir.z > 0)				{ side = 4; uv = float2(p.x, 1 - p.y); n = float3(0, 0, -1); }
 		else						{ side = 5; uv = float2(1 - p.x, 1 - p.y); n = float3(0, 0, 1); }
@@ -302,7 +343,8 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 
 #ifndef ENVMAPRENDERING
 	// (#326) what stands in the room, near enough to see into: met by the same ray before the wall is
-	const float gg_solid = GetFrame().gg_furniture_index >= 0 ? saturate((GetFrame().gg_furniture_near - texel) * 4 / max(0.01, GetFrame().gg_furniture_near)) : 0;
+	// (a floor deeper than one picture has it painted only: the things stand by the room's own depth)
+	const float gg_solid = GetFrame().gg_furniture_index >= 0 && repeats_in == 1 && core <= 0 ? saturate((GetFrame().gg_furniture_near - texel) * 4 / max(0.01, GetFrame().gg_furniture_near)) : 0;
 	[branch]
 	if (gg_solid > 0)
 	{
@@ -326,13 +368,13 @@ GGRoom gg_room(in int table, in float room, in float3 P, in float away, in float
 #endif // ENVMAPRENDERING
 
 	// one lamp under the middle of the ceiling, with what the walls hand on; and the daylight, falling off from the window
-	const float3 tolamp = (float3(0.5, 0.94, 0.5) - p) * float3(size.x / repeats, size.yz);
+	const float3 tolamp = (float3(0.5, 0.94, 0.5) - p) * float3(size.x / repeats, size.y, size.z / repeats_in);
 	const float d2 = dot(tolamp, tolamp);
 	const float reach = size.y * size.y;
 	r.light = 0.45 + 1.1 * (side == 2 ? 0.45 : saturate(dot(n, tolamp) / sqrt(max(d2, 1)))) * reach / (d2 + 0.35 * reach);
 	// GG (#334): the ray meets a wall where the room has another window: its frame, and through its glass the sky and the ground outside
 	[branch]
-	if (side != 2 && side != 3 && side != 6 && gg_table[0].x > 0)
+	if (side != 2 && side != 3 && side != 6 && core_side == 0 && gg_table[0].x > 0)
 	{
 		const bool gg_side_wall = side < 2;
 		const float4 gg_lists = gg_table[(uint)gg_table[0].x + id];
