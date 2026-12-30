@@ -1,8 +1,9 @@
 #ifndef GG_MOTIONBLUR_HF
 #define GG_MOTIONBLUR_HF
 // GG (#338): the motion blur's velocity in pixels at a place on the screen. With objects alone (motionblur_gg_objects) it is the
-// surface's own: the velocity less what the camera's move gives a still surface at that depth, so a turn of the head blurs nothing
-// and a rotor or a passing car does. The first person gun has none, and a sway of a pixel or two (leaves, grass) is left out
+// surface's own: a turn of the head blurs nothing (what is left once the camera's move, as a still surface at that depth has it, is
+// taken off), and neither does what the camera goes along with, the helicopter or the car it follows (it hardly moves on the screen);
+// a rotor or a passing car does. The first person gun has none, and a sway of a pixel or two (leaves, grass) is left out
 
 // the first person gun's pixels: nearer than the scene's depth without it (motionblur_gg_noweapon, a bindless texture's index + 1)
 bool gg_motionblur_is_gun(float2 uv)
@@ -28,10 +29,13 @@ float2 gg_motionblur_velocity(float2 uv)
 		if (prev.w <= 0)
 			return 0;
 		prev.xy /= prev.w;
-		velocity -= ((prev.xy - GetCamera().temporalaa_jitter_prev) - (clipspace - GetCamera().temporalaa_jitter)) * float2(0.5, -0.5);
+		const float2 still = ((prev.xy - GetCamera().temporalaa_jitter_prev) - (clipspace - GetCamera().temporalaa_jitter)) * float2(0.5, -0.5);
+		const float own = length((velocity - still) * float2(postprocess.resolution));
 		velocity *= float2(postprocess.resolution);
-		const float moved = length(velocity);
-		velocity *= smoothstep(1.5, 4.0, moved) * motionblur_strength;
+		// the way it goes on the screen, no further than it moves by itself
+		const float shown = length(velocity);
+		const float moved = min(own, shown);
+		velocity *= moved / max(shown, 0.001) * smoothstep(1.5, 4.0, moved) * motionblur_strength;
 		// (no longer than the tiles beside this one reach)
 		const float len = length(velocity);
 		return len > MOTIONBLUR_TILESIZE * 2 ? velocity * (MOTIONBLUR_TILESIZE * 2 / len) : velocity;
