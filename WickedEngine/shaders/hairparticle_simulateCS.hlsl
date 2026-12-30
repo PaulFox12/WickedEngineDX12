@@ -633,6 +633,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 
 	// GG (#339): grass a foot, a wheel, a hull or a body pressed down lies the way it was pressed and comes up slowly, each blade in its own time
 	half gg_press = 0;
+	float gg_press_age = 0;
 	float3 gg_press_way = 0;
 	[branch]
 	if (GetFrame().gg_press_index >= 0 && !distance_culled)
@@ -648,6 +649,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 		{
 			const GGPress gg_p = gg_press_read(gg_pressed, GetFrame().gg_press_now);
 			gg_press = (half)(gg_press_lean(gg_p, 0.7 + 0.6 * ((gg_h >> 24u) / 255.0)) * gg_edge);
+			gg_press_age = gg_p.age;
 			const float gg_turn = gg_p.turn + gg_jitter.x * 1.1;
 			gg_press_way = float3(sin(gg_turn), 0, cos(gg_turn));
 			gg_press_way = normalize(gg_press_way - boneAxis * dot(gg_press_way, boneAxis));
@@ -785,11 +787,16 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 			tail_next = base + to_tail * boneLength;
 		}
 
-		// GG (#339): no more upright than the pressed grass lies; what bends it further is left to
+		// GG (#339): no more upright than the pressed grass lies; what bends it further is left to. A blade that lies already keeps its own
+		// way, whatever laid it: turned to the map's, what a hull had pushed aside swung round behind it once it had gone by (the user,
+		// 2026-12-30). The map's is for one that stood when it was trodden on, or that has only now come into view
 		[branch]
 		if (gg_press > 0.01)
 		{
-			const float3 gg_lay = normalize(lerp((float3)boneAxis, gg_press_way + boneAxis * 0.12, gg_press));
+			const float3 gg_own = to_tail - boneAxis * dot(to_tail, boneAxis);
+			const float gg_lies = length(gg_own);
+			const float3 gg_way = regenerate_frame || gg_lies < (gg_press_age < 0.75 ? 0.6 : 0.1) ? gg_press_way : gg_own / gg_lies;
+			const float3 gg_lay = normalize(lerp((float3)boneAxis, gg_way + boneAxis * 0.12, gg_press));
 			if (dot(to_tail, boneAxis) > dot(gg_lay, boneAxis))
 			{
 				to_tail = (half3)normalize(lerp((float3)to_tail, gg_lay, regenerate_frame ? 1.0 : 0.3));
@@ -805,7 +812,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 		}
 
 		// Store simulation:
-		simulationBuffer[particleID].prevTail = tail_current;
+		// (GG: pressed grass has no swing of its own: held down each frame, it would bounce on what holds it)
+		simulationBuffer[particleID].prevTail = lerp(tail_current, tail_next, (float)gg_press);
 		simulationBuffer[particleID].currentTail = tail_next;
 
 		//draw_point(tail_next, 0.1, float4(0,1,0,1));

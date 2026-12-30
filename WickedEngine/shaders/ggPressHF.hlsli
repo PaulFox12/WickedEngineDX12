@@ -36,13 +36,14 @@ inline GGPress gg_press_read(uint v, float now)
 	return p;
 }
 
-// how flat it still lies: a little up at once, then slowly and faster toward the end; pace a blade's own, about 1
+// how flat it still lies: a little up once it is let go, then slowly and faster toward the end; pace a blade's own, about 1. What stands on it
+// stamps it again every quarter of a second or so, a stamp's time is good to half a second: until one is a second old it holds, or it would pulse
 inline float gg_press_lean(GGPress p, float pace)
 {
 	if (p.seconds <= 0)
 		return 0;
 	const float t = saturate(p.age / (p.seconds * pace));
-	return p.deep * (0.82 + 0.18 * exp(-p.age / 2)) * (1 - t * t * (3 - 2 * t));
+	return p.deep * (0.82 + 0.18 * exp(-max(p.age - 1, 0) / 2)) * (1 - t * t * (3 - 2 * t));
 }
 
 #endif // GG_PRESS_HF
