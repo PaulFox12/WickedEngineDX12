@@ -2107,11 +2107,15 @@ namespace wi::renderer
 		uint32_t kind = 0;
 		XMFLOAT2 a = XMFLOAT2(0, 0), b = XMFLOAT2(0, 0);
 		float half_width = 1, deep = 1, phase = 0;
+		int id = 0;	// #343: whose rubber, so that a straight slide is kept as one
 	};
 	extern bool gg_tracks;
 	extern float gg_tracks_relief;
 	extern float gg_tracks_minutes;
 	extern uint32_t gg_tracks_stamped;
+	// #343: rubber is kept for gg_rubber_minutes and laid again where the camera comes back to it; how many pieces are
+	extern float gg_rubber_minutes;
+	uint32_t GG_RubberKept();
 	void GG_TracksStamp(const GGTrackStamp& stamp);
 	void GG_TracksClear();
 	void GG_TracksUpdate(wi::graphics::CommandList cmd);

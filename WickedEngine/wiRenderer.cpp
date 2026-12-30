@@ -7959,24 +7959,85 @@ static int gg_tracks_x = INT_MAX, gg_tracks_z = 0;
 static float gg_tracks_left = 0;	// seconds until the last of them has faded
 static float gg_tracks_bands = 0;
 static uint32_t gg_tracks_band = 0;
+// GG (#343): the rubber sliding tyres leave on hard ground, 0 none, in a map of its own over the same ground; what was laid is kept as pieces
+// and laid again where the map comes back over it
+float gg_rubber_minutes = 20.0f;
+struct GGRubberPiece
+{
+	GGTrackStamp stamp;
+	double time = 0;
+};
+static Texture gg_rubber_map;
+static wi::vector<GGTracksPush> gg_rubber_jobs;
+static wi::vector<GGRubberPiece> gg_rubber_pieces;	// oldest first
+static wi::vector<GGRubberPiece> gg_rubber_again;	// to be laid again, some a frame
+static std::unordered_map<int, size_t> gg_rubber_last;	// each tyre's newest piece
+static double gg_rubber_time = 0;
+static float gg_rubber_bands = 0;
+static uint32_t gg_rubber_band = 0;
+static bool gg_rubber_laid = false;	// the map holds the ground it is over
+uint32_t GG_RubberKept() { return (uint32_t)gg_rubber_pieces.size(); }
 void GG_TracksStamp(const GGTrackStamp& stamp)
 {
-	if (gg_tracks && gg_tracks_stamps.size() < 96)
+	if (gg_tracks && gg_tracks_stamps.size() < 256)
 		gg_tracks_stamps.push_back(stamp);
+}
+static void GG_RubberKeep(const GGTrackStamp& stamp)
+{
+	auto it = gg_rubber_last.find(stamp.id);
+	if (it != gg_rubber_last.end())
+	{
+		// straight on from its last: one longer piece
+		GGRubberPiece& last = gg_rubber_pieces[it->second];
+		const float ax = last.stamp.b.x - last.stamp.a.x, ay = last.stamp.b.y - last.stamp.a.y, bx = stamp.b.x - stamp.a.x, by = stamp.b.y - stamp.a.y;
+		const float la = std::sqrt(ax * ax + ay * ay), lb = std::sqrt(bx * bx + by * by);
+		if (last.stamp.b.x == stamp.a.x && last.stamp.b.y == stamp.a.y && la + lb < 80 && ax * bx + ay * by > 0.9995f * la * lb
+			&& std::abs(last.stamp.deep - stamp.deep) < 0.04f && std::abs(last.stamp.half_width - stamp.half_width) < 0.4f)
+		{
+			last.stamp.b = stamp.b;
+			last.time = gg_rubber_time;
+			return;
+		}
+	}
+	if (gg_rubber_pieces.size() >= 6000)
+	{
+		gg_rubber_pieces.erase(gg_rubber_pieces.begin(), gg_rubber_pieces.begin() + 1000);
+		gg_rubber_last.clear();
+	}
+	GGRubberPiece piece;
+	piece.stamp = stamp;
+	piece.time = gg_rubber_time;
+	gg_rubber_pieces.push_back(piece);
+	gg_rubber_last[stamp.id] = gg_rubber_pieces.size() - 1;
 }
 void GG_TracksClear()
 {
 	gg_tracks_stamps.clear();
 	gg_tracks_left = 0;
 	gg_tracks_x = INT_MAX;
+	gg_rubber_pieces.clear();
+	gg_rubber_again.clear();
+	gg_rubber_last.clear();
+	gg_rubber_laid = false;
 }
 static void GG_TracksPrepare(const Visibility& vis, FrameCB& frameCB, float dt)
 {
 	frameCB.gg_tracks_index = -1;
-	if (!gg_tracks || vis.camera == nullptr || (gg_tracks_stamps.empty() && gg_tracks_left <= 0))
+	frameCB.gg_rubber_index = -1;
+	gg_rubber_time += dt;
+	const float rubber_whole = std::max(0.05f, gg_rubber_minutes) * 60;
+	if (!gg_rubber_pieces.empty() && gg_rubber_time - gg_rubber_pieces.back().time > rubber_whole)
+	{
+		gg_rubber_pieces.clear();
+		gg_rubber_again.clear();
+		gg_rubber_last.clear();
+		gg_rubber_laid = false;
+	}
+	if (!gg_tracks || vis.camera == nullptr || (gg_tracks_stamps.empty() && gg_tracks_left <= 0 && gg_rubber_pieces.empty()))
 	{
 		gg_tracks_stamps.clear();
 		gg_tracks_x = INT_MAX;
+		gg_rubber_laid = false;
 		return;
 	}
 	if (!gg_tracks_map.IsValid())
@@ -7993,15 +8054,30 @@ static void GG_TracksPrepare(const Visibility& vis, FrameCB& frameCB, float dt)
 	}
 	const int size = GG_TRACKS_MAP, snap = 64;
 	const int x = (int)std::floor((vis.camera->Eye.x - size / 2) / snap) * snap, z = (int)std::floor((vis.camera->Eye.z - size / 2) / snap) * snap;
-	auto clear = [](int cx, int cz, int w, int h) {
+	auto rubber_again = [&](int cx, int cz, int w, int h) {
+		for (const GGRubberPiece& piece : gg_rubber_pieces)
+		{
+			const GGTrackStamp& s = piece.stamp;
+			const float r = s.half_width + 2;
+			if (std::max(s.a.x, s.b.x) + r > cx && std::min(s.a.x, s.b.x) - r < cx + w && std::max(s.a.y, s.b.y) + r > cz && std::min(s.a.y, s.b.y) - r < cz + h)
+				gg_rubber_again.push_back(piece);
+		}
+	};
+	auto clear = [&](int cx, int cz, int w, int h) {
 		GGTracksPush push = {};
 		push.start = int2(cx, cz);
 		push.size = uint2((uint)w, (uint)h);
 		push.kind = GG_TRACK_CLEAR;
-		if (w > 0 && h > 0) gg_tracks_jobs.push_back(push);
+		if (w <= 0 || h <= 0) return;
+		gg_tracks_jobs.push_back(push);
+		if (!gg_rubber_laid) return;
+		push.kind = GG_TRACK_RUBBER_CLEAR;
+		gg_rubber_jobs.push_back(push);
+		rubber_again(cx, cz, w, h);
 	};
 	if (gg_tracks_x == INT_MAX || std::abs(x - gg_tracks_x) >= size || std::abs(z - gg_tracks_z) >= size)
 	{
+		gg_rubber_again.clear();
 		clear(x, z, size, size);
 	}
 	else
@@ -8026,9 +8102,33 @@ static void GG_TracksPrepare(const Visibility& vis, FrameCB& frameCB, float dt)
 		gg_tracks_band = (gg_tracks_band + 1) % 64;
 		gg_tracks_bands -= 1;
 	}
+	auto lay_rubber = [&](const GGTrackStamp& stamp, float faded) {
+		const float reach = stamp.half_width + 2;
+		const int x0 = (int)std::floor(std::min(stamp.a.x, stamp.b.x) - reach), x1 = (int)std::ceil(std::max(stamp.a.x, stamp.b.x) + reach);
+		const int z0 = (int)std::floor(std::min(stamp.a.y, stamp.b.y) - reach), z1 = (int)std::ceil(std::max(stamp.a.y, stamp.b.y) + reach);
+		if (x0 < x || z0 < z || x1 >= x + size || z1 >= z + size || x1 - x0 > 700 || z1 - z0 > 700 || faded >= stamp.deep)
+			return;
+		GGTracksPush push = {};
+		push.start = int2(x0, z0);
+		push.size = uint2((uint)(x1 - x0), (uint)(z1 - z0));
+		push.a = float2(stamp.a.x - x0, stamp.a.y - z0);
+		push.b = float2(stamp.b.x - x0, stamp.b.y - z0);
+		push.half_width = stamp.half_width;
+		push.deep = wi::math::saturate(stamp.deep);
+		push.kind = GG_TRACK_RUBBER;
+		push.phase = faded;
+		gg_rubber_jobs.push_back(push);
+	};
 	for (const GGTrackStamp& stamp : gg_tracks_stamps)
 	{
-		const float reach = stamp.kind >= GG_TRACK_BOOT_LEFT ? 9 * stamp.half_width : stamp.half_width + 5;
+		if (stamp.kind == GG_TRACK_RUBBER)
+		{
+			GG_RubberKeep(stamp);
+			gg_tracks_stamped++;
+			if (gg_rubber_laid) lay_rubber(stamp, 0);
+			continue;
+		}
+		const float reach = stamp.kind == GG_TRACK_SCRAPE ? stamp.half_width + 7 : stamp.kind >= GG_TRACK_BOOT_LEFT ? 9 * stamp.half_width : stamp.half_width + 5;
 		const int x0 = (int)std::floor(std::min(stamp.a.x, stamp.b.x) - reach), x1 = (int)std::ceil(std::max(stamp.a.x, stamp.b.x) + reach);
 		const int z0 = (int)std::floor(std::min(stamp.a.y, stamp.b.y) - reach), z1 = (int)std::ceil(std::max(stamp.a.y, stamp.b.y) + reach);
 		if (x0 < x || z0 < z || x1 >= x + size || z1 >= z + size || x1 - x0 > 700 || z1 - z0 > 700)
@@ -8047,28 +8147,74 @@ static void GG_TracksPrepare(const Visibility& vis, FrameCB& frameCB, float dt)
 		gg_tracks_stamped++;
 	}
 	gg_tracks_stamps.clear();
+	if (!gg_rubber_pieces.empty())
+	{
+		if (!gg_rubber_map.IsValid())
+		{
+			TextureDesc desc = gg_tracks_map.GetDesc();
+			device->CreateTexture(&desc, nullptr, &gg_rubber_map);
+			device->SetName(&gg_rubber_map, "gg_rubber_map");
+			gg_rubber_laid = false;
+		}
+		if (!gg_rubber_laid)
+		{
+			gg_rubber_laid = true;
+			gg_rubber_jobs.clear();
+			gg_rubber_again.clear();
+			GGTracksPush push = {};
+			push.start = int2(x, z);
+			push.size = uint2((uint)size, (uint)size);
+			push.kind = GG_TRACK_RUBBER_CLEAR;
+			gg_rubber_jobs.push_back(push);
+			rubber_again(x, z, size, size);
+		}
+		gg_rubber_bands = std::min(gg_rubber_bands + dt * 255 * 64 / rubber_whole, 8.0f);
+		while (gg_rubber_bands >= 1)
+		{
+			GGTracksPush push = {};
+			push.start = int2(0, (int)gg_rubber_band * (size / 64));
+			push.size = uint2((uint)size, (uint)size / 64);
+			push.kind = GG_TRACK_RUBBER_FADE;
+			gg_rubber_jobs.push_back(push);
+			gg_rubber_band = (gg_rubber_band + 1) % 64;
+			gg_rubber_bands -= 1;
+		}
+		for (int i = 0; i < 200 && !gg_rubber_again.empty(); i++)
+		{
+			const GGRubberPiece piece = gg_rubber_again.back();
+			gg_rubber_again.pop_back();
+			lay_rubber(piece.stamp, (float)((gg_rubber_time - piece.time) / rubber_whole));
+		}
+		frameCB.gg_rubber_index = device->GetDescriptorIndex(&gg_rubber_map, SubresourceType::SRV);
+	}
 	frameCB.gg_tracks_index = device->GetDescriptorIndex(&gg_tracks_map, SubresourceType::SRV);
 	frameCB.gg_tracks_relief = gg_tracks_relief;
 	frameCB.gg_tracks_centre = float2((float)x + size / 2, (float)z + size / 2);
 }
 void GG_TracksUpdate(CommandList cmd)
 {
-	if (gg_tracks_jobs.empty() || !gg_tracks_map.IsValid() || !ggTracksCS.IsValid())
+	if ((gg_tracks_jobs.empty() && gg_rubber_jobs.empty()) || !gg_tracks_map.IsValid() || !ggTracksCS.IsValid())
 		return;
 	static_assert(sizeof(GGTracksPush) == 48, "12 root constants");
 	device->EventBegin("GG_Tracks", cmd);
 	auto range = wi::profiler::BeginRangeGPU("Ground Tracks", cmd);
 	device->BindComputeShader(&ggTracksCS, cmd);
-	device->BindUAV(&gg_tracks_map, 0, cmd);
-	device->Barrier(GPUBarrier::Image(&gg_tracks_map, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS), cmd);
-	for (const GGTracksPush& push : gg_tracks_jobs)
-	{
-		device->PushConstants(&push, sizeof(push), cmd);
-		device->Dispatch((push.size.x + 7) / 8, (push.size.y + 7) / 8, 1, cmd);
-		device->Barrier(GPUBarrier::Memory(&gg_tracks_map), cmd); // one over another
-	}
-	device->Barrier(GPUBarrier::Image(&gg_tracks_map, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE), cmd);
-	gg_tracks_jobs.clear();
+	auto run = [&](const Texture& map, wi::vector<GGTracksPush>& jobs) {
+		if (jobs.empty() || !map.IsValid())
+			return;
+		device->BindUAV(&map, 0, cmd);
+		device->Barrier(GPUBarrier::Image(&map, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS), cmd);
+		for (const GGTracksPush& push : jobs)
+		{
+			device->PushConstants(&push, sizeof(push), cmd);
+			device->Dispatch((push.size.x + 7) / 8, (push.size.y + 7) / 8, 1, cmd);
+			device->Barrier(GPUBarrier::Memory(&map), cmd); // one over another
+		}
+		device->Barrier(GPUBarrier::Image(&map, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE), cmd);
+		jobs.clear();
+	};
+	run(gg_tracks_map, gg_tracks_jobs);
+	run(gg_rubber_map, gg_rubber_jobs);
 	wi::profiler::EndRange(range);
 	device->EventEnd(cmd);
 }

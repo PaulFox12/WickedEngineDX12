@@ -1441,6 +1441,17 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 		surface.albedo = lerp(surface.albedo, gg_earth * half3(0.9, 0.68, 0.46), 0.75 * gg_scuff);
 		surface.albedo *= (1 - 0.16 * gg_scuff) * (1 - 0.25 * gg_pressed * (gg_pressed > 0 ? 1 : 0.4));
 		surface.occlusion *= 1 - 0.35 * saturate(gg_pressed);
+		// #343: rubber on a road, darker and a little smoother than it
+		const half gg_rubber = (half)gg_ground_rubber(surface.P);
+		surface.albedo *= 1 - 0.55 * gg_rubber;
+		surface.roughness = lerp(surface.roughness, min(surface.roughness, 0.62), 0.6 * gg_rubber);
+	}
+	else if (GetFrame().gg_rubber_index >= 0 && material.IsGGPave())
+	{
+		// and on a pavement or a fill, which stand over that ground
+		const half gg_rubber = (half)gg_ground_rubber(surface.P);
+		surface.albedo *= 1 - 0.55 * gg_rubber;
+		surface.roughness = lerp(surface.roughness, min(surface.roughness, 0.62), 0.6 * gg_rubber);
 	}
 #endif // OBJECTSHADER_USE_NORMAL && !PREPASS && !GG_SUPERQUICK
 

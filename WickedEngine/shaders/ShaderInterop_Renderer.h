@@ -1536,9 +1536,9 @@ struct alignas(16) FrameCB
 	// GG: the wet patches (Lua SetWetPatch: water spilt on dry ground), how many, then each one's place and 1 / its radius, and
 	// its amount, 1 / its height and the drops still falling on it (ggTerrainWetHF.hlsli GGWetPatchAt); last, so nothing before moves
 	uint gg_wet_patch_count;
-	uint gg_wet_patch_pad0;
-	uint gg_wet_patch_pad1;
-	uint gg_wet_patch_pad2;
+	uint gg_garment_count;	// GG (#342): the garments on washing lines something is going through (globals.hlsli gg_garment_bend), and their buffer
+	int gg_garment_index;
+	int gg_rubber_index;	// GG (#343): the rubber sliding tyres left on hard ground, a map laid as the tracks' is (ggTracksHF.hlsli), -1 none
 	float4 gg_wet_patch_at[8];
 	float4 gg_wet_patch_look[8];
 	float2 gg_tracks_centre;	// GG (#320): the tracks' map's middle; last, so nothing before moves
@@ -1578,6 +1578,11 @@ struct GGPressPush
 #define GG_TRACK_BOOT_LEFT 3
 #define GG_TRACK_BOOT_RIGHT 4
 #define GG_TRACK_FADE 5
+// GG (#343): a sliding tyre's scrape in soft ground; and its rubber on hard ground, in a map of its own (0 none), how that one is cleared and fades
+#define GG_TRACK_SCRAPE 6
+#define GG_TRACK_RUBBER 7
+#define GG_TRACK_RUBBER_CLEAR 8
+#define GG_TRACK_RUBBER_FADE 9
 struct GGTracksPush
 {
 	int2 start;
@@ -1587,7 +1592,7 @@ struct GGTracksPush
 	float half_width;
 	float deep;		// 0 to 1
 	uint kind;
-	float phase;	// how far the wheel had come at a, for its tread
+	float phase;	// how far the wheel had come at a, for its tread; rubber: how much of it has faded since
 };
 
 enum SHADERCAMERA_OPTIONS

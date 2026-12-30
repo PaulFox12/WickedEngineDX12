@@ -29,7 +29,17 @@ void main(uint3 id : SV_DispatchThreadID)
 		gg_map[at] = 128 / 255.0;
 		return;
 	}
+	if (push.kind == GG_TRACK_RUBBER_CLEAR)
+	{
+		gg_map[at] = 0;
+		return;
+	}
 	const float was = round(gg_map[at] * 255);
+	if (push.kind == GG_TRACK_RUBBER_FADE)
+	{
+		gg_map[at] = max(0, was - 1) / 255.0;
+		return;
+	}
 	if (push.kind == GG_TRACK_FADE)
 	{
 		gg_map[at] = (was + sign(128 - was)) / 255.0;
@@ -42,7 +52,38 @@ void main(uint3 id : SV_DispatchThreadID)
 	const float along = dot(d, dir), across = dot(d, float2(dir.y, -dir.x));
 	const float rough = gg_hash(world);
 	float press = 0, lip = 0;
-	if (push.kind <= GG_TRACK_PADS)
+	if (push.kind == GG_TRACK_SCRAPE || push.kind == GG_TRACK_RUBBER)
+	{
+		// a tyre that slides: round at both ends, so a bend is one smooth mark, and streaked the way it went
+		const float side = length(d - dir * clamp(along, 0, len)) + (rough - 0.5) * 0.7;
+		const float half_width = push.half_width;
+		const float at_side = across * 0.8 + 512;
+		const float streak = lerp(gg_hash(int2(floor(at_side), 7)), gg_hash(int2(floor(at_side) + 1, 7)), frac(at_side));
+		const float edge = saturate((half_width - side) * 0.6 + 0.4);
+		if (push.kind == GG_TRACK_RUBBER)
+		{
+			// most at the shoulders, and on the tops of the stones
+			const float v = push.deep * edge * lerp(0.68, 1, smoothstep(0.35, 0.85, side / half_width)) * (0.72 + 0.28 * streak) * (0.78 + 0.22 * rough) - push.phase;
+			if (v > 0)
+				gg_map[at] = max(was, round(255 * saturate(v))) / 255.0;
+			return;
+		}
+		if (side < half_width)
+		{
+			// scraped out flat, the tread the wheel left there gone
+			press = push.deep * (0.5 + 0.35 * streak) * edge;
+			if (side < half_width - 1.5)
+			{
+				gg_map[at] = (128 - 127 * saturate(press)) / 255.0;
+				return;
+			}
+		}
+		else
+		{
+			lip = push.deep * 0.7 * saturate(1 - (side - half_width) / 5) * (0.4 + 0.9 * rough);
+		}
+	}
+	else if (push.kind <= GG_TRACK_PADS)
 	{
 		// a wheel's or a tank track's way since its last stamp, a little past its ends so a bend leaves no gap
 		if (along < -1.5 || along > len + 1.5)

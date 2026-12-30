@@ -29,4 +29,23 @@ inline float gg_ground_tracks(in float3 P, in float dist, inout float3 N)
 	return -h * edge;
 }
 
+// GG (#343): the rubber sliding tyres left on hard ground at P, 0 to 1
+inline float gg_ground_rubber(in float3 P)
+{
+	[branch]
+	if (GetFrame().gg_rubber_index < 0)
+		return 0;
+	const float2 away = abs(P.xz - GetFrame().gg_tracks_centre);
+	const float edge = saturate((GG_TRACKS_MAP * 0.5 - 80 - max(away.x, away.y)) / 200);
+	[branch]
+	if (edge <= 0)
+		return 0;
+	Texture2D<float> map = bindless_textures_float[descriptor_index(GetFrame().gg_rubber_index)];
+	// no mips: a pixel that takes in more than a texel reads four about it
+	const float2 uv = P.xz / GG_TRACKS_MAP;
+	const float2 g = clamp(max(abs(ddx_coarse(P.xz)), abs(ddy_coarse(P.xz))) * 0.25, 0.25, 8) / GG_TRACKS_MAP;
+	return edge * 0.25 * (map.SampleLevel(sampler_linear_wrap, uv + float2(g.x, g.y), 0) + map.SampleLevel(sampler_linear_wrap, uv + float2(-g.x, g.y), 0)
+		+ map.SampleLevel(sampler_linear_wrap, uv + float2(g.x, -g.y), 0) + map.SampleLevel(sampler_linear_wrap, uv - g, 0));
+}
+
 #endif // GG_TRACKS_HF
